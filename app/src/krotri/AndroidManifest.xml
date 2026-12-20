@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Verified HTTPS App Link receiver for Krotri Vault keyring handoff
+             (2026-12-10-vault-keyring-unlock-design.md §7.1-§7.2). Never a custom scheme.
+             Declared in the krotri flavor only so the self-hosted ky build never intercepts
+             vault.krotri.app App Links (§8). -->
+        <activity
+            android:name=".ky.keyring.VaultKeyringCallbackActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="${hostedVaultHost}"
+                    android:path="/auth/android/callback"
+                    android:scheme="https" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -75,7 +75,8 @@ class AccountSecurityViewModel @Inject constructor(
             vaultTimeoutAction = settingsRepository.vaultTimeoutAction,
             vaultTimeoutPolicy = null,
             shouldShowUnlockActionCard = false,
-            removeUnlockWithPinPolicyEnabled = false,
+            removeUnlockWithPinPolicyEnabled = userState.activeAccount.hasKeyringWrap,
+            hasKeyringWrap = userState.activeAccount.hasKeyringWrap,
         )
     },
 ) {
@@ -283,7 +284,11 @@ class AccountSecurityViewModel @Inject constructor(
             VaultTimeout.Type.ONE_HOUR -> VaultTimeout.OneHour
             VaultTimeout.Type.FOUR_HOURS -> VaultTimeout.FourHours
             VaultTimeout.Type.ON_APP_RESTART -> VaultTimeout.OnAppRestart
-            VaultTimeout.Type.NEVER -> VaultTimeout.Never
+            VaultTimeout.Type.NEVER -> if (state.hasKeyringWrap) {
+                VaultTimeout.FifteenMinutes
+            } else {
+                VaultTimeout.Never
+            }
             VaultTimeout.Type.CUSTOM -> {
                 previousTimeout as? VaultTimeout.Custom
                     ?: VaultTimeout.Custom(vaultTimeoutInMinutes = 0)
@@ -543,6 +548,7 @@ data class AccountSecurityState(
     val vaultTimeoutPolicy: VaultTimeoutPolicy?,
     val shouldShowUnlockActionCard: Boolean,
     val removeUnlockWithPinPolicyEnabled: Boolean,
+    val hasKeyringWrap: Boolean = false,
 ) : Parcelable {
     /**
      * Indicates that there is a mechanism for unlocking your vault in place.
@@ -550,7 +556,8 @@ data class AccountSecurityState(
     val hasUnlockMechanism: Boolean
         get() = isUnlockWithPasswordEnabled ||
             isUnlockWithPinEnabled ||
-            isUnlockWithBiometricsEnabled
+            isUnlockWithBiometricsEnabled ||
+            hasKeyringWrap
 
     /**
      * Indicates that the vault timeout action is enabled.

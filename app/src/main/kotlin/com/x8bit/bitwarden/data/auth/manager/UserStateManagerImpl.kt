@@ -25,6 +25,7 @@ import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -44,6 +45,7 @@ class UserStateManagerImpl(
     vaultLockManager: VaultLockManager,
     private val policyManager: PolicyManager,
     dispatcherManager: DispatcherManager,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : UserStateManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
 
@@ -115,6 +117,7 @@ class UserStateManagerImpl(
             isDeviceTrustedProvider = ::isDeviceTrusted,
             firstTimeState = firstTimeState,
             getUserPolicies = ::existingPolicies,
+            hasKeyringWrapProvider = ::hasKeyringWrap,
         )
     }
         .filterNot {
@@ -139,6 +142,7 @@ class UserStateManagerImpl(
                     isDeviceTrustedProvider = ::isDeviceTrusted,
                     firstTimeState = firstTimeActionManager.currentOrDefaultUserFirstTimeState,
                     getUserPolicies = ::existingPolicies,
+                    hasKeyringWrapProvider = ::hasKeyringWrap,
                 ),
         )
 
@@ -158,6 +162,10 @@ class UserStateManagerImpl(
     private fun isDeviceTrusted(
         userId: String,
     ): Boolean = authDiskSource.getDeviceKey(userId = userId) != null
+
+    private fun hasKeyringWrap(
+        userId: String,
+    ): Boolean = vaultKeyringAccountStore?.hasKeyringWrap(userId) == true
 
     private fun getVaultUnlockType(
         userId: String,

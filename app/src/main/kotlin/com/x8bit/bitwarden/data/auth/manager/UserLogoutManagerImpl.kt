@@ -16,6 +16,7 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSou
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -39,6 +40,7 @@ internal class UserLogoutManagerImpl(
     private val credentialExchangeRegistryManager: CredentialExchangeRegistryManager,
     private val userNotificationPolicyManager: UserNotificationPolicyManager,
     dispatcherManager: DispatcherManager,
+    private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
 ) : UserLogoutManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val mainScope = CoroutineScope(dispatcherManager.main)
@@ -68,7 +70,16 @@ internal class UserLogoutManagerImpl(
             ioScope.launch { credentialExchangeRegistryManager.unregister() }
         }
 
+        vaultKeyringFlowManager?.wipeForTier1(userId)
         clearData(userId = userId)
+        mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
+    }
+
+    override fun wipeTokensAndKeyringForTier2(userId: String, reason: LogoutReason) {
+        Timber.d("wipeTokensAndKeyringForTier2 reason=$reason")
+        vaultKeyringFlowManager?.wipeForTier2()
+        vaultSdkSource.clearCrypto(userId = userId)
+        authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
     }
 
@@ -95,6 +106,7 @@ internal class UserLogoutManagerImpl(
             .getVaultPolicyBannerDismissedDate(userId = userId)
         val shouldShowPlanBadge = settingsDiskSource.getShouldShowPlanBadge(userId = userId)
 
+        vaultKeyringFlowManager?.wipeForTier2()
         clearData(userId = userId)
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
 

@@ -24,7 +24,9 @@ Krotri Vault (hosted `org.kysecurity.vault`) and Ky Vault (self-hosted `org.kyse
 # Work Guidance
 
 - Keep upstream deltas small and isolated under `app/src/main/kotlin/com/x8bit/bitwarden/ky/` where possible to simplify quarterly upstream merges from `bitwarden/android`.
-- Wave 3 keyring unlock, per-use StrongBox/TEE `CryptoObject` user-key cache, three-tier refresh handling (A4), and hiding App PIN / *Never* timeout (A7) follow `KyIdentity-server/docs/superpowers/specs/2026-12-10-vault-keyring-unlock-design.md` §7.
+- Wave 3 keyring unlock (`com.x8bit.bitwarden.ky.keyring`):
+  - `VaultXWing` (BouncyCastle 1.87 HPKE KEM `0x647A`), `VaultCanonicalTranscript`, `VaultBrowserAllowList` (cert-pinned Chrome/Firefox Custom Tabs), `VaultKeyringProtocol` (dual PKCE, 18-min TTL, constant-time `state` guard), `VaultKeyringApiClient` (redirects disabled), `VaultAppLinksPreflight` (API 31+ `DomainVerificationManager`), `VaultKeyringCallbackActivity` (declared in `app/src/krotri/AndroidManifest.xml` only; scrubs `Intent` before any early return), `VaultKeyringFlowManager` (in-memory seed only, 409 first-open race recovery), `VaultKeyringAccountStore` (non-secret scope metadata only), `KeyringUserKeyEnvelope` (97-byte `ky-ui` `keyring/1`), `VaultUserKeyStore` (per-use StrongBox/TEE `CryptoObject` alias `org.kysecurity.vault.user_key.v1`), and `VaultRefreshTierClassifier` (wired into `AuthRepositoryImpl.refreshAccessTokenSynchronously` + `UserLogoutManager.wipeTokensAndKeyringForTier2`).
+  - Keyring-wrapped accounts skip *Set master password* (`UserStateJsonExtensions`), hide App PIN (`AccountSecurityScreen`, `SetupUnlockViewModel`), and disallow *Never* timeout (`AccountSecurityScreen`, `AccountSecurityViewModel`), following `KyIdentity-server/docs/superpowers/specs/2026-12-10-vault-keyring-unlock-design.md` §7.
 
 # Verification
 

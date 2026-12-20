@@ -51,6 +51,8 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryD
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -172,6 +174,7 @@ object AuthManagerModule {
         dispatcherManager: DispatcherManager,
         credentialExchangeRegistryManager: CredentialExchangeRegistryManager,
         userNotificationPolicyManager: UserNotificationPolicyManager,
+        vaultKeyringFlowManager: VaultKeyringFlowManager,
     ): UserLogoutManager =
         UserLogoutManagerImpl(
             authDiskSource = authDiskSource,
@@ -185,6 +188,7 @@ object AuthManagerModule {
             dispatcherManager = dispatcherManager,
             credentialExchangeRegistryManager = credentialExchangeRegistryManager,
             userNotificationPolicyManager = userNotificationPolicyManager,
+            vaultKeyringFlowManager = vaultKeyringFlowManager,
         )
 
     @Provides
@@ -228,11 +232,13 @@ object AuthManagerModule {
         vaultLockManager: VaultLockManager,
         policyManager: PolicyManager,
         dispatcherManager: DispatcherManager,
+        vaultKeyringAccountStore: VaultKeyringAccountStore,
     ): UserStateManager = UserStateManagerImpl(
         authDiskSource = authDiskSource,
         firstTimeActionManager = firstTimeActionManager,
         vaultLockManager = vaultLockManager,
         policyManager = policyManager,
         dispatcherManager = dispatcherManager,
+        vaultKeyringAccountStore = vaultKeyringAccountStore,
     )
 }

@@ -14,6 +14,7 @@ import com.bitwarden.network.model.SendVerificationEmailResponseJson
 import com.bitwarden.network.model.TwoFactorDataModel
 import com.bitwarden.network.model.VerifyEmailTokenRequestJson
 import com.bitwarden.network.model.VerifyEmailTokenResponseJson
+import com.bitwarden.network.model.BitwardenError
 import com.bitwarden.network.model.toBitwardenError
 import com.bitwarden.network.util.DeviceModelProvider
 import com.bitwarden.network.util.NetworkErrorCode
@@ -111,13 +112,20 @@ internal class IdentityServiceImpl(
                     json = json,
                 )
                 ?: run {
+                    val rawBody = (bitwardenError as? BitwardenError.Http)?.responseBodyString
                     when (bitwardenError.getNetworkErrorCodeOrNull()) {
                         NetworkErrorCode.UNAUTHORIZED -> {
-                            RefreshTokenResponseJson.Unauthorized(throwable)
+                            RefreshTokenResponseJson.Unauthorized(
+                                error = throwable,
+                                rawBody = rawBody,
+                            )
                         }
 
                         NetworkErrorCode.FORBIDDEN -> {
-                            RefreshTokenResponseJson.Forbidden(throwable)
+                            RefreshTokenResponseJson.Forbidden(
+                                error = throwable,
+                                rawBody = rawBody,
+                            )
                         }
 
                         NetworkErrorCode.BAD_REQUEST,

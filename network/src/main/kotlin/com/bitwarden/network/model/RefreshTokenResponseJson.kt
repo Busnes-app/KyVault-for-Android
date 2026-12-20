@@ -37,6 +37,8 @@ sealed class RefreshTokenResponseJson {
     data class Error(
         @SerialName("error")
         val error: String,
+        @SerialName("ky_error")
+        val kyError: String? = null,
     ) : RefreshTokenResponseJson() {
         val isInvalidGrant: Boolean get() = error == "invalid_grant"
     }
@@ -46,12 +48,24 @@ sealed class RefreshTokenResponseJson {
      */
     data class Forbidden(
         val error: Throwable,
+        val rawBody: String? = null,
     ) : RefreshTokenResponseJson()
 
     /**
      * Models a failure response with a 401 "Unauthorized" response code.
      */
     data class Unauthorized(
+        val error: Throwable,
+        val rawBody: String? = null,
+    ) : RefreshTokenResponseJson()
+
+    /**
+     * Models any other non-2xx HTTP error response (e.g. 3xx, unreadable 400, 429, 5xx) so
+     * hosted keyring three-tier classification can inspect the exact status code and body.
+     */
+    data class HttpError(
+        val statusCode: Int,
+        val rawBody: String?,
         val error: Throwable,
     ) : RefreshTokenResponseJson()
 }

@@ -30,7 +30,9 @@ import com.bitwarden.network.model.OrganizationKeysResponseJson
 import com.bitwarden.network.model.OrganizationType
 import com.bitwarden.network.model.PasswordHintResponseJson
 import com.bitwarden.network.model.PrevalidateSsoResponseJson
+import com.bitwarden.network.model.BitwardenError
 import com.bitwarden.network.model.RefreshTokenResponseJson
+import com.bitwarden.network.model.toBitwardenError
 import com.bitwarden.network.model.RegisterFinishRequestJson
 import com.bitwarden.network.model.RegisterResponseJson
 import com.bitwarden.network.model.ResendEmailRequestJson
@@ -127,6 +129,9 @@ import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockError
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.model.onVaultUnlockSuccess
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
+import com.x8bit.bitwarden.ky.keyring.VaultRefreshTierClassifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -176,6 +181,8 @@ internal class AuthRepositoryImpl(
     logsManager: LogsManager,
     pushManager: PushManager,
     dispatcherManager: DispatcherManager,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
+    private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
 ) : AuthRepository,
     AuthRequestManager by authRequestManager,
     AuthStateManager by authStateManager,
@@ -683,9 +690,30 @@ internal class AuthRepositoryImpl(
                     ?: IllegalStateException("Must be logged in.").asFailure()
             }
             .flatMap { refreshTokenResponse ->
+                val isKeyringAccount = vaultKeyringAccountStore?.hasKeyringWrap(userId) == true
                 when (refreshTokenResponse) {
                     is RefreshTokenResponseJson.Error -> {
-                        if (refreshTokenResponse.isInvalidGrant) {
+                        if (isKeyringAccount) {
+                            val tier = VaultRefreshTierClassifier.classify(
+                                statusCode = 400,
+                                responseBody = buildString {
+                                    append("{\"error\":\"")
+                                    append(refreshTokenResponse.error)
+                                    append('"')
+                                    refreshTokenResponse.kyError?.let { kyErr ->
+                                        append(",\"ky_error\":\"")
+                                        append(kyErr)
+                                        append('"')
+                                    }
+                                    append('}')
+                                },
+                            )
+                            applyRefreshTier(
+                                userId = userId,
+                                tier = tier,
+                                reason = LogoutReason.InvalidGrant,
+                            )
+                        } else if (refreshTokenResponse.isInvalidGrant) {
                             userLogoutManager.softLogout(
                                 userId = userId,
                                 reason = LogoutReason.InvalidGrant,
@@ -695,18 +723,54 @@ internal class AuthRepositoryImpl(
                     }
 
                     is RefreshTokenResponseJson.Forbidden -> {
-                        userLogoutManager.softLogout(
-                            userId = userId,
-                            reason = LogoutReason.RefreshForbidden,
-                        )
+                        if (isKeyringAccount) {
+                            applyRefreshTier(
+                                userId = userId,
+                                tier = VaultRefreshTierClassifier.classify(
+                                    statusCode = 403,
+                                    responseBody = refreshTokenResponse.rawBody,
+                                ),
+                                reason = LogoutReason.RefreshForbidden,
+                            )
+                        } else {
+                            userLogoutManager.softLogout(
+                                userId = userId,
+                                reason = LogoutReason.RefreshForbidden,
+                            )
+                        }
                         refreshTokenResponse.error.asFailure()
                     }
 
                     is RefreshTokenResponseJson.Unauthorized -> {
-                        userLogoutManager.softLogout(
-                            userId = userId,
-                            reason = LogoutReason.RefreshUnauthorized,
-                        )
+                        if (isKeyringAccount) {
+                            applyRefreshTier(
+                                userId = userId,
+                                tier = VaultRefreshTierClassifier.classify(
+                                    statusCode = 401,
+                                    responseBody = refreshTokenResponse.rawBody,
+                                ),
+                                reason = LogoutReason.RefreshUnauthorized,
+                            )
+                        } else {
+                            userLogoutManager.softLogout(
+                                userId = userId,
+                                reason = LogoutReason.RefreshUnauthorized,
+                            )
+                        }
+                        refreshTokenResponse.error.asFailure()
+                    }
+
+                    is RefreshTokenResponseJson.HttpError -> {
+                        if (isKeyringAccount) {
+                            applyRefreshTier(
+                                userId = userId,
+                                tier = VaultRefreshTierClassifier.classify(
+                                    statusCode = refreshTokenResponse.statusCode,
+                                    responseBody = refreshTokenResponse.rawBody,
+                                ),
+                                reason = LogoutReason.InvalidGrant,
+                            )
+                        }
                         refreshTokenResponse.error.asFailure()
                     }
 
@@ -725,6 +789,44 @@ internal class AuthRepositoryImpl(
                     }
                 }
             }
+            .onFailure { throwable ->
+                if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                    val bitwardenError = throwable.toBitwardenError()
+                    if (bitwardenError is BitwardenError.Http) {
+                        val tier = VaultRefreshTierClassifier.classify(
+                            statusCode = bitwardenError.code,
+                            responseBody = bitwardenError.responseBodyString,
+                        )
+                        applyRefreshTier(
+                            userId = userId,
+                            tier = tier,
+                            reason = LogoutReason.InvalidGrant,
+                        )
+                    }
+                }
+            }
+    }
+
+    private fun applyRefreshTier(
+        userId: String,
+        tier: VaultRefreshTierClassifier.Tier,
+        reason: LogoutReason,
+    ) {
+        when (tier) {
+            VaultRefreshTierClassifier.Tier.TIER_1_CONFIRMED_REVOCATION -> {
+                // Spec §7.6 Tier 1: wipe cached key, alias, metadata, tokens, and local DB.
+                userLogoutManager.logout(userId = userId, reason = reason)
+            }
+
+            VaultRefreshTierClassifier.Tier.TIER_2_UNKNOWN_OR_REFUSED -> {
+                // Spec §7.6 Tier 2: wipe cached key, alias, and tokens; keep encrypted local DB.
+                userLogoutManager.wipeTokensAndKeyringForTier2(userId = userId, reason = reason)
+            }
+
+            VaultRefreshTierClassifier.Tier.TIER_3_EXPIRED_OR_TRANSIENT -> {
+                // Spec §7.6 Tier 3: keep cached user key and local DB untouched.
+            }
+        }
     }
 
     override fun logout(reason: LogoutReason) {

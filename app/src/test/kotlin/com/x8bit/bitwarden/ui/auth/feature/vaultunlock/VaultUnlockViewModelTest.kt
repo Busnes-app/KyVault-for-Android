@@ -1566,6 +1566,10 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         specialCircumstanceManager = specialCircumstanceManager,
         appResumeManager = appResumeManager,
         vaultLockManager = lockManager,
+        vaultUserKeyStore = mockk(relaxed = true),
+        vaultKeyringAccountStore = mockk(relaxed = true) {
+            every { hasKeyringWrap(any()) } returns false
+        },
     )
 }
 

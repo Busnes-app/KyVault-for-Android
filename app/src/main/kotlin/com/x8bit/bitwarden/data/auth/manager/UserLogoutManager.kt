@@ -25,4 +25,14 @@ interface UserLogoutManager {
      * the exception of basic account data. The [reason] indicates why the user is being logged out.
      */
     fun softLogout(userId: String, reason: LogoutReason)
+
+    /**
+     * Hosted keyring Tier 2 wipe (`2026-12-10-vault-keyring-unlock-design.md` §7.6):
+     * Deletes the cached Keystore user-key record/alias and OAuth tokens, and clears in-memory
+     * SDK crypto state, while preserving the encrypted local vault database until re-auth confirms
+     * the same account (or Tier 1 wipes it on account/scope change).
+     */
+    fun wipeTokensAndKeyringForTier2(userId: String, reason: LogoutReason) {
+        softLogout(userId = userId, reason = reason)
+    }
 }

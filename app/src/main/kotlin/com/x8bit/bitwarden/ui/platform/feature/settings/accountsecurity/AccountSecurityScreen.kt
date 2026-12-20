@@ -252,7 +252,9 @@ fun AccountSecurityScreen(
                     .fillMaxWidth()
                     .standardHorizontalMargin(),
             )
-            if (!state.removeUnlockWithPinPolicyEnabled || state.isUnlockWithPinEnabled) {
+            if (!state.hasKeyringWrap &&
+                (!state.removeUnlockWithPinPolicyEnabled || state.isUnlockWithPinEnabled)
+            ) {
                 Spacer(modifier = Modifier.height(height = 8.dp))
                 BitwardenUnlockWithPinSwitch(
                     isUnlockWithPasswordEnabled = state.isUnlockWithPasswordEnabled,
@@ -288,6 +290,7 @@ fun AccountSecurityScreen(
             SessionTimeoutRow(
                 vaultTimeoutPolicy = state.vaultTimeoutPolicy,
                 selectedVaultTimeoutType = state.vaultTimeout.type,
+                allowNeverTimeout = !state.hasKeyringWrap,
                 onVaultTimeoutTypeSelect = {
                     viewModel.trySendAction(AccountSecurityAction.VaultTimeoutTypeSelect(it))
                 },
@@ -474,12 +477,16 @@ private fun AccountSecurityDialogs(
 private fun SessionTimeoutRow(
     vaultTimeoutPolicy: VaultTimeoutPolicy?,
     selectedVaultTimeoutType: VaultTimeout.Type,
+    allowNeverTimeout: Boolean,
     onVaultTimeoutTypeSelect: (VaultTimeout.Type) -> Unit,
     modifier: Modifier = Modifier,
     resources: Resources = LocalResources.current,
 ) {
     var shouldShowNeverTimeoutConfirmationDialog by remember { mutableStateOf(false) }
-    val vaultTimeoutOptions = rememberSessionTimeoutOptions(vaultTimeoutPolicy)
+    val vaultTimeoutOptions = rememberSessionTimeoutOptions(
+        vaultTimeoutPolicy = vaultTimeoutPolicy,
+        allowNeverTimeout = allowNeverTimeout,
+    )
     BitwardenMultiSelectButton(
         label = stringResource(id = BitwardenString.session_timeout),
         options = vaultTimeoutOptions.map { it.displayLabel() }.toImmutableList(),
@@ -661,10 +668,14 @@ private fun FingerPrintPhraseDialog(
 @Composable
 private fun rememberSessionTimeoutOptions(
     vaultTimeoutPolicy: VaultTimeoutPolicy?,
-): ImmutableList<VaultTimeout.Type> = remember(vaultTimeoutPolicy) {
+    allowNeverTimeout: Boolean = true,
+): ImmutableList<VaultTimeout.Type> = remember(vaultTimeoutPolicy, allowNeverTimeout) {
     VaultTimeout.Type
         .entries
         .filter { timeoutType ->
+            if (!allowNeverTimeout && timeoutType == VaultTimeout.Type.NEVER) {
+                return@filter false
+            }
             when (vaultTimeoutPolicy?.type) {
                 PolicyInformation.VaultTimeout.Type.NEVER -> {
                     // We allow everything here.
