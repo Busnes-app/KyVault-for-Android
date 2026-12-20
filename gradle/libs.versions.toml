@@ -3,12 +3,13 @@
 
 # App version
 appVersionCode = "1"
-appVersionName = "2026.11.0"
+appVersionName = "0.1.0"
 
 # SDK Versions
 compileSdk = "37"
 targetSdk = "37"
-minSdk = "29"
+# D10 (vault-keyring-unlock-design.md §7.4): minSdk >= 31 (DomainVerificationManager + per-use CryptoObject)
+minSdk = "31"
 
 # Dependency Versions
 androidGradlePlugin = "9.5.1"
@@ -34,18 +35,12 @@ androidxTestOrchestrator = "1.6.1"
 androidxTestRunner = "1.7.0"
 androidxTestServices = "1.6.0"
 androidxWork = "2.12.0"
-bitwardenSdk = "4.0.0-10849-569e7756"
+bitwardenSdk = "4.0.0-10849-569e7756-ky"
 coil = "3.6.3"
-crashlytics = "3.0.8"
 detekt = "1.23.8"
-firebaseBom = "35.1.0"
-googleBilling = "9.1.0"
-googleMlkitTextRecognition = "16.0.1"
 googleGuava = "33.7.2-jre"
 googleProtoBufJava = "4.36.2"
 googleProtoBufPlugin = "0.10.0"
-googleServices = "4.5.0"
-googleReview = "2.0.2"
 hilt = "2.60.1"
 junit = "6.1.3"
 jvmTarget = "21"
@@ -90,7 +85,6 @@ androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx
 #noinspection CredentialDependency - Used for Passkey support, which is not available below Android 14
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "androidxCredentials" }
 androidx-credentials-providerevents = { module = "androidx.credentials.providerevents:providerevents", version.ref = "androidxCredentialsProviderEvents" }
-androidx-credentials-providerevents-play-services = { module = "androidx.credentials.providerevents:providerevents-play-services", version.ref = "androidxCredentialsProviderEvents" }
 androidx-hilt-lifecycle-viewmodel-compose = { module = "androidx.hilt:hilt-lifecycle-viewmodel-compose", version.ref = "androidxHilt" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "androidxLifecycle" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidxLifecycle" }
@@ -117,16 +111,10 @@ detekt-detekt-api = { module = "io.gitlab.arturbosch.detekt:detekt-api", version
 detekt-detekt-formatting = { module = "io.gitlab.arturbosch.detekt:detekt-formatting", version.ref = "detekt" }
 detekt-detekt-rules = { module = "io.gitlab.arturbosch.detekt:detekt-rules-libraries", version.ref = "detekt" }
 detekt-detekt-test = { module = "io.gitlab.arturbosch.detekt:detekt-test", version.ref = "detekt" }
-google-billing = { module = "com.android.billingclient:billing", version.ref = "googleBilling" }
-google-firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
-google-firebase-cloud-messaging = { module = "com.google.firebase:firebase-messaging" }
-google-firebase-crashlytics = { module = "com.google.firebase:firebase-crashlytics" }
 google-guava = { module = "com.google.guava:guava", version.ref = "googleGuava" }
-google-mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version.ref = "googleMlkitTextRecognition" }
 google-hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
 google-hilt-android-testing = { module = "com.google.dagger:hilt-android-testing", version.ref = "hilt" }
 google-hilt-compiler = { module = "com.google.dagger:hilt-android-compiler", version.ref = "hilt" }
-google-play-review = { module = "com.google.android.play:review", version.ref = "googleReview" }
 google-protobuf-javalite = { module = "com.google.protobuf:protobuf-javalite", version.ref = "googleProtoBufJava" }
 # Included so that Renovate tracks updates since protoc is not referenced directly in `dependency {}` blocks.
 google-protobuf-protoc = { module = "com.google.protobuf:protoc", version.ref = "googleProtoBufJava" }
@@ -158,10 +146,8 @@ testng = { group = "org.testng", name = "testng", version.ref = "testng" }
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }
 android-library = { id = "com.android.library", version.ref = "androidGradlePlugin" }
 androidx-room3 = { id = "androidx.room3", version.ref = "androidxRoom3" }
-crashlytics = { id = "com.google.firebase.crashlytics", version.ref = "crashlytics" }
 detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
 google-protobuf = { id = "com.google.protobuf", version.ref = "googleProtoBufPlugin" }
-google-services = { id = "com.google.gms.google-services", version.ref = "googleServices" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 kotlin-compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

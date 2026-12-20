@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Builds the GPL-3.0-only non-commercial bitwarden-uniffi Android SDK from pinned source
+# with `--cfg bitwarden_ensure_non_commercial` and publishes it to mavenLocal / local-sdk-repo.
+#
+# Usage:
+#   scripts/build-sdk.sh --host-only   # Generates Kotlin bindings from host Rust build (unit tests, no NDK needed)
+#   scripts/build-sdk.sh --all-abis    # Cross-compiles all 4 Android ABIs via cargo-ndk (release/emulator APKs)
+set -euo pipefail
+
+SDK_COMMIT="569e77563934bc7ad4a2d685c5bce2ed0e95c398"
+SDK_VERSION="4.0.0-10849-569e7756-ky"
+SDK_REPO_URL="https://github.com/bitwarden/sdk-internal.git"
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SDK_DIR="${KY_SDK_SRC_DIR:-$ROOT_DIR/.sdk-build/sdk-internal}"
+MODE="${1:---all-abis}"
+
+if [[ "$MODE" != "--host-only" && "$MODE" != "--all-abis" ]]; then
+  echo "Usage: $0 [--host-only | --all-abis]" >&2
+  exit 2
+fi
+
+mkdir -p "$(dirname "$SDK_DIR")"
+if [[ ! -d "$SDK_DIR/.git" ]]; then
+  git init "$SDK_DIR"
+  git -C "$SDK_DIR" remote add origin "$SDK_REPO_URL"
+fi
+
+if ! git -C "$SDK_DIR" rev-parse --verify "${SDK_COMMIT}^{commit}" >/dev/null 2>&1; then
+  git -C "$SDK_DIR" fetch --depth 1 origin "$SDK_COMMIT"
+fi
+git -C "$SDK_DIR" checkout -f -B main "$SDK_COMMIT"
+
+export RUSTFLAGS="--cfg bitwarden_ensure_non_commercial ${RUSTFLAGS:-}"
+KOTLIN_DIR="$SDK_DIR/crates/bitwarden-uniffi/kotlin"
+JNI_DIR="$KOTLIN_DIR/sdk/src/main/jniLibs"
+rm -rf "$JNI_DIR" "$KOTLIN_DIR/sdk/src/main/java"
+mkdir -p "$JNI_DIR" "$KOTLIN_DIR/sdk/src/main/java"
+
+if [[ "$MODE" == "--host-only" ]]; then
+  case "$(uname -s)" in
+    Darwin) LIB_EXT="dylib" ;;
+    Linux) LIB_EXT="so" ;;
+    *) echo "Unsupported host OS: $(uname -s)" >&2; exit 1 ;;
+  esac
+  (cd "$SDK_DIR" && cargo build --locked -p bitwarden-uniffi)
+  BINDGEN_LIB="$SDK_DIR/target/debug/libbitwarden_uniffi.${LIB_EXT}"
+else
+  if ! command -v cargo-ndk >/dev/null 2>&1; then
+    echo "cargo-ndk is required for --all-abis (install with: cargo install cargo-ndk --locked)" >&2
+    exit 1
+  fi
+  (
+    cd "$SDK_DIR"
+    cargo ndk \
+      -t arm64-v8a \
+      -t armeabi-v7a \
+      -t x86_64 \
+      -t x86 \
+      --platform 31 \
+      -o "$JNI_DIR" \
+      build --locked -p bitwarden-uniffi --release
+  )
+  BINDGEN_LIB="$JNI_DIR/arm64-v8a/libbitwarden_uniffi.so"
+fi
+
+(
+  cd "$SDK_DIR"
+  cargo run --locked -p uniffi-bindgen generate \
+    "$BINDGEN_LIB" \
+    --language kotlin \
+    --no-format \
+    --out-dir "$KOTLIN_DIR/sdk/src/main/java"
+)
+
+(
+  cd "$KOTLIN_DIR"
+  ./gradlew :sdk:publishToMavenLocal \
+    -Pversion="$SDK_VERSION" \
+    --no-daemon
+)
+
+echo "Published GPL-3.0-only non-commercial com.bitwarden:sdk-android:${SDK_VERSION} to mavenLocal"

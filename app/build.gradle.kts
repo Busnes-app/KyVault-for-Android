@@ -1,10 +1,5 @@
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.variant.impl.VariantOutputImpl
-import com.android.utils.cxx.io.removeExtensionIfPresent
-import com.google.firebase.crashlytics.buildtools.gradle.tasks.InjectMappingFileIdTask
-import com.google.firebase.crashlytics.buildtools.gradle.tasks.UploadMappingFileTask
-import com.google.gms.googleservices.GoogleServicesTask
-import org.gradle.kotlin.dsl.support.uppercaseFirstChar
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.FileInputStream
 import java.util.Properties
@@ -12,20 +7,13 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.androidx.room3)
-    // Crashlytics is enabled for all builds initially but removed for FDroid builds in gradle and
-    // standardDebug builds in the merged manifest.
-    alias(libs.plugins.crashlytics)
     alias(libs.plugins.hilt)
     alias(libs.plugins.kotlin.compose.compiler)
     alias(libs.plugins.kotlin.parcelize)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.google.services)
 }
 
-/**
- * Loads local user-specific build properties that are not checked into source control.
- */
 val userProperties = Properties().apply {
     val buildPropertiesFile = File(rootDir, "user.properties")
     if (buildPropertiesFile.exists()) {
@@ -33,9 +21,6 @@ val userProperties = Properties().apply {
     }
 }
 
-/**
- * Loads CI-specific build properties that are not checked into source control.
- */
 val ciProperties = Properties().apply {
     val ciPropsFile = File(rootDir, "ci.properties")
     if (ciPropsFile.exists()) {
@@ -43,10 +28,13 @@ val ciProperties = Properties().apply {
     }
 }
 
+val isStagingBuild: Boolean =
+    (findProperty("kyStaging") as String?)?.toBoolean()
+        ?: System.getenv("KY_STAGING")?.toBoolean()
+        ?: false
+
 base {
-    // Set the base archive name for publishing purposes. This is used to derive the
-    // APK and AAB artifact names when uploading to Firebase and Play Store.
-    archivesName.set("com.x8bit.bitwarden")
+    archivesName.set("org.kysecurity.vault")
 }
 
 room3 {
@@ -60,7 +48,7 @@ configure<ApplicationExtension> {
     }
 
     defaultConfig {
-        applicationId = "com.x8bit.bitwarden"
+        applicationId = "org.kysecurity.vault"
         minSdk {
             version = release(libs.versions.minSdk.get().toInt())
         }
@@ -71,18 +59,22 @@ configure<ApplicationExtension> {
         versionName = libs.versions.appVersionName.get()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Each instrumented test starts from a freshly cleared app (requires the orchestrator).
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
 
         buildConfigField(
             type = "String",
             name = "CI_INFO",
-            value = "${ciProperties.getOrDefault("ci.info", "\"\uD83D\uDCBB local\"")}",
+            value = "${ciProperties.getOrDefault("ci.info", "\"local\"")}",
         )
         buildConfigField(
             type = "String",
             name = "SDK_VERSION",
             value = "\"${libs.versions.bitwardenSdk.get()}\"",
+        )
+        buildConfigField(
+            type = "boolean",
+            name = "IS_STAGING",
+            value = isStagingBuild.toString(),
         )
     }
 
@@ -92,18 +84,20 @@ configure<ApplicationExtension> {
     }
 
     signingConfigs {
-        getByName("debug") {
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-            storeFile = file("../keystores/debug.keystore")
-            storePassword = "android"
+        create("release") {
+            val storePath = System.getenv("KY_RELEASE_STORE_FILE")
+            if (!storePath.isNullOrBlank()) {
+                storeFile = file(storePath)
+                storePassword = System.getenv("KY_RELEASE_STORE_PASSWORD")
+                keyAlias = System.getenv("KY_RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("KY_RELEASE_KEY_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         debug {
             applicationIdSuffix = ".dev"
-            signingConfig = signingConfigs.getByName("debug")
             isDebuggable = true
             isMinifyEnabled = false
 
@@ -111,25 +105,13 @@ configure<ApplicationExtension> {
             buildConfigField(type = "boolean", name = "HAS_LOGS_ENABLED", value = "true")
         }
 
-        // Beta and Release variants are identical except beta has a different package name
-        create("beta") {
-            applicationIdSuffix = ".beta"
-            isDebuggable = false
-            isMinifyEnabled = true
-            isShrinkResources = true
-            matchingFallbacks += listOf("release")
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
-
-            buildConfigField(type = "boolean", name = "HAS_DEBUG_MENU", value = "true")
-            buildConfigField(type = "boolean", name = "HAS_LOGS_ENABLED", value = "false")
-        }
         release {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
+            if (!System.getenv("KY_RELEASE_STORE_FILE").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -140,14 +122,51 @@ configure<ApplicationExtension> {
         }
     }
 
-    flavorDimensions += listOf("mode")
+    flavorDimensions += listOf("brand", "channel")
     productFlavors {
-        create("standard") {
+        create("krotri") {
+            dimension = "brand"
             isDefault = true
-            dimension = "mode"
+            applicationId = "org.kysecurity.vault"
+            val hostedOrigin = if (isStagingBuild) {
+                "https://vault.staging.krotri.app"
+            } else {
+                "https://vault.krotri.app"
+            }
+            val hostedIssuer = if (isStagingBuild) {
+                "https://id.staging.krotri.app"
+            } else {
+                "https://id.krotri.app"
+            }
+            buildConfigField(type = "boolean", name = "IS_HOSTED_BRAND", value = "true")
+            buildConfigField(type = "String", name = "APP_DISPLAY_NAME", value = "\"Krotri Vault\"")
+            buildConfigField(type = "String", name = "HOSTED_VAULT_ORIGIN", value = "\"$hostedOrigin\"")
+            buildConfigField(type = "String", name = "HOSTED_ISSUER_ORIGIN", value = "\"$hostedIssuer\"")
+        }
+        create("ky") {
+            dimension = "brand"
+            applicationId = "org.kysecurity.kyvault"
+            buildConfigField(type = "boolean", name = "IS_HOSTED_BRAND", value = "false")
+            buildConfigField(type = "String", name = "APP_DISPLAY_NAME", value = "\"Ky Vault\"")
+            buildConfigField(type = "String", name = "HOSTED_VAULT_ORIGIN", value = "\"\"")
+            buildConfigField(type = "String", name = "HOSTED_ISSUER_ORIGIN", value = "\"\"")
+        }
+
+        create("play") {
+            dimension = "channel"
+            isDefault = true
+            buildConfigField(type = "String", name = "DISTRIBUTION_CHANNEL", value = "\"play\"")
+        }
+        create("github") {
+            dimension = "channel"
+            if (isStagingBuild) {
+                applicationIdSuffix = ".github.staging"
+            }
+            buildConfigField(type = "String", name = "DISTRIBUTION_CHANNEL", value = "\"github\"")
         }
         create("fdroid") {
-            dimension = "mode"
+            dimension = "channel"
+            buildConfigField(type = "String", name = "DISTRIBUTION_CHANNEL", value = "\"fdroid\"")
         }
     }
 
@@ -165,10 +184,7 @@ configure<ApplicationExtension> {
         }
     }
     testOptions {
-        // Instrumented tests: isolates each test in its own process (enables clearPackageData).
         execution = "ANDROIDX_TEST_ORCHESTRATOR"
-
-        // Required for Robolectric
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
     }
@@ -181,42 +197,23 @@ configure<ApplicationExtension> {
 }
 
 androidComponents {
+    beforeVariants { variantBuilder ->
+        val flavors = variantBuilder.productFlavors.toMap()
+        val brand = flavors["brand"]
+        val channel = flavors["channel"]
+        // Krotri ships on Play, GitHub, and our own F-Droid repo; Ky self-hosted ships on F-Droid.
+        if (brand == "ky" && channel != "fdroid") {
+            variantBuilder.enable = false
+        }
+    }
     onVariants { appVariant ->
-        val bundlesDir = "${layout.buildDirectory.get()}/outputs/bundle"
         val applicationId = appVariant.applicationId.get()
         val flavorName = appVariant.flavorName
-        val variantName = appVariant.name
-        val buildType = appVariant.buildType
         appVariant
             .outputs
             .mapNotNull { it as? VariantOutputImpl }
             .forEach { output ->
-                val fileNameWithoutExtension = when (flavorName) {
-                    "fdroid" -> "$applicationId-$flavorName"
-                    "standard" -> applicationId
-                    else -> output.outputFileName.get().removeExtensionIfPresent(".apk")
-                }
-
-                // Set the APK output filename.
-                output.outputFileName.set("$fileNameWithoutExtension.apk")
-
-                val renameTaskName = "rename${variantName.uppercaseFirstChar()}AabFiles"
-                tasks.register(renameTaskName) {
-                    group = "build"
-                    description = "Renames the bundle files for $variantName variant"
-                    doLast {
-                        val namespace = appVariant.namespace.get()
-                        renameFile(
-                            "$bundlesDir/$variantName/$namespace-$flavorName-$buildType.aab",
-                            "$fileNameWithoutExtension.aab",
-                        )
-                    }
-                }
-                // Force renaming task to execute after the variant is built.
-                val bundleTaskName = "bundle${variantName.uppercaseFirstChar()}"
-                tasks
-                    .named { it == bundleTaskName }
-                    .configureEach { finalizedBy(renameTaskName) }
+                output.outputFileName.set("$applicationId-$flavorName-${appVariant.buildType}.apk")
             }
     }
 }
@@ -227,22 +224,8 @@ kotlin {
     }
 }
 
-configurations.all {
-    resolutionStrategy.dependencySubstitution {
-        if ((userProperties["localSdk"] as String?).toBoolean()) {
-            substitute(module("com.bitwarden:sdk-android"))
-                .using(module("com.bitwarden:sdk-android:LOCAL"))
-        }
-    }
-}
-
 dependencies {
-    fun standardImplementation(dependencyNotation: Any) {
-        add("standardImplementation", dependencyNotation)
-    }
-
     implementation(project(":authenticatorbridge"))
-
     implementation(project(":annotation"))
     implementation(project(":core"))
     implementation(project(":cxf"))
@@ -291,19 +274,9 @@ dependencies {
     implementation(libs.square.okhttp)
     implementation(libs.timber)
 
-    // For now we are restricted to running Compose tests for debug builds only
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
-    // Standard-specific flavor dependencies
-    standardImplementation(libs.google.billing)
-    standardImplementation(platform(libs.google.firebase.bom))
-    standardImplementation(libs.google.firebase.cloud.messaging)
-    standardImplementation(libs.google.firebase.crashlytics)
-    standardImplementation(libs.google.mlkit.text.recognition)
-    standardImplementation(libs.google.play.review)
-
-    // Pull in test fixtures from other modules
     testImplementation(testFixtures(project(":core")))
     testImplementation(testFixtures(project(":data")))
     testImplementation(testFixtures(project(":network")))
@@ -322,37 +295,10 @@ dependencies {
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test)
-    // Compose pulls in Espresso 3.5.0, which crashes on API 37 (InputManager.getInstance removed).
     androidTestImplementation(libs.androidx.test.espresso.core)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.kotlinx.coroutines.test)
     androidTestUtil(libs.androidx.test.orchestrator)
     androidTestUtil(libs.androidx.test.services)
-}
-
-afterEvaluate {
-    // Disable Fdroid-specific tasks that we want to exclude
-    val fdroidTasksToDisable = tasks.withType<GoogleServicesTask>() +
-        tasks.withType<InjectMappingFileIdTask>() +
-        tasks.withType<UploadMappingFileTask>()
-    fdroidTasksToDisable
-        .filter { it.name.contains("Fdroid") }
-        .forEach { it.enabled = false }
-}
-
-private fun renameFile(path: String, newName: String) {
-    val originalFile = File(path)
-    if (!originalFile.exists()) {
-        println("File $originalFile does not exist!")
-        return
-    }
-
-    val newFile = File(originalFile.parentFile, newName)
-    if (originalFile.renameTo(newFile)) {
-        println("Renamed $originalFile to $newFile")
-    } else {
-        @Suppress("TooGenericExceptionThrown")
-        throw RuntimeException("Failed to rename $originalFile to $newFile")
-    }
 }
