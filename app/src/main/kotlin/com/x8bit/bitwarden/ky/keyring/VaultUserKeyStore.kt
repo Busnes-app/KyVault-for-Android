@@ -1,0 +1,394 @@
+package com.x8bit.bitwarden.ky.keyring
+
+import android.app.KeyguardManager
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
+import java.io.File
+import java.io.FileOutputStream
+import java.security.GeneralSecurityException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Per-use Android Keystore cache for the 64-byte Bitwarden user key
+ * (`2026-12-10-vault-keyring-unlock-design.md` §7.4, §7.5, §7.9 Tests A2 & A3).
+ *
+ * - Keystore aliases: A/B dual slots (`org.kysecurity.vault.user_key.v1` and
+ *   `org.kysecurity.vault.user_key.v1.alt`) so re-saving stages a new key without destroying an
+ *   existing working biometric unlock if the user cancels, authentication fails, or the process
+ *   dies before [commitSave] completes.
+ * - AES-256-GCM, StrongBox with TEE fallback, `setRandomizedEncryptionRequired(true)`,
+ *   `setUnlockedDeviceRequired(true)`, `setUserAuthenticationRequired(true)`,
+ *   `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG or AUTH_DEVICE_CREDENTIAL)`.
+ * - Does NOT set `setInvalidatedByBiometricEnrollment(true)` (§7.4: device credential already
+ *   opens this key).
+ * - Record file: 93-byte [VaultUserKeyRecordFormat] payload written atomically under
+ *   `noBackupFilesDir`, committed via an atomic active-alias pointer swap before deleting the
+ *   superseded alias and record.
+ * - No secure lock screen (`!isDeviceSecure()`): nothing cached; returns [PrepareResult.NoDeviceLock].
+ * - On `KeyPermanentlyInvalidatedException`, missing alias, or scope/AAD mismatch: deletes both
+ *   the file and aliases and returns [PrepareResult.Invalidated] without regenerating the user key.
+ */
+class VaultUserKeyStore(
+    private val recordDir: File,
+    private val isDeviceSecure: () -> Boolean,
+    private val keyStoreBackend: KeyStoreBackend = AndroidKeyStoreBackend(),
+) {
+
+    constructor(context: Context) : this(
+        recordDir = context.noBackupFilesDir,
+        isDeviceSecure = {
+            context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+        },
+    )
+
+    interface KeyStoreBackend {
+        fun getKey(alias: String): SecretKey?
+        fun generateKey(alias: String): SecretKey
+        fun deleteKey(alias: String)
+        fun createEncryptCipher(key: SecretKey): Cipher
+        fun createDecryptCipher(key: SecretKey, iv: ByteArray): Cipher
+    }
+
+    sealed class PrepareResult {
+        /** Ready to pass [cipher] inside `BiometricPrompt.CryptoObject(cipher)`. */
+        data class Ready(val cipher: Cipher) : PrepareResult()
+
+        /** Device has no secure lock screen; caller must run fresh keyring sign-in (`prompt=login`). */
+        data object NoDeviceLock : PrepareResult()
+
+        /** Record or key was missing, invalidated, or mismatched; cache wiped; prompt *Unlock with Krotri Account*. */
+        data object Invalidated : PrepareResult()
+    }
+
+    sealed class DecryptResult {
+        /** Decrypted 64-byte user key; caller MUST zero [userKey] after passing to `DecryptedKey`. */
+        data class Success(val userKey: ByteArray) : DecryptResult()
+
+        /** Keystore invalidated, tampered, or scope mismatch; cache wiped; never re-initialize user key. */
+        data object Invalidated : DecryptResult()
+    }
+
+    private val lock = Any()
+    private var pendingSaveAlias: String? = null
+
+    private val primaryRecordFile: File
+        get() = File(recordDir, VaultUserKeyRecordFormat.RECORD_FILENAME)
+
+    private val altRecordFile: File
+        get() = File(recordDir, ALT_RECORD_FILENAME)
+
+    private val aliasPointerFile: File
+        get() = File(recordDir, ALIAS_POINTER_FILENAME)
+
+    private fun activeAliasLocked(): String {
+        val raw = runCatching {
+            if (aliasPointerFile.isFile) aliasPointerFile.readText(Charsets.UTF_8).trim() else null
+        }.getOrNull()
+        return if (raw == ALT_KEYSTORE_ALIAS) ALT_KEYSTORE_ALIAS else PRIMARY_KEYSTORE_ALIAS
+    }
+
+    private fun otherAlias(alias: String): String =
+        if (alias == PRIMARY_KEYSTORE_ALIAS) ALT_KEYSTORE_ALIAS else PRIMARY_KEYSTORE_ALIAS
+
+    private fun recordFileFor(alias: String): File =
+        if (alias == ALT_KEYSTORE_ALIAS) altRecordFile else primaryRecordFile
+
+    fun hasCachedRecord(): Boolean = synchronized(lock) {
+        recordFileFor(activeAliasLocked()).isFile
+    }
+
+    /**
+     * Prepares a fresh Keystore encryption [Cipher] for `BiometricPrompt.CryptoObject` before
+     * saving a newly unwrapped 64-byte user key.
+     *
+     * When a cached record already exists, generates the new key under the inactive staging alias
+     * so cancellation, auth failure, or process death before [commitSave] preserves the existing
+     * working biometric unlock.
+     */
+    fun prepareSave(): PrepareResult = synchronized(lock) {
+        if (!isDeviceSecure()) {
+            wipeLocked()
+            return@synchronized PrepareResult.NoDeviceLock
+        }
+        val currentActive = activeAliasLocked()
+        val hasExisting = recordFileFor(currentActive).isFile
+        val targetAlias = if (hasExisting) otherAlias(currentActive) else PRIMARY_KEYSTORE_ALIAS
+        try {
+            // Clear any leftover staging key/file from a prior cancelled or crashed save attempt.
+            runCatching { keyStoreBackend.deleteKey(targetAlias) }
+            runCatching { recordFileFor(targetAlias).delete() }
+            if (!hasExisting) {
+                runCatching { keyStoreBackend.deleteKey(ALT_KEYSTORE_ALIAS) }
+                runCatching { altRecordFile.delete() }
+            }
+            val key = keyStoreBackend.generateKey(targetAlias)
+            val cipher = keyStoreBackend.createEncryptCipher(key)
+            pendingSaveAlias = targetAlias
+            PrepareResult.Ready(cipher)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
+            PrepareResult.Invalidated
+        } catch (_: GeneralSecurityException) {
+            cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
+            PrepareResult.Invalidated
+        }
+    }
+
+    /**
+     * Cancels an in-progress [prepareSave] (for example when the user dismisses `BiometricPrompt`),
+     * deleting only the staging Keystore alias and leaving any existing cached unlock untouched.
+     */
+    fun cancelSave() = synchronized(lock) {
+        val staged = pendingSaveAlias ?: return@synchronized
+        pendingSaveAlias = null
+        val currentActive = activeAliasLocked()
+        if (staged != currentActive || !recordFileFor(currentActive).isFile) {
+            runCatching { keyStoreBackend.deleteKey(staged) }
+            runCatching { recordFileFor(staged).delete() }
+        }
+    }
+
+    /**
+     * Completes saving [userKey] using the authenticated [CryptoObject] [cipher] from
+     * `BiometricPrompt.AuthenticationResult.cryptoObject.cipher`.
+     *
+     * Writes the new 93-byte record to the staging file, atomically swaps the active alias pointer,
+     * and only then deletes the superseded Keystore alias and record file.
+     */
+    fun commitSave(
+        authenticatedCipher: Cipher,
+        userKey: ByteArray,
+        scope: VaultUserKeyRecordFormat.Scope,
+    ): Boolean = synchronized(lock) {
+        require(userKey.size == VaultUserKeyRecordFormat.USER_KEY_BYTES) {
+            "User key must be ${VaultUserKeyRecordFormat.USER_KEY_BYTES} bytes"
+        }
+        if (!isDeviceSecure()) {
+            wipeLocked()
+            return@synchronized false
+        }
+        val currentActive = activeAliasLocked()
+        val hasExisting = recordFileFor(currentActive).isFile
+        val targetAlias = pendingSaveAlias ?: currentActive
+        pendingSaveAlias = null
+        return@synchronized try {
+            val aad = scope.canonicalAad()
+            authenticatedCipher.updateAAD(aad)
+            val ctAndTag = authenticatedCipher.doFinal(userKey)
+            val iv = authenticatedCipher.iv
+            val record = VaultUserKeyRecordFormat.encode(iv, ctAndTag)
+            // 1. Persist new record in the staging slot before touching the active slot.
+            atomicWrite(recordFileFor(targetAlias), record)
+            // 2. Atomically commit the new active alias pointer.
+            atomicWrite(aliasPointerFile, targetAlias.toByteArray(Charsets.UTF_8))
+            // 3. Remove superseded alias and record after the new slot is committed.
+            val oldAlias = otherAlias(targetAlias)
+            runCatching { keyStoreBackend.deleteKey(oldAlias) }
+            runCatching { recordFileFor(oldAlias).delete() }
+            true
+        } catch (_: GeneralSecurityException) {
+            cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
+            false
+        }
+    }
+
+    /**
+     * Prepares a decryption [Cipher] for `BiometricPrompt.CryptoObject` to unlock an existing
+     * cached user key.
+     */
+    fun prepareUnlock(): PrepareResult = synchronized(lock) {
+        if (!isDeviceSecure()) {
+            wipeLocked()
+            return@synchronized PrepareResult.NoDeviceLock
+        }
+        val activeAlias = activeAliasLocked()
+        // If no save is in progress, clean up any orphaned staging key/file from a prior process death.
+        if (pendingSaveAlias == null) {
+            val staleAlias = otherAlias(activeAlias)
+            runCatching { keyStoreBackend.deleteKey(staleAlias) }
+            runCatching { recordFileFor(staleAlias).delete() }
+        }
+        val file = recordFileFor(activeAlias)
+        if (!file.isFile) {
+            return@synchronized PrepareResult.Invalidated
+        }
+        val parsed = runCatching { VaultUserKeyRecordFormat.decode(file.readBytes()) }.getOrNull()
+            ?: run {
+                wipeLocked()
+                return@synchronized PrepareResult.Invalidated
+            }
+        val key = runCatching { keyStoreBackend.getKey(activeAlias) }.getOrNull()
+            ?: run {
+                // Spec §7.9 Test A3(b): missing alias -> delete record file and prompt Unlock with Krotri Account.
+                wipeLocked()
+                return@synchronized PrepareResult.Invalidated
+            }
+        try {
+            PrepareResult.Ready(keyStoreBackend.createDecryptCipher(key, parsed.iv))
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            // Spec §7.9 Test A3(a)/(c): invalidated key -> delete record and alias.
+            wipeLocked()
+            PrepareResult.Invalidated
+        } catch (_: GeneralSecurityException) {
+            wipeLocked()
+            PrepareResult.Invalidated
+        }
+    }
+
+    /**
+     * Decrypts the cached 64-byte user key using the authenticated [CryptoObject] [cipher].
+     * Any AAD/scope mismatch or tag failure wipes the record and aliases.
+     */
+    fun finishUnlock(
+        authenticatedCipher: Cipher,
+        scope: VaultUserKeyRecordFormat.Scope,
+    ): DecryptResult = synchronized(lock) {
+        val file = recordFileFor(activeAliasLocked())
+        if (!file.isFile) {
+            wipeLocked()
+            return@synchronized DecryptResult.Invalidated
+        }
+        val parsed = runCatching { VaultUserKeyRecordFormat.decode(file.readBytes()) }.getOrNull()
+            ?: run {
+                wipeLocked()
+                return@synchronized DecryptResult.Invalidated
+            }
+        try {
+            authenticatedCipher.updateAAD(scope.canonicalAad())
+            val plain = authenticatedCipher.doFinal(parsed.ciphertextAndTag)
+            if (plain.size != VaultUserKeyRecordFormat.USER_KEY_BYTES) {
+                plain.fill(0)
+                wipeLocked()
+                DecryptResult.Invalidated
+            } else {
+                DecryptResult.Success(plain)
+            }
+        } catch (_: GeneralSecurityException) {
+            wipeLocked()
+            DecryptResult.Invalidated
+        }
+    }
+
+    /** Deletes all cached record files, alias pointer, and Android Keystore aliases. */
+    fun wipe() = synchronized(lock) {
+        wipeLocked()
+    }
+
+    private fun cleanupStagingLocked(targetAlias: String, preserveActive: Boolean) {
+        pendingSaveAlias = null
+        if (preserveActive && targetAlias != activeAliasLocked()) {
+            runCatching { keyStoreBackend.deleteKey(targetAlias) }
+            runCatching { recordFileFor(targetAlias).delete() }
+            runCatching { File(recordDir, "${recordFileFor(targetAlias).name}.tmp").delete() }
+        } else {
+            wipeLocked()
+        }
+    }
+
+    private fun wipeLocked() {
+        pendingSaveAlias = null
+        runCatching { primaryRecordFile.delete() }
+        runCatching { File(recordDir, "${primaryRecordFile.name}.tmp").delete() }
+        runCatching { altRecordFile.delete() }
+        runCatching { File(recordDir, "${altRecordFile.name}.tmp").delete() }
+        runCatching { aliasPointerFile.delete() }
+        runCatching { File(recordDir, "${aliasPointerFile.name}.tmp").delete() }
+        runCatching { keyStoreBackend.deleteKey(PRIMARY_KEYSTORE_ALIAS) }
+        runCatching { keyStoreBackend.deleteKey(ALT_KEYSTORE_ALIAS) }
+    }
+
+    private fun atomicWrite(target: File, bytes: ByteArray) {
+        recordDir.mkdirs()
+        val tmp = File(recordDir, "${target.name}.tmp")
+        FileOutputStream(tmp).use { out ->
+            out.write(bytes)
+            out.fd.sync()
+        }
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.delete()
+                throw GeneralSecurityException("Atomic rename failed for ${target.name}")
+            }
+        }
+    }
+
+    companion object {
+        const val PRIMARY_KEYSTORE_ALIAS: String = VaultUserKeyRecordFormat.KEYSTORE_ALIAS
+        const val ALT_KEYSTORE_ALIAS: String = "${VaultUserKeyRecordFormat.KEYSTORE_ALIAS}.alt"
+        const val ALT_RECORD_FILENAME: String = "${VaultUserKeyRecordFormat.RECORD_FILENAME}.alt"
+        const val ALIAS_POINTER_FILENAME: String = "vault-user-key.alias"
+    }
+
+    class AndroidKeyStoreBackend : KeyStoreBackend {
+        private fun loadStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+
+        override fun getKey(alias: String): SecretKey? =
+            loadStore().getKey(alias, null) as? SecretKey
+
+        override fun generateKey(alias: String): SecretKey {
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            return try {
+                generator.init(buildSpec(alias, strongBox = true))
+                generator.generateKey()
+            } catch (_: StrongBoxUnavailableException) {
+                generator.init(buildSpec(alias, strongBox = false))
+                generator.generateKey()
+            }
+        }
+
+        override fun deleteKey(alias: String) {
+            val store = loadStore()
+            if (store.containsAlias(alias)) {
+                store.deleteEntry(alias)
+            }
+        }
+
+        override fun createEncryptCipher(key: SecretKey): Cipher =
+            Cipher.getInstance(TRANSFORMATION).apply {
+                init(Cipher.ENCRYPT_MODE, key)
+            }
+
+        override fun createDecryptCipher(key: SecretKey, iv: ByteArray): Cipher =
+            Cipher.getInstance(TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(VaultUserKeyRecordFormat.TAG_BYTES * 8, iv))
+            }
+
+        companion object {
+            const val ANDROID_KEYSTORE: String = "AndroidKeyStore"
+            const val TRANSFORMATION: String = "AES/GCM/NoPadding"
+
+            /**
+             * Builds the exact Spec §7.4 `KeyGenParameterSpec`:
+             * - AES-256-GCM, `setRandomizedEncryptionRequired(true)`, `setUnlockedDeviceRequired(true)`
+             * - `setUserAuthenticationRequired(true)` with timeout 0 and
+             *   `AUTH_BIOMETRIC_STRONG or AUTH_DEVICE_CREDENTIAL`
+             * - `setInvalidatedByBiometricEnrollment` is NOT set (§7.4).
+             */
+            fun buildSpec(alias: String, strongBox: Boolean): KeyGenParameterSpec =
+                KeyGenParameterSpec.Builder(
+                    alias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                )
+                    .setKeySize(256)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setRandomizedEncryptionRequired(true)
+                    .setUnlockedDeviceRequired(true)
+                    .setUserAuthenticationRequired(true)
+                    .setUserAuthenticationParameters(
+                        0,
+                        KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+                    )
+                    .setIsStrongBoxBacked(strongBox)
+                    .build()
+        }
+    }
+}

@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build SDK & Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            .sdk-build/
+          key: ${{ runner.os }}-cargo-sdk-${{ hashFiles('scripts/build-sdk.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-sdk-
+
+      - name: Build GPL-3.0-only non-commercial bitwarden-uniffi SDK
+        run: ./scripts/build-sdk.sh --host-only
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify Google-free Gradle dependency tree
+        run: |
+          if grep -rnE 'com\.google\.firebase|com\.android\.billingclient|com\.google\.mlkit|com\.google\.android\.play|providerevents-play-services|google-services|crashlytics' \
+            gradle/libs.versions.toml settings.gradle.kts build.gradle.kts app/build.gradle.kts cxf/build.gradle.kts; then
+            echo "ERROR: proprietary Google/Firebase dependency found in Gradle config" >&2
+            exit 1
+          fi
+
+      - name: Run compliance & unit tests
+        run: |
+          ./gradlew \
+            :app:compileKrotriGithubDebugKotlin \
+            :app:compileKrotriFdroidDebugKotlin \
+            :app:testKrotriPlayDebugUnitTest --tests "com.x8bit.bitwarden.ky.*" \
+            :app:testKyFdroidDebugUnitTest --tests "com.x8bit.bitwarden.ky.*" \
+            :cxf:testDebugUnitTest \
+            --no-daemon

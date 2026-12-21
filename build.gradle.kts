@@ -12,19 +12,6 @@ plugins {
     alias(libs.plugins.kotlin.parcelize) apply false
     alias(libs.plugins.kotlinx.kover) apply true
     alias(libs.plugins.ksp) apply false
-    alias(libs.plugins.google.services) apply false
-}
-
-buildscript {
-    dependencyLocking {
-        lockAllConfigurations()
-        lockMode.set(LockMode.STRICT)
-    }
-}
-
-dependencyLocking {
-    lockAllConfigurations()
-    lockMode.set(LockMode.STRICT)
 }
 
 configurations.configureEach {
@@ -40,13 +27,11 @@ dependencies {
 
     kover(project(":annotation"))
     kover(project(":app"))
-    kover(project(":authenticator"))
     kover(project(":authenticatorbridge"))
     kover(project(":core"))
     kover(project(":cxf"))
     kover(project(":data"))
     kover(project(":network"))
-    kover(project(":testharness"))
     kover(project(":ui"))
 }
 
@@ -56,14 +41,12 @@ detekt {
     source.from(
         "annotation/src",
         "app/src",
-        "authenticator/src",
         "authenticatorbridge/src",
         "core/src",
         "cxf/src",
         "data/src",
         "detekt-rules/src",
         "network/src",
-        "testharness/src",
         "ui/src",
     )
 }
@@ -72,8 +55,7 @@ kover {
     merge {
         allProjects()
         createVariant("mergedCoverage") {
-            // Only run tests on the `StandardDebug` variant of the :app module.
-            add("standardDebug", optional = true)
+            add("krotriPlayDebug", optional = true)
 
             // Only run tests on the `debug` variants in all other modules.
             add("debug", optional = true)

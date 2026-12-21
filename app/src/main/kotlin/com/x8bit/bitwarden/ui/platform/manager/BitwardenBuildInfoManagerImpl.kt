@@ -5,17 +5,20 @@ import com.bitwarden.core.data.manager.BuildInfoManager
 import com.x8bit.bitwarden.BuildConfig
 
 /**
- * Implementation of [BuildInfoManager] for Bitwarden Password Manager.
+ * Implementation of [BuildInfoManager] for Krotri Vault / Ky Vault.
+ *
+ * Every flavor is Google-free (GPL-3.0-only, no proprietary Play/Firebase/ML Kit libraries),
+ * so [isFdroid] is always true to keep proprietary Google flows disabled across all channels.
  */
 @OmitFromCoverage
 class BitwardenBuildInfoManagerImpl : BuildInfoManager {
     override val applicationId: String
         get() = BuildConfig.APPLICATION_ID
 
-    override val applicationName: String get() = "Password Manager"
+    override val applicationName: String get() = BuildConfig.APP_DISPLAY_NAME
 
     override val isFdroid: Boolean
-        get() = BuildConfig.FLAVOR == "fdroid"
+        get() = true
 
     override val isDevBuild: Boolean
         get() = BuildConfig.BUILD_TYPE == "debug"
@@ -33,10 +36,7 @@ class BitwardenBuildInfoManagerImpl : BuildInfoManager {
         get() = BuildConfig.CI_INFO.takeUnless { it.isBlank() }
 
     override val buildFlavorName: String
-        get() = when (BuildConfig.FLAVOR) {
-            "standard" -> ""
-            else -> "-${BuildConfig.FLAVOR}"
-        }
+        get() = "-${BuildConfig.FLAVOR}"
 
     override val buildTypeName: String
         get() = when (BuildConfig.BUILD_TYPE) {
