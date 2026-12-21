@@ -888,6 +888,41 @@ class AuthRepositoryTest {
                     )
                 }
 
+                // HTTP 400 session_expired stays Tier 3 (no logout or Tier 2 wipe).
+                coEvery {
+                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                } returns RefreshTokenResponseJson.Error(
+                    error = "invalid_grant",
+                    kyError = "session_expired",
+                ).asSuccess()
+
+                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+
+                verify(exactly = 0) {
+                    userLogoutManager.wipeTokensAndKeyringForTier2(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.InvalidGrant,
+                    )
+                }
+
+                // Quotes, backslashes, and unicode in parsed error/kyError fail closed to Tier 2
+                // without JSON interpolation corruption or accidental Tier 3 classification.
+                coEvery {
+                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                } returns RefreshTokenResponseJson.Error(
+                    error = """invalid_grant","ky_error":"session_expired""",
+                    kyError = """bad\"\\☃""",
+                ).asSuccess()
+
+                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+
+                verify(exactly = 1) {
+                    userLogoutManager.wipeTokensAndKeyringForTier2(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.InvalidGrant,
+                    )
+                }
+
                 // Unclassified HTTP errors returned directly as Failure still trigger tier handling once.
                 coEvery {
                     identityService.refreshTokenSynchronously(REFRESH_TOKEN)
@@ -895,7 +930,7 @@ class AuthRepositoryTest {
 
                 assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
 
-                verify(exactly = 1) {
+                verify(exactly = 2) {
                     userLogoutManager.wipeTokensAndKeyringForTier2(
                         userId = USER_ID_1,
                         reason = LogoutReason.InvalidGrant,

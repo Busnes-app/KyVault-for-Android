@@ -641,6 +641,69 @@ class VaultKeyringFlowIntegrationTest {
         }
     }
 
+    @Test
+    fun `account A tier-1 and tier-2 wipes preserve account B cached unlock while account B wipe removes it`() {
+        val prefs = InMemorySharedPreferences()
+        val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+        val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
+        val issuer = "https://id.krotri.app"
+        val accountAUuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        val accountBUuid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+        val metaA = VaultKeyringAccountStore.KeyringAccountMetadata(
+            vaultUserUuid = accountAUuid,
+            issuer = issuer,
+            orgId = testOrgId,
+            kyUserId = "ky-user-A",
+            keyVersion = 1,
+            hasMasterPassword = false,
+        )
+        val metaB = VaultKeyringAccountStore.KeyringAccountMetadata(
+            vaultUserUuid = accountBUuid,
+            issuer = issuer,
+            orgId = testOrgId,
+            kyUserId = "ky-user-B",
+            keyVersion = 1,
+            hasMasterPassword = false,
+        )
+        accountStore.saveMetadata(metaA)
+        accountStore.saveMetadata(metaB)
+
+        val scopeB = metaB.toRecordScope("org.kysecurity.vault")
+        val keyB = ByteArray(64) { (0x30 + it).toByte() }
+        val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(userKeyStore.commitSave(encReady.cipher, keyB, scopeB))
+
+        val flowManager = VaultKeyringFlowManager(
+            apiClient = VaultKeyringApiClient(),
+            accountStore = accountStore,
+            userKeyStore = userKeyStore,
+            isHostedBrand = true,
+            hostedVaultOrigin = "https://vault.krotri.app",
+            hostedVaultHost = "vault.krotri.app",
+            hostedIssuerOrigin = issuer,
+        )
+
+        // Account A Tier 2 and Tier 1 wipes must keep Account B's cached unlock intact.
+        flowManager.wipeForTier2(accountAUuid)
+        assertTrue(userKeyStore.hasCachedRecord())
+        assertTrue(accountStore.hasKeyringWrap(accountAUuid))
+
+        flowManager.wipeForTier1(accountAUuid)
+        assertFalse(accountStore.hasKeyringWrap(accountAUuid))
+        assertTrue(accountStore.hasKeyringWrap(accountBUuid))
+        assertTrue(userKeyStore.hasCachedRecord())
+
+        val decReady = userKeyStore.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        val unlockedB = userKeyStore.finishUnlock(decReady.cipher, scopeB) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(keyB, unlockedB.userKey)
+
+        // Account B's own Tier 2 wipe removes Account B's cached record while preserving metadata.
+        flowManager.wipeForTier2(accountBUuid)
+        assertFalse(userKeyStore.hasCachedRecord())
+        assertTrue(accountStore.hasKeyringWrap(accountBUuid))
+    }
+
     private fun enc(v: String): String = URLEncoder.encode(v, StandardCharsets.UTF_8.name())
 
     private fun sendJson(ex: HttpExchange, code: Int, body: String) {

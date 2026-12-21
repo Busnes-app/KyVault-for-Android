@@ -696,19 +696,10 @@ internal class AuthRepositoryImpl(
                     is RefreshTokenResponseJson.Error -> {
                         if (isKeyringAccount) {
                             refreshTierHandled = true
-                            val tier = VaultRefreshTierClassifier.classify(
+                            val tier = VaultRefreshTierClassifier.classifyParsed(
                                 statusCode = 400,
-                                responseBody = buildString {
-                                    append("{\"error\":\"")
-                                    append(refreshTokenResponse.error)
-                                    append('"')
-                                    refreshTokenResponse.kyError?.let { kyErr ->
-                                        append(",\"ky_error\":\"")
-                                        append(kyErr)
-                                        append('"')
-                                    }
-                                    append('}')
-                                },
+                                error = refreshTokenResponse.error,
+                                kyError = refreshTokenResponse.kyError,
                             )
                             applyRefreshTier(
                                 userId = userId,

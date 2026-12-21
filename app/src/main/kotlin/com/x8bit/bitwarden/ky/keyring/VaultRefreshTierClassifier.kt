@@ -28,12 +28,14 @@ object VaultRefreshTierClassifier {
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
-     * Classifies an HTTP response from `POST /identity/connect/token` (`grant_type=refresh_token`).
-     *
-     * @param statusCode HTTP status code, or `null` if a transport/TLS/timeout failure occurred before any answer.
-     * @param responseBody Raw HTTP response body, if any.
+     * Classifies an already-parsed HTTP response from `POST /identity/connect/token`
+     * (`grant_type=refresh_token`) without re-encoding fields as JSON.
      */
-    fun classify(statusCode: Int?, responseBody: String?): Tier {
+    fun classifyParsed(
+        statusCode: Int?,
+        error: String?,
+        kyError: String?,
+    ): Tier {
         // No answer before transport/timeout/DNS/TLS failure -> Tier 3.
         if (statusCode == null) {
             return Tier.TIER_3_EXPIRED_OR_TRANSIENT
@@ -42,9 +44,8 @@ object VaultRefreshTierClassifier {
         if (statusCode == 429 || statusCode in 500..599) {
             return Tier.TIER_3_EXPIRED_OR_TRANSIENT
         }
-        // Only HTTP 400 with exact `ky_error` values can leave Tier 2.
-        if (statusCode == 400 && !responseBody.isNullOrEmpty()) {
-            val kyError = extractExactKyError(responseBody)
+        // Only HTTP 400 with exact `error == "invalid_grant"` and exact `ky_error` can leave Tier 2.
+        if (statusCode == 400 && error == "invalid_grant") {
             return when (kyError) {
                 "device_revoked" -> Tier.TIER_1_CONFIRMED_REVOCATION
                 "session_expired" -> Tier.TIER_3_EXPIRED_OR_TRANSIENT
@@ -54,14 +55,20 @@ object VaultRefreshTierClassifier {
         return Tier.TIER_2_UNKNOWN_OR_REFUSED
     }
 
-    private fun extractExactKyError(body: String): String? {
-        val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull() as? JsonObject
-            ?: return null
-        val errorPrim = parsed["error"] as? JsonPrimitive
-        if (errorPrim?.isString != true || errorPrim.contentOrNull != "invalid_grant") {
-            return null
+    /**
+     * Classifies an HTTP response from `POST /identity/connect/token` (`grant_type=refresh_token`).
+     *
+     * @param statusCode HTTP status code, or `null` if a transport/TLS/timeout failure occurred before any answer.
+     * @param responseBody Raw HTTP response body, if any.
+     */
+    fun classify(statusCode: Int?, responseBody: String?): Tier {
+        if (statusCode != 400 || responseBody.isNullOrEmpty()) {
+            return classifyParsed(statusCode = statusCode, error = null, kyError = null)
         }
-        val kyPrim = parsed["ky_error"] as? JsonPrimitive ?: return null
-        return if (kyPrim.isString) kyPrim.contentOrNull else null
+        val parsed = runCatching { json.parseToJsonElement(responseBody) }.getOrNull() as? JsonObject
+            ?: return Tier.TIER_2_UNKNOWN_OR_REFUSED
+        val error = (parsed["error"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val kyError = (parsed["ky_error"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        return classifyParsed(statusCode = statusCode, error = error, kyError = kyError)
     }
 }

@@ -231,4 +231,31 @@ class VaultUserKeyStoreTest {
         val result = storeAfterRestart.finishUnlock(decReady.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
         assertArrayEquals(firstKey, result.userKey)
     }
+
+    @Test
+    fun `wipeForAccount preserves another account or issuer cached unlock and removes matching owner`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val scopeB = scope.copy(userId = "user-B", vaultUserUuid = "vault-uuid-B")
+        val keyB = ByteArray(64) { (it + 77).toByte() }
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, keyB, scopeB))
+
+        // Different vaultUserUuid on same issuer must not wipe B's record or alias.
+        assertFalse(store.wipeForAccount(vaultUserUuid = "vault-uuid-A", issuer = scopeB.issuer))
+        // Same vaultUserUuid on different issuer must not wipe B's record or alias.
+        assertFalse(store.wipeForAccount(vaultUserUuid = scopeB.vaultUserUuid, issuer = "https://id.staging.krotri.app"))
+        assertTrue(store.hasCachedRecord())
+
+        // Account B's unlock still works cleanly.
+        val decReady = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        val result = store.finishUnlock(decReady.cipher, scopeB) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(keyB, result.userKey)
+
+        // Matching owner wipe removes both record and Keystore alias.
+        assertTrue(store.wipeForAccount(vaultUserUuid = scopeB.vaultUserUuid, issuer = scopeB.issuer))
+        assertFalse(store.hasCachedRecord())
+        assertTrue(backend.keys.isEmpty())
+    }
 }

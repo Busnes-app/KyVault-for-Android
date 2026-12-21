@@ -515,18 +515,28 @@ class VaultKeyringFlowManager(
         }
     }
 
-    /** Wipes cached user key, account metadata, and any live flow on Tier 1 revocation/logout. */
+    /** Wipes cached user key (if owned by [vaultUserUuid]) and account metadata on Tier 1 revocation/logout. */
     fun wipeForTier1(vaultUserUuid: String) {
-        if (!accountStore.hasKeyringWrap(vaultUserUuid)) return
-        cancelPendingFlow()
-        userKeyStore.wipe()
+        val metadata = accountStore.getMetadata(vaultUserUuid) ?: return
+        val wiped = userKeyStore.wipeForAccount(
+            vaultUserUuid = vaultUserUuid,
+            issuer = metadata.issuer,
+        )
+        if (wiped || !userKeyStore.hasCachedRecord()) {
+            cancelPendingFlow()
+        }
         accountStore.clearAccount(vaultUserUuid)
     }
 
-    /** Wipes cached user key and live flow on Tier 2 unknown/refused refresh (keeps local DB). */
+    /** Wipes cached user key (if owned by [vaultUserUuid]) on Tier 2 unknown/refused refresh (keeps local DB). */
     fun wipeForTier2(vaultUserUuid: String) {
-        if (!accountStore.hasKeyringWrap(vaultUserUuid)) return
-        cancelPendingFlow()
-        userKeyStore.wipe()
+        val metadata = accountStore.getMetadata(vaultUserUuid) ?: return
+        val wiped = userKeyStore.wipeForAccount(
+            vaultUserUuid = vaultUserUuid,
+            issuer = metadata.issuer,
+        )
+        if (wiped || !userKeyStore.hasCachedRecord()) {
+            cancelPendingFlow()
+        }
     }
 }
