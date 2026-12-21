@@ -59,6 +59,8 @@ jobs:
       - name: Run compliance & unit tests
         run: |
           ./gradlew \
+            :app:compileKrotriGithubDebugKotlin \
+            :app:compileKrotriFdroidDebugKotlin \
             :app:testKrotriPlayDebugUnitTest --tests "com.x8bit.bitwarden.ky.*" \
             :app:testKyFdroidDebugUnitTest --tests "com.x8bit.bitwarden.ky.*" \
             :cxf:testDebugUnitTest \
