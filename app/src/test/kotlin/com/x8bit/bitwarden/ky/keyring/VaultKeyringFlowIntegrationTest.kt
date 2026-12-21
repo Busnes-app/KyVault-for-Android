@@ -887,6 +887,179 @@ class VaultKeyringFlowIntegrationTest {
         }
     }
 
+    @Test
+    fun `network IOException in nativeStart, nativeExchange, and claimBinding maps to UNAVAILABLE`() = runBlocking {
+        val captured = mutableMapOf<String, String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val origin = "http://127.0.0.1:${server.address.port}"
+        val issuer = origin
+        val redirectUri = "$origin/auth/android/callback"
+        server.createContext("/identity/connect/native/start") { ex ->
+            val req = VaultKeyringApiClient.defaultJson().decodeFromString(
+                VaultKeyringApiClient.NativeStartRequest.serializer(),
+                ex.requestBody.readBytes().toString(StandardCharsets.UTF_8),
+            )
+            captured["state"] = req.state
+            val authUrl = "$issuer/api/oauth/authorize?" +
+                "client_id=kyvault" +
+                "&redirect_uri=${enc(redirectUri)}" +
+                "&state=${enc(req.state)}" +
+                "&code_challenge=${enc(req.codeChallenge)}" +
+                "&code_challenge_method=S256" +
+                "&keyring_pk=${enc(req.keyringPk)}"
+            sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
+        }
+        server.createContext("/identity/connect/native/exchange") { ex ->
+            sendJson(ex, 200, """{"code":"vault-code-io","state":"${captured["state"]}"}""")
+        }
+        server.start()
+        try {
+            var failPath: String? = "/native/start"
+            val flakyClient = VaultKeyringApiClient.defaultHttpClient()
+                .newBuilder()
+                .addInterceptor { chain ->
+                    val target = failPath
+                    if (target != null && chain.request().url.encodedPath.endsWith(target)) {
+                        throw java.io.IOException("simulated transport failure on $target")
+                    }
+                    chain.proceed(chain.request())
+                }
+                .build()
+            val flowManager = VaultKeyringFlowManager(
+                apiClient = VaultKeyringApiClient(httpClient = flakyClient),
+                accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
+                userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
+                isHostedBrand = true,
+                hostedVaultOrigin = origin,
+                hostedVaultHost = "127.0.0.1",
+                hostedIssuerOrigin = issuer,
+            )
+
+            // 1. nativeStart IOException -> VaultKeyringException(UNAVAILABLE), never raw IOException.
+            val startEx = assertThrows(VaultKeyringException::class.java) {
+                flowManager.startNativeFlow(allowLoopbackHttp = true)
+            }
+            assertEquals(VaultKeyringErrorCode.UNAVAILABLE, startEx.code)
+
+            // 2. nativeExchange IOException -> FlowEvent.Failed(UNAVAILABLE).
+            failPath = "/native/exchange"
+            flowManager.startNativeFlow(allowLoopbackHttp = true)
+            assertTrue(
+                flowManager.deliverCallback(
+                    rawUri = "$redirectUri?code=idp-code&state=${captured["state"]}",
+                    allowLoopbackHttp = true,
+                ).await(),
+            )
+            val exEvent = flowManager.events.value
+            assertTrue(
+                exEvent is VaultKeyringFlowManager.FlowEvent.Failed &&
+                    exEvent.code == VaultKeyringErrorCode.UNAVAILABLE,
+                "Expected Failed(UNAVAILABLE), got $exEvent",
+            )
+
+            // 3. claimBinding IOException -> UnlockWithKeyringOutcome.Failed(UNAVAILABLE), NOT DECRYPT_FAILED.
+            failPath = "/keyring/binding"
+            flowManager.startNativeFlow(allowLoopbackHttp = true)
+            assertTrue(
+                flowManager.deliverCallback(
+                    rawUri = "$redirectUri?code=idp-code-2&state=${captured["state"]}",
+                    allowLoopbackHttp = true,
+                ).await(),
+            )
+            val claimOutcome = flowManager.completeKeyringUnlock(
+                accessToken = "bearer-net-fail",
+                vaultUserUuid = testVaultUserUuid,
+                generateFirstOpenKeys = { error("must not generate keys on network error") },
+            )
+            assertTrue(
+                claimOutcome is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed &&
+                    claimOutcome.code == VaultKeyringErrorCode.UNAVAILABLE,
+                "Expected Failed(UNAVAILABLE) on claimBinding IOException, got $claimOutcome",
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `wipeForTier1 and wipeForTier2 do not cancel an in-flight native sign-in flow`() = runBlocking {
+        val captured = mutableMapOf<String, String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val origin = "http://127.0.0.1:${server.address.port}"
+        val issuer = origin
+        val redirectUri = "$origin/auth/android/callback"
+        server.createContext("/identity/connect/native/start") { ex ->
+            val req = VaultKeyringApiClient.defaultJson().decodeFromString(
+                VaultKeyringApiClient.NativeStartRequest.serializer(),
+                ex.requestBody.readBytes().toString(StandardCharsets.UTF_8),
+            )
+            captured["state"] = req.state
+            val authUrl = "$issuer/api/oauth/authorize?" +
+                "client_id=kyvault" +
+                "&redirect_uri=${enc(redirectUri)}" +
+                "&state=${enc(req.state)}" +
+                "&code_challenge=${enc(req.codeChallenge)}" +
+                "&code_challenge_method=S256" +
+                "&keyring_pk=${enc(req.keyringPk)}"
+            sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
+        }
+        server.createContext("/identity/connect/native/exchange") { ex ->
+            sendJson(ex, 200, """{"code":"vault-code-preserved","state":"${captured["state"]}"}""")
+        }
+        server.start()
+        try {
+            val prefs = InMemorySharedPreferences()
+            val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+            val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
+            val metaA = VaultKeyringAccountStore.KeyringAccountMetadata(
+                vaultUserUuid = testVaultUserUuid,
+                issuer = issuer,
+                orgId = testOrgId,
+                kyUserId = testKyUserId,
+                keyVersion = 1,
+                hasMasterPassword = false,
+            )
+            accountStore.saveMetadata(metaA)
+            val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+            assertTrue(
+                userKeyStore.commitSave(
+                    authenticatedCipher = encReady.cipher,
+                    userKey = ByteArray(64) { 0x51 },
+                    scope = metaA.toRecordScope("org.kysecurity.vault"),
+                ),
+            )
+
+            val flowManager = VaultKeyringFlowManager(
+                apiClient = VaultKeyringApiClient(),
+                accountStore = accountStore,
+                userKeyStore = userKeyStore,
+                isHostedBrand = true,
+                hostedVaultOrigin = origin,
+                hostedVaultHost = "127.0.0.1",
+                hostedIssuerOrigin = issuer,
+            )
+            flowManager.startNativeFlow(allowLoopbackHttp = true)
+
+            // Tier 2 and Tier 1 wipes on Account A wipe Account A's cached key & metadata
+            // without cancelling the in-flight native sign-in flow.
+            flowManager.wipeForTier2(testVaultUserUuid)
+            assertFalse(userKeyStore.hasCachedRecord())
+            flowManager.wipeForTier1(testVaultUserUuid)
+            assertFalse(accountStore.hasKeyringWrap(testVaultUserUuid))
+
+            assertTrue(
+                flowManager.deliverCallback(
+                    rawUri = "$redirectUri?code=idp-ok&state=${captured["state"]}",
+                    allowLoopbackHttp = true,
+                ).await(),
+                "In-flight native flow must survive tier-1/tier-2 wipes",
+            )
+            assertTrue(flowManager.events.value is VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     private fun enc(v: String): String = URLEncoder.encode(v, StandardCharsets.UTF_8.name())
 
     private fun sendJson(ex: HttpExchange, code: Int, body: String) {

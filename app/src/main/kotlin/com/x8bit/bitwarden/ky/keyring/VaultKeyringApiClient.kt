@@ -110,15 +110,23 @@ class VaultKeyringApiClient(
             .header("Cache-Control", "no-store")
             .post(body)
             .build()
-        httpClient.newCall(req).execute().use { resp ->
-            val raw = resp.body.string()
-            if (!resp.isSuccessful) {
-                throw VaultKeyringException(
-                    VaultKeyringErrorCode.UNAVAILABLE,
-                    "Native start failed with HTTP ${resp.code}.",
-                )
+        return try {
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body.string()
+                if (!resp.isSuccessful) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.UNAVAILABLE,
+                        "Native start failed with HTTP ${resp.code}.",
+                    )
+                }
+                json.decodeFromString(NativeStartResponse.serializer(), raw)
             }
-            return json.decodeFromString(NativeStartResponse.serializer(), raw)
+        } catch (e: IOException) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.UNAVAILABLE,
+                "Native start failed due to network error.",
+                e,
+            )
         }
     }
 
@@ -134,17 +142,25 @@ class VaultKeyringApiClient(
             .header("Cache-Control", "no-store")
             .post(body)
             .build()
-        httpClient.newCall(req).execute().use { resp ->
-            val raw = resp.body.string()
-            if (!resp.isSuccessful) {
-                val code = if (resp.code == 400 || resp.code == 404) {
-                    VaultKeyringErrorCode.CODE_EXPIRED
-                } else {
-                    VaultKeyringErrorCode.UNAVAILABLE
+        return try {
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body.string()
+                if (!resp.isSuccessful) {
+                    val code = if (resp.code == 400 || resp.code == 404) {
+                        VaultKeyringErrorCode.CODE_EXPIRED
+                    } else {
+                        VaultKeyringErrorCode.UNAVAILABLE
+                    }
+                    throw VaultKeyringException(code, "Native exchange failed with HTTP ${resp.code}.")
                 }
-                throw VaultKeyringException(code, "Native exchange failed with HTTP ${resp.code}.")
+                json.decodeFromString(NativeExchangeResponse.serializer(), raw)
             }
-            return json.decodeFromString(NativeExchangeResponse.serializer(), raw)
+        } catch (e: IOException) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.UNAVAILABLE,
+                "Native exchange failed due to network error.",
+                e,
+            )
         }
     }
 
@@ -159,33 +175,41 @@ class VaultKeyringApiClient(
             .header("Cache-Control", "no-store")
             .post("".toRequestBody(JSON_MEDIA_TYPE))
             .build()
-        httpClient.newCall(req).execute().use { resp ->
-            val raw = resp.body.string()
-            if (resp.code == 404) {
-                throw VaultKeyringException(
-                    VaultKeyringErrorCode.BINDING_EXPIRED,
-                    "Keyring sign-in binding expired or already consumed.",
+        return try {
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body.string()
+                if (resp.code == 404) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.BINDING_EXPIRED,
+                        "Keyring sign-in binding expired or already consumed.",
+                    )
+                }
+                if (!resp.isSuccessful) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.UNAVAILABLE,
+                        "Claiming keyring binding failed with HTTP ${resp.code}.",
+                    )
+                }
+                val parsed = json.decodeFromString(BindingResponseJson.serializer(), raw)
+                VaultKeyringBinding(
+                    handoffExpected = parsed.handoffExpected,
+                    issuer = parsed.issuer,
+                    orgId = parsed.orgId,
+                    userId = parsed.userId,
+                    clientId = parsed.clientId,
+                    redirectUri = parsed.redirectUri,
+                    code = parsed.code,
+                    nonce = parsed.nonce,
+                    keyringPk = parsed.keyringPk,
+                    delivered = parsed.delivered,
+                    allowance = parsed.allowance,
                 )
             }
-            if (!resp.isSuccessful) {
-                throw VaultKeyringException(
-                    VaultKeyringErrorCode.UNAVAILABLE,
-                    "Claiming keyring binding failed with HTTP ${resp.code}.",
-                )
-            }
-            val parsed = json.decodeFromString(BindingResponseJson.serializer(), raw)
-            return VaultKeyringBinding(
-                handoffExpected = parsed.handoffExpected,
-                issuer = parsed.issuer,
-                orgId = parsed.orgId,
-                userId = parsed.userId,
-                clientId = parsed.clientId,
-                redirectUri = parsed.redirectUri,
-                code = parsed.code,
-                nonce = parsed.nonce,
-                keyringPk = parsed.keyringPk,
-                delivered = parsed.delivered,
-                allowance = parsed.allowance,
+        } catch (e: IOException) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.UNAVAILABLE,
+                "Claiming keyring binding failed due to network error.",
+                e,
             )
         }
     }
