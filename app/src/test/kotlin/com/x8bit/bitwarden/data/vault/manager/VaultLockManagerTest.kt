@@ -44,6 +44,10 @@ import com.x8bit.bitwarden.data.vault.manager.model.VaultStateEvent
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeTokenJson
+import com.x8bit.bitwarden.ky.keyring.KeyringLegacyUnlockRetirer
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.data.platform.datasource.disk.util.FakeSettingsDiskSource
+import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -2423,6 +2427,204 @@ class VaultLockManagerTest {
     private fun verifyUnlockedVaultBlocking(userId: String) {
         runBlocking { verifyUnlockedVault(userId = userId) }
     }
+
+    @Test
+    fun `keyring upgrade retires Never lock and refuses auto-unlock across restart and autofill launch`() =
+        runTest {
+            val prefsMap = linkedMapOf<String, Any?>()
+            val prefs = object : android.content.SharedPreferences {
+                override fun getAll(): MutableMap<String, *> = prefsMap.toMutableMap()
+                override fun getString(key: String?, defValue: String?): String? =
+                    prefsMap[key] as? String ?: defValue
+                override fun getStringSet(
+                    key: String?,
+                    defValues: MutableSet<String>?,
+                ): MutableSet<String>? = defValues
+                override fun getInt(key: String?, defValue: Int): Int =
+                    prefsMap[key] as? Int ?: defValue
+                override fun getLong(key: String?, defValue: Long): Long =
+                    prefsMap[key] as? Long ?: defValue
+                override fun getFloat(key: String?, defValue: Float): Float =
+                    prefsMap[key] as? Float ?: defValue
+                override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+                    prefsMap[key] as? Boolean ?: defValue
+                override fun contains(key: String?): Boolean = prefsMap.containsKey(key)
+                override fun registerOnSharedPreferenceChangeListener(
+                    listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?,
+                ) = Unit
+                override fun unregisterOnSharedPreferenceChangeListener(
+                    listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?,
+                ) = Unit
+                override fun edit(): android.content.SharedPreferences.Editor =
+                    object : android.content.SharedPreferences.Editor {
+                        private val pending = linkedMapOf<String, Any?>()
+                        private var clearAll = false
+                        override fun putString(key: String?, value: String?) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putStringSet(key: String?, values: MutableSet<String>?) = this
+                        override fun putInt(key: String?, value: Int) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putLong(key: String?, value: Long) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putFloat(key: String?, value: Float) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putBoolean(key: String?, value: Boolean) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun remove(key: String?) = apply {
+                            if (key != null) pending[key] = null
+                        }
+                        override fun clear() = apply { clearAll = true }
+                        override fun commit(): Boolean {
+                            if (clearAll) prefsMap.clear()
+                            pending.forEach { (k, v) ->
+                                if (v == null) prefsMap.remove(k) else prefsMap[k] = v
+                            }
+                            return true
+                        }
+                        override fun apply() {
+                            commit()
+                        }
+                    }
+            }
+            val localAuthDiskSource = FakeAuthDiskSource()
+            val localAppStateManager = FakeAppStateManager()
+            val localVaultSdkSource: VaultSdkSource = mockk {
+                every { clearCrypto(userId = any()) } just runs
+            }
+            val localTimeoutFlow = MutableStateFlow<VaultTimeout>(VaultTimeout.Never)
+            val localTimeoutActionFlow = MutableStateFlow(VaultTimeoutAction.LOCK)
+            val localSettingsRepository: SettingsRepository = mockk {
+                every { getVaultTimeoutStateFlow(any()) } returns localTimeoutFlow
+                every { getVaultTimeoutActionStateFlow(any()) } returns localTimeoutActionFlow
+            }
+            val fakeSettingsDiskSource = FakeSettingsDiskSource()
+            val biometricsManager = mockk<BiometricsEncryptionManager>(relaxed = true)
+            val retirer = KeyringLegacyUnlockRetirer(
+                authDiskSource = localAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                biometricsEncryptionManager = biometricsManager,
+            )
+            val accountStore = VaultKeyringAccountStore(
+                prefs = prefs,
+                packageName = "org.kysecurity.vault",
+                legacyUnlockRetirer = retirer,
+            )
+
+            // Pre-upgrade state: Never lock, stored auto-unlock key, PIN, legacy biometrics, device key.
+            localAuthDiskSource.storeAccountTokens(
+                userId = USER_ID,
+                accountTokens = AccountTokensJson(
+                    accessToken = "access-$USER_ID",
+                    refreshToken = "refresh-$USER_ID",
+                ),
+            )
+            localAuthDiskSource.userState = MOCK_USER_STATE
+            fakeSettingsDiskSource.storeVaultTimeoutInMinutes(USER_ID, null) // Never
+            localAuthDiskSource.storeUserAutoUnlockKey(USER_ID, "stale-auto-unlock-key")
+            localAuthDiskSource.storeEncryptedPin(USER_ID, "stale-pin")
+            localAuthDiskSource.storePersistentPinProtectedUserKeyEnvelope(USER_ID, "stale-pin-env")
+            localAuthDiskSource.storeUserBiometricUnlockKey(USER_ID, "stale-bio-key")
+            localAuthDiskSource.storeDeviceKey(USER_ID, "stale-device-key")
+            localAuthDiskSource.storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
+
+            // Upgrade account to keyring: retires Never -> 15m and wipes all legacy unlock material.
+            accountStore.saveMetadata(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = USER_ID,
+                    issuer = "https://id.krotri.app",
+                    orgId = "org-1",
+                    kyUserId = "ky-user-1",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+            assertEquals(15, fakeSettingsDiskSource.getVaultTimeoutInMinutes(USER_ID))
+            assertEquals(null, localAuthDiskSource.getUserAutoUnlockKey(USER_ID))
+            assertEquals(null, localAuthDiskSource.getEncryptedPin(USER_ID))
+            assertEquals(null, localAuthDiskSource.getPersistentPinProtectedUserKeyEnvelope(USER_ID))
+            assertEquals(null, localAuthDiskSource.getDeviceKey(USER_ID))
+            verify(exactly = 1) { biometricsManager.clearBiometrics(USER_ID) }
+
+            // Even if stale Never timeout & auto-unlock key were still present on restart / autofill,
+            // VaultLockManagerImpl must refuse auto-unlock and clear the stale auto-unlock key.
+            localAuthDiskSource.storeUserAutoUnlockKey(USER_ID, "reinjected-auto-unlock-key")
+
+            val keyringLockManager = VaultLockManagerImpl(
+                context = context,
+                clock = FIXED_CLOCK,
+                realtimeManager = realtimeManager,
+                authDiskSource = localAuthDiskSource,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = localVaultSdkSource,
+                settingsRepository = localSettingsRepository,
+                appStateManager = localAppStateManager,
+                userLogoutManager = userLogoutManager,
+                trustedDeviceManager = trustedDeviceManager,
+                dispatcherManager = fakeDispatcherManager,
+                kdfManager = kdfManager,
+                pinProtectedUserKeyManager = pinProtectedUserKeyManager,
+                passwordPolicyManager = passwordPolicyManager,
+                keyRotationManager = keyRotationManager,
+                vaultKeyringAccountStore = accountStore,
+            )
+
+            // Simulate normal app restart and autofill launch.
+            localAppStateManager.appCreationState = AppCreationState.Created(isAutoFill = false)
+            assertFalse(keyringLockManager.isVaultUnlocked(USER_ID))
+            assertEquals(null, localAuthDiskSource.getUserAutoUnlockKey(USER_ID))
+
+            localAuthDiskSource.storeUserAutoUnlockKey(USER_ID, "reinjected-autofill-key")
+            localAppStateManager.appCreationState = AppCreationState.Created(isAutoFill = true)
+            assertFalse(keyringLockManager.isVaultUnlocked(USER_ID))
+            assertEquals(null, localAuthDiskSource.getUserAutoUnlockKey(USER_ID))
+
+            // Shared unlock guard refuses MasterPassword, PIN, and DeviceKey on keyring accounts.
+            val mpResult = keyringLockManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.MasterPasswordUnlock(
+                    password = "pw",
+                    masterPasswordUnlock = MOCK_MASTER_PASSWORD_UNLOCK_DATA,
+                ),
+                organizationKeys = null,
+            )
+            assertTrue(mpResult is VaultUnlockResult.InvalidStateError)
+
+            val pinResult = keyringLockManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.PinEnvelope(
+                    pin = "1234",
+                    pinProtectedUserKeyEnvelope = "env",
+                ),
+                organizationKeys = null,
+            )
+            assertTrue(pinResult is VaultUnlockResult.InvalidStateError)
+
+            val deviceKeyResult = keyringLockManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.DeviceKey(
+                    deviceKey = "dk",
+                    protectedDevicePrivateKey = "priv",
+                    deviceProtectedUserKey = "uk",
+                ),
+                organizationKeys = null,
+            )
+            assertTrue(deviceKeyResult is VaultUnlockResult.InvalidStateError)
+            coVerify(exactly = 0) { localVaultSdkSource.initializeCrypto(any(), any()) }
+        }
 
     // region helper functions
     private fun setAccountTokens(userIds: List<String> = listOf(USER_ID)) {

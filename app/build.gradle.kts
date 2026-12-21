@@ -174,6 +174,12 @@ configure<ApplicationExtension> {
         }
     }
 
+    sourceSets {
+        listOf("krotriPlayDebug", "krotriGithubDebug", "krotriFdroidDebug").forEach { variant ->
+            maybeCreate(variant).res.directories.add("src/krotriDebug/res")
+        }
+    }
+
     compileOptions {
         sourceCompatibility(libs.versions.jvmTarget.get())
         targetCompatibility(libs.versions.jvmTarget.get())

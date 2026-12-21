@@ -3,6 +3,8 @@ package com.x8bit.bitwarden.ky.keyring
 import android.content.Context
 import android.os.SystemClock
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
+import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -22,12 +24,24 @@ object VaultKeyringModule {
 
     @Provides
     @Singleton
+    fun provideKeyringLegacyUnlockRetirer(
+        authDiskSource: AuthDiskSource,
+        settingsDiskSource: SettingsDiskSource,
+        biometricsEncryptionManager: BiometricsEncryptionManager,
+    ): KeyringLegacyUnlockRetirer = KeyringLegacyUnlockRetirer(
+        authDiskSource = authDiskSource,
+        settingsDiskSource = settingsDiskSource,
+        biometricsEncryptionManager = biometricsEncryptionManager,
+    )
+
+    @Provides
+    @Singleton
     fun provideVaultKeyringAccountStore(
         @ApplicationContext context: Context,
-        authDiskSource: AuthDiskSource,
+        legacyUnlockRetirer: KeyringLegacyUnlockRetirer,
     ): VaultKeyringAccountStore = VaultKeyringAccountStore(
         context = context,
-        authDiskSource = authDiskSource,
+        legacyUnlockRetirer = legacyUnlockRetirer,
     )
 
     @Provides

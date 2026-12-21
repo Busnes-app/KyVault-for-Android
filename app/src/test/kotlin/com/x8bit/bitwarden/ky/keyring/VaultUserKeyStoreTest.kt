@@ -391,4 +391,62 @@ class VaultUserKeyStoreTest {
         assertTrue(store.wipeForAccount(vaultUserUuid = scope.vaultUserUuid, issuer = null))
         assertTrue(backend.keys.isEmpty(), "Orphaned alt alias must be cleaned even without record or pointer")
     }
+
+    @Test
+    fun `prepareUnlock checks owner before touching aliases or missing records for another account`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
+        val scopeB = scope.copy(userId = "user-B", vaultUserUuid = "vault-uuid-B")
+        val keyB = ByteArray(64) { (it + 63).toByte() }
+
+        // Save Account B's key and simulate a leftover staging alias alongside it.
+        val encB = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encB.cipher, keyB, scopeB))
+        backend.generateKey(VaultUserKeyStore.ALT_KEYSTORE_ALIAS)
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+
+        // Account A calling prepareUnlock must return DifferentAccount WITHOUT deleting any of B's aliases.
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.DifferentAccount,
+            store.prepareUnlock(
+                expectedVaultUserUuid = scopeA.vaultUserUuid,
+                expectedIssuer = scopeA.issuer,
+            ),
+        )
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+        assertTrue(store.hasCachedRecord())
+
+        // Even if B's record file is missing while pointer still names B, Account A must not wipe B's pointer/alias.
+        assertTrue(File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).delete())
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.DifferentAccount,
+            store.prepareUnlock(
+                expectedVaultUserUuid = scopeA.vaultUserUuid,
+                expectedIssuer = scopeA.issuer,
+            ),
+        )
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+        assertTrue(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).isFile)
+
+        // When Account B itself calls prepareUnlock and its record file is missing, B's orphaned aliases ARE wiped.
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.Invalidated,
+            store.prepareUnlock(
+                expectedVaultUserUuid = scopeB.vaultUserUuid,
+                expectedIssuer = scopeB.issuer,
+            ),
+        )
+        assertTrue(backend.keys.isEmpty())
+        assertFalse(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).exists())
+    }
 }

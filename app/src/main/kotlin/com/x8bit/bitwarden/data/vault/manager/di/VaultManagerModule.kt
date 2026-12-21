@@ -186,6 +186,7 @@ object VaultManagerModule {
         pinProtectedUserKeyManager: PinProtectedUserKeyManager,
         passwordPolicyManager: PasswordPolicyManager,
         keyRotationManager: KeyRotationManager,
+        vaultKeyringAccountStore: VaultKeyringAccountStore,
     ): VaultLockManager =
         VaultLockManagerImpl(
             context = context,
@@ -203,6 +204,7 @@ object VaultManagerModule {
             pinProtectedUserKeyManager = pinProtectedUserKeyManager,
             passwordPolicyManager = passwordPolicyManager,
             keyRotationManager = keyRotationManager,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
         )
 
     @Provides

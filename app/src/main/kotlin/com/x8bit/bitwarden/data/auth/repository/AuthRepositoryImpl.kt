@@ -499,10 +499,13 @@ internal class AuthRepositoryImpl(
                             accountCryptographicState = response.accountCryptographicState,
                         )
                         if (shouldTrustDevice) {
-                            authDiskSource.storeDeviceKey(
-                                userId = userId,
-                                deviceKey = response.deviceKey,
-                            )
+                            val write = {
+                                authDiskSource.storeDeviceKey(
+                                    userId = userId,
+                                    deviceKey = response.deviceKey,
+                                )
+                            }
+                            vaultKeyringAccountStore?.runIfNotKeyringAccount(userId, write) ?: write()
                         }
                     }
             }
@@ -1536,6 +1539,7 @@ internal class AuthRepositoryImpl(
             ?.profile
             ?: return ValidatePinResult.Error(error = NoActiveUserException())
         if (vaultKeyringAccountStore?.hasKeyringWrap(activeAccount.userId) == true) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(activeAccount.userId)
             authDiskSource.clearPinMaterial(userId = activeAccount.userId)
             return ValidatePinResult.Error(
                 error = IllegalStateException("PIN unlock is disabled for keyring accounts."),

@@ -20,6 +20,7 @@ import com.bitwarden.network.model.BitwardenServiceClientConfig
 import com.bitwarden.network.service.EventService
 import com.bitwarden.network.service.PushService
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.data.auth.datasource.sdk.AuthSdkSource
 import com.x8bit.bitwarden.data.auth.manager.AddTotpItemFromAuthenticatorManager
 import com.x8bit.bitwarden.data.auth.manager.AuthStateManager
@@ -545,8 +546,10 @@ object PlatformManagerModule {
     fun provideKeyRotationManager(
         authDiskSource: AuthDiskSource,
         vaultSdkSource: VaultSdkSource,
+        vaultKeyringAccountStore: VaultKeyringAccountStore,
     ): KeyRotationManager = KeyRotationManagerImpl(
         authDiskSource = authDiskSource,
         vaultSdkSource = vaultSdkSource,
+        vaultKeyringAccountStore = vaultKeyringAccountStore,
     )
 }

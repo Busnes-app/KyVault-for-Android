@@ -163,7 +163,8 @@ class UserStateManagerImpl(
 
     private fun isDeviceTrusted(
         userId: String,
-    ): Boolean = authDiskSource.getDeviceKey(userId = userId) != null
+    ): Boolean = !hasKeyringWrap(userId = userId) &&
+        authDiskSource.getDeviceKey(userId = userId) != null
 
     private fun hasKeyringWrap(
         userId: String,

@@ -4,6 +4,7 @@ import org.bouncycastle.crypto.AsymmetricCipherKeyPair
 import org.bouncycastle.crypto.hpke.HPKE
 import org.bouncycastle.pqc.crypto.xwing.XWingPrivateKeyParameters
 import org.bouncycastle.pqc.crypto.xwing.XWingPublicKeyParameters
+import java.io.Closeable
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -33,9 +34,17 @@ object VaultXWing {
     class PrivateKey internal constructor(
         private val seedBytes: ByteArray,
         internal val keyPair: AsymmetricCipherKeyPair,
-    ) {
+    ) : Closeable {
         val seed: ByteArray get() = seedBytes.clone()
         val publicKey: PublicKey get() = PublicKey(newHpke().serializePublicKey(keyPair.public))
+
+        fun wipe() {
+            seedBytes.fill(0)
+        }
+
+        override fun close() = wipe()
+
+        internal fun seedRefForTest(): ByteArray = seedBytes
     }
 
     class PublicKey internal constructor(private val encoded: ByteArray) {
@@ -52,15 +61,25 @@ object VaultXWing {
 
     fun generate(): PrivateKey {
         val seed = ByteArray(SEED_BYTES)
-        random.nextBytes(seed)
-        return fromSeed(seed)
+        return try {
+            random.nextBytes(seed)
+            fromSeed(seed)
+        } finally {
+            seed.fill(0)
+        }
     }
 
     fun fromSeed(seed: ByteArray): PrivateKey {
         require(seed.size == SEED_BYTES) { "xwing: seed must be exactly $SEED_BYTES bytes" }
-        val priv = XWingPrivateKeyParameters(seed)
+        val seedCopy = seed.clone()
+        val priv = try {
+            XWingPrivateKeyParameters(seedCopy)
+        } catch (e: Exception) {
+            seedCopy.fill(0)
+            throw e
+        }
         val kp = AsymmetricCipherKeyPair(priv.publicKeyParameters, priv)
-        return PrivateKey(seed.clone(), kp)
+        return PrivateKey(seedCopy, kp)
     }
 
     fun parsePublicKey(bytes: ByteArray): PublicKey {
@@ -95,6 +114,9 @@ object VaultXWing {
             ctx.open(aad ?: ByteArray(0), ct)
         } catch (_: Exception) {
             throw IllegalArgumentException("xwing: message does not open")
+        } finally {
+            enc.fill(0)
+            ct.fill(0)
         }
     }
 }

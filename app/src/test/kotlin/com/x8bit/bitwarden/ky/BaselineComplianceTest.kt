@@ -66,20 +66,70 @@ class BaselineComplianceTest {
     }
 
     @Test
-    fun `krotri network security config pins hosted domains to system CAs while keeping self-hosted user CAs`() {
-        val krotriConfig = locateRepoFile("app/src/krotri/res/xml/network_security_config.xml")
-        assertTrue(krotriConfig.isFile, "Expected Krotri flavor network_security_config.xml")
+    fun `krotri network security config pins hosted domains to system CAs across release and debug variants`() {
+        val krotriReleaseConfig = locateRepoFile("app/src/krotri/res/xml/network_security_config.xml")
+        assertTrue(krotriReleaseConfig.isFile, "Expected Krotri flavor network_security_config.xml")
+        assertKrotriNetworkSecurityConfig(
+            file = krotriReleaseConfig,
+            expectedBaseCleartext = "false",
+        )
 
-        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(krotriConfig)
+        val krotriDebugConfig = locateRepoFile("app/src/krotriDebug/res/xml/network_security_config.xml")
+        assertTrue(krotriDebugConfig.isFile, "Expected Krotri debug network_security_config.xml")
+        assertKrotriNetworkSecurityConfig(
+            file = krotriDebugConfig,
+            expectedBaseCleartext = "true",
+        )
+
+        // Verify actual Gradle-merged/packaged network_security_config.xml for every Krotri variant present.
+        val packagedResRoot = locateRepoFile("app/build/intermediates/packaged_res")
+        val mergedKrotriConfigs = packagedResRoot
+            .walkTopDown()
+            .filter {
+                it.isFile &&
+                    it.name == "network_security_config.xml" &&
+                    it.path.contains("/krotri")
+            }
+            .toList()
+        if (BuildConfig.IS_HOSTED_BRAND) {
+            assertTrue(
+                mergedKrotriConfigs.isNotEmpty(),
+                "Expected at least one merged Krotri network_security_config.xml under $packagedResRoot",
+            )
+        }
+        for (mergedFile in mergedKrotriConfigs) {
+            val isDebugVariant = mergedFile.path.contains("Debug/")
+            assertKrotriNetworkSecurityConfig(
+                file = mergedFile,
+                expectedBaseCleartext = if (isDebugVariant) "true" else "false",
+            )
+        }
+
+        // Main (self-hosted ky flavor) config remains untouched and preserves user CAs.
+        val mainConfig = locateRepoFile("app/src/main/res/xml/network_security_config.xml")
+        val mainDoc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(mainConfig)
+        val mainBase = mainDoc.getElementsByTagName("base-config").item(0) as Element
+        assertTrue("user" in certificateSources(mainBase))
+    }
+
+    private fun assertKrotriNetworkSecurityConfig(
+        file: File,
+        expectedBaseCleartext: String,
+    ) {
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
         doc.documentElement.normalize()
 
         val baseConfigs = doc.getElementsByTagName("base-config")
-        assertEquals(1, baseConfigs.length)
+        assertEquals(1, baseConfigs.length, "Expected 1 base-config in $file")
         val baseConfig = baseConfigs.item(0) as Element
-        assertEquals("false", baseConfig.getAttribute("cleartextTrafficPermitted"))
+        assertEquals(
+            expectedBaseCleartext,
+            baseConfig.getAttribute("cleartextTrafficPermitted"),
+            "Unexpected base-config cleartextTrafficPermitted in $file",
+        )
         val baseCerts = certificateSources(baseConfig)
-        assertTrue("system" in baseCerts, "base-config must trust system CAs")
-        assertTrue("user" in baseCerts, "base-config must keep user CAs for self-hosted servers")
+        assertTrue("system" in baseCerts, "base-config must trust system CAs in $file")
+        assertTrue("user" in baseCerts, "base-config must keep user CAs for self-hosted servers in $file")
 
         val domainConfigs = doc.getElementsByTagName("domain-config")
         var krotriAppConfig: Element? = null
@@ -100,18 +150,12 @@ class BaselineComplianceTest {
                 }
             }
         }
-        assertNotNull(krotriAppConfig, "krotri.app must be pinned in Krotri network_security_config.xml")
-        assertNotNull(krotriComConfig, "krotri.com must be pinned in Krotri network_security_config.xml")
-        assertEquals("false", krotriAppConfig!!.getAttribute("cleartextTrafficPermitted"))
-        assertEquals(setOf("system"), certificateSources(krotriAppConfig))
-        assertEquals("false", krotriComConfig!!.getAttribute("cleartextTrafficPermitted"))
-        assertEquals(setOf("system"), certificateSources(krotriComConfig))
-
-        // Main (self-hosted ky flavor) config remains untouched and preserves user CAs.
-        val mainConfig = locateRepoFile("app/src/main/res/xml/network_security_config.xml")
-        val mainDoc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(mainConfig)
-        val mainBase = mainDoc.getElementsByTagName("base-config").item(0) as Element
-        assertTrue("user" in certificateSources(mainBase))
+        assertNotNull(krotriAppConfig, "krotri.app must be pinned in $file")
+        assertNotNull(krotriComConfig, "krotri.com must be pinned in $file")
+        assertEquals("false", krotriAppConfig!!.getAttribute("cleartextTrafficPermitted"), "krotri.app in $file")
+        assertEquals(setOf("system"), certificateSources(krotriAppConfig), "krotri.app certs in $file")
+        assertEquals("false", krotriComConfig!!.getAttribute("cleartextTrafficPermitted"), "krotri.com in $file")
+        assertEquals(setOf("system"), certificateSources(krotriComConfig), "krotri.com certs in $file")
     }
 
     private fun certificateSources(parent: Element): Set<String> {

@@ -292,6 +292,12 @@ internal class VaultRepositoryImpl(
     override suspend fun unlockVaultWithBiometrics(cipher: Cipher): VaultUnlockResult {
         val userId = activeUserId
             ?: return VaultUnlockResult.InvalidStateError(error = NoActiveUserException())
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
+            return VaultUnlockResult.InvalidStateError(
+                error = IllegalStateException("Legacy biometrics unlock is disabled for keyring accounts."),
+            )
+        }
         val biometricsKey = authDiskSource
             .getUserBiometricUnlockKey(userId = userId)
             ?: return VaultUnlockResult.InvalidStateError(
@@ -357,6 +363,12 @@ internal class VaultRepositoryImpl(
     ): VaultUnlockResult {
         val userId = activeUserId
             ?: return VaultUnlockResult.InvalidStateError(error = NoActiveUserException())
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
+            return VaultUnlockResult.InvalidStateError(
+                error = IllegalStateException("Master password unlock is disabled for keyring accounts."),
+            )
+        }
 
         val activeAccount = authDiskSource.userState?.activeAccount
         val masterPasswordUnlock = activeAccount
@@ -389,6 +401,7 @@ internal class VaultRepositoryImpl(
             error = NoActiveUserException(),
         )
         if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
             authDiskSource.clearPinMaterial(userId = userId)
             return VaultUnlockResult.InvalidStateError(
                 error = IllegalStateException("PIN unlock is disabled for keyring accounts."),

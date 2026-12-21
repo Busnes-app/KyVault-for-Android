@@ -4,6 +4,7 @@ import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import com.bitwarden.core.data.util.flatMap
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import kotlinx.coroutines.flow.Flow
 import timber.log.Timber
 
@@ -13,6 +14,7 @@ import timber.log.Timber
 internal class KeyRotationManagerImpl(
     private val authDiskSource: AuthDiskSource,
     private val vaultSdkSource: VaultSdkSource,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : KeyRotationManager {
     private val mutableShouldRotateBiometricKey = bufferedMutableSharedFlow<Unit>()
     override val shouldRotateBiometricKey: Flow<Unit> = mutableShouldRotateBiometricKey
@@ -32,13 +34,23 @@ internal class KeyRotationManagerImpl(
     }
 
     override suspend fun rotateAutoUnlockKey(userId: String) {
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
+            return
+        }
         authDiskSource
             .getUserAutoUnlockKey(userId = userId)
             ?.let { getRotatedKeyIfNecessary(userId = userId, keyToRotate = it) }
-            ?.let {
+            ?.let { rotated ->
                 Timber.i("Rotating Auto Unlock Key")
                 // Store the new key to disk for future usage.
-                authDiskSource.storeUserAutoUnlockKey(userId = userId, userAutoUnlockKey = it)
+                val write = {
+                    authDiskSource.storeUserAutoUnlockKey(
+                        userId = userId,
+                        userAutoUnlockKey = rotated,
+                    )
+                }
+                vaultKeyringAccountStore?.runIfNotKeyringAccount(userId, write) ?: write()
             }
     }
 

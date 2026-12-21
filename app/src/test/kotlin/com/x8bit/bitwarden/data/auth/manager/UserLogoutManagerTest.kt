@@ -418,20 +418,60 @@ class UserLogoutManagerTest {
     }
 
     @Test
-    fun `softLogout and wipeTokensAndKeyringForTier2 pass target userId to keyring flow manager and clear PIN material`() {
+    fun `softLogout and wipeTokensAndKeyringForTier2 clear PIN only for keyring accounts`() {
+        val keyringAccountStore: VaultKeyringAccountStore = mockk {
+            every { hasKeyringWrap(USER_ID_1) } returns true
+            every { hasKeyringWrap(USER_ID_2) } returns false
+        }
+        val logoutManagerWithKeyring = UserLogoutManagerImpl(
+            authDiskSource = authDiskSource,
+            generatorDiskSource = generatorDiskSource,
+            passwordHistoryDiskSource = passwordHistoryDiskSource,
+            pushDiskSource = pushDiskSource,
+            settingsDiskSource = settingsDiskSource,
+            toastManager = toastManager,
+            vaultDiskSource = vaultDiskSource,
+            vaultSdkSource = vaultSdkSource,
+            dispatcherManager = FakeDispatcherManager(),
+            credentialExchangeRegistryManager = credentialExchangeRegistryManager,
+            userNotificationPolicyManager = userNotificationPolicyManager,
+            vaultKeyringFlowManager = vaultKeyringFlowManager,
+            vaultKeyringAccountStore = keyringAccountStore,
+        )
         setupSoftLogoutStubs(userId = USER_ID_2)
         setupPinClearStubs(userId = USER_ID_1)
         every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_2) } returns false
         every { authDiskSource.storeAccountTokens(userId = USER_ID_1, accountTokens = null) } just runs
+        every { authDiskSource.storeAccountTokens(userId = USER_ID_2, accountTokens = null) } just runs
 
-        userLogoutManager.softLogout(userId = USER_ID_2, reason = LogoutReason.Timeout)
-        userLogoutManager.wipeTokensAndKeyringForTier2(
+        // Non-keyring account USER_ID_2 softLogout restores PIN; Tier 2 wipe does NOT clear its PIN.
+        logoutManagerWithKeyring.softLogout(userId = USER_ID_2, reason = LogoutReason.Timeout)
+        logoutManagerWithKeyring.wipeTokensAndKeyringForTier2(
+            userId = USER_ID_2,
+            reason = LogoutReason.RefreshForbidden,
+        )
+        verify(exactly = 0) {
+            authDiskSource.storeEncryptedPin(userId = USER_ID_2, encryptedPin = null)
+            authDiskSource.storePinLength(userId = USER_ID_2, pinLength = null)
+            @Suppress("DEPRECATION")
+            authDiskSource.storePinProtectedUserKey(userId = USER_ID_2, pinProtectedUserKey = null)
+            authDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
+                userId = USER_ID_2,
+                pinProtectedUserKeyEnvelope = null,
+            )
+            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                userId = USER_ID_2,
+                pinProtectedUserKeyEnvelope = null,
+            )
+        }
+
+        // Keyring account USER_ID_1 Tier 2 wipe DOES clear its PIN material and leaves USER_ID_2 untouched.
+        logoutManagerWithKeyring.wipeTokensAndKeyringForTier2(
             userId = USER_ID_1,
             reason = LogoutReason.RefreshForbidden,
         )
 
         verify(exactly = 1) {
-            vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
             vaultKeyringFlowManager.wipeForTier2(USER_ID_1)
             authDiskSource.storeEncryptedPin(userId = USER_ID_1, encryptedPin = null)
             authDiskSource.storePinLength(userId = USER_ID_1, pinLength = null)
@@ -445,6 +485,9 @@ class UserLogoutManagerTest {
                 userId = USER_ID_1,
                 pinProtectedUserKeyEnvelope = null,
             )
+        }
+        verify(exactly = 2) {
+            vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
         }
     }
 

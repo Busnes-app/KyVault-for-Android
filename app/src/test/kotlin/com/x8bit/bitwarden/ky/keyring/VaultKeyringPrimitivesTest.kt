@@ -2,11 +2,15 @@ package com.x8bit.bitwarden.ky.keyring
 
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
+import java.util.Base64
 
 /**
  * Unit tests for Vault Android Wave 3 keyring protocol primitives:
@@ -185,5 +189,54 @@ class VaultKeyringPrimitivesTest {
         assertArrayEquals(ctAndTag, parsed.ciphertextAndTag)
         assertNull(VaultUserKeyRecordFormat.decode(encoded.copyOf().also { it[0] = 0x02 }))
         assertNull(VaultUserKeyRecordFormat.decode(ByteArray(10)))
+    }
+
+    @Test
+    fun `VaultXWing PrivateKey wipe zeroes internal seed buffer`() {
+        val seed = ByteArray(VaultXWing.SEED_BYTES) { (it + 5).toByte() }
+        val priv = VaultXWing.fromSeed(seed)
+        val internalSeedRef = priv.seedRefForTest()
+        assertTrue(internalSeedRef.any { it != 0.toByte() })
+
+        priv.wipe()
+        assertTrue(internalSeedRef.all { it == 0.toByte() }, "PrivateKey.wipe() must zero seedBytes")
+        // Original caller seed buffer is independent and can be wiped separately.
+        assertTrue(seed.any { it != 0.toByte() })
+        seed.fill(0)
+        assertTrue(seed.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun `duplicate JSON object key detection and JWT subject extraction`() {
+        assertFalse(VaultKeyringProtocol.hasDuplicateJsonObjectKeys("""{"code":"c1","state":"s1"}"""))
+        assertTrue(
+            VaultKeyringProtocol.hasDuplicateJsonObjectKeys(
+                """{"code":"c1","state":"expected","state":"other"}""",
+            ),
+        )
+        assertTrue(
+            VaultKeyringProtocol.hasDuplicateJsonObjectKeys(
+                """{"code":"c1","state":"other","state":"expected"}""",
+            ),
+        )
+        assertTrue(
+            VaultKeyringProtocol.hasDuplicateJsonObjectKeys(
+                """{"code":"c1","state":"other","\u0073tate":"expected"}""",
+            ),
+        )
+
+        fun jwt(payloadJson: String): String {
+            val h = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("""{"alg":"RS256","typ":"JWT"}""".toByteArray(StandardCharsets.UTF_8))
+            val p = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(payloadJson.toByteArray(StandardCharsets.UTF_8))
+            return "$h.$p.sig"
+        }
+
+        assertEquals("user-uuid-1", VaultKeyringProtocol.extractJwtSubjectOrNull(jwt("""{"sub":"user-uuid-1"}""")))
+        assertNull(VaultKeyringProtocol.extractJwtSubjectOrNull("not-a-jwt"))
+        assertNull(VaultKeyringProtocol.extractJwtSubjectOrNull(jwt("""{"sub":""}""")))
+        assertNull(VaultKeyringProtocol.extractJwtSubjectOrNull(jwt("""{"sub":123}""")))
+        assertNull(VaultKeyringProtocol.extractJwtSubjectOrNull(jwt("""{"sub":"a","sub":"b"}""")))
     }
 }

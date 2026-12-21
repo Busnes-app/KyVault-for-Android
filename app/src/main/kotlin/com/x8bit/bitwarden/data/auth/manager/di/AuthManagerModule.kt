@@ -153,11 +153,13 @@ object AuthManagerModule {
         authDiskSource: AuthDiskSource,
         vaultSdkSource: VaultSdkSource,
         devicesService: DevicesService,
+        vaultKeyringAccountStore: VaultKeyringAccountStore,
     ): TrustedDeviceManager =
         TrustedDeviceManagerImpl(
             authDiskSource = authDiskSource,
             vaultSdkSource = vaultSdkSource,
             devicesService = devicesService,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
         )
 
     @Provides

@@ -105,6 +105,7 @@ class FakeAuthDiskSource : AuthDiskSource {
         storedPinProtectedUserKeys.remove(userId)
         storedV2UpgradeTokens.remove(userId)
         storedUserKeyIds.remove(userId)
+        storedDeviceKey.remove(userId)
 
         mutableShouldUseKeyConnectorFlowMap.remove(userId)
         mutableOrganizationsFlowMap.remove(userId)
@@ -114,7 +115,6 @@ class FakeAuthDiskSource : AuthDiskSource {
         mutablePersistentPinProtectedUserKeyEnvelopesFlowMap.remove(userId)
 
         // Certain values are never removed as required by the feature requirements:
-        // * DeviceKey
         // * PendingAuthRequest
         // * OnboardingStatus
         // * V2EncryptedMigrationsGracePeriodStart

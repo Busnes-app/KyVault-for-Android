@@ -88,25 +88,29 @@ internal class PinProtectedUserKeyManagerImpl(
         pinProtectedUserKeyEnvelope: String?,
         inMemoryOnly: Boolean,
     ) {
-        authDiskSource.storeEncryptedPin(userId = userId, encryptedPin = encryptedPin)
-        if (inMemoryOnly) {
-            authDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
+        val write = {
+            authDiskSource.storeEncryptedPin(userId = userId, encryptedPin = encryptedPin)
+            if (inMemoryOnly) {
+                authDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
+                    userId = userId,
+                    pinProtectedUserKeyEnvelope = pinProtectedUserKeyEnvelope,
+                )
+            } else {
+                authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                    userId = userId,
+                    pinProtectedUserKeyEnvelope = pinProtectedUserKeyEnvelope,
+                )
+            }
+            // This property is deprecated and we should be migrated to the PinProtectedUserKeyEnvelope.
+            // Because of this, we always clear this value and it should always be cleared at the disk
+            // level, not the in-memory level.
+            @Suppress("DEPRECATION")
+            authDiskSource.storePinProtectedUserKey(
                 userId = userId,
-                pinProtectedUserKeyEnvelope = pinProtectedUserKeyEnvelope,
-            )
-        } else {
-            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = pinProtectedUserKeyEnvelope,
+                pinProtectedUserKey = null,
+                inMemoryOnly = false,
             )
         }
-        // This property is deprecated and we should be migrated to the PinProtectedUserKeyEnvelope.
-        // Because of this, we always clear this value and it should always be cleared at the disk
-        // level, not the in-memory level.
-        authDiskSource.storePinProtectedUserKey(
-            userId = userId,
-            pinProtectedUserKey = null,
-            inMemoryOnly = false,
-        )
+        vaultKeyringAccountStore?.runIfNotKeyringAccount(userId, write) ?: write()
     }
 }

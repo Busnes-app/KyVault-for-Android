@@ -389,7 +389,6 @@ class AuthDiskSourceTest {
 
         // We do not clear these even when you call clear storage
         assertEquals(pendingAuthRequestJson, authDiskSource.getPendingAuthRequest(userId = userId))
-        assertEquals(deviceKey, authDiskSource.getDeviceKey(userId = userId))
         assertEquals(shouldTrustDevice, authDiskSource.getShouldTrustDevice(userId = userId))
         assertEquals(
             OnboardingStatus.AUTOFILL_SETUP,
@@ -401,6 +400,7 @@ class AuthDiskSourceTest {
         )
 
         // These should be cleared
+        assertNull(authDiskSource.getDeviceKey(userId = userId))
         assertNull(authDiskSource.getUserBiometricInitVector(userId = userId))
         assertNull(authDiskSource.getUserBiometricUnlockKey(userId = userId))
         assertNull(authDiskSource.getInvalidUnlockAttempts(userId = userId))

@@ -94,6 +94,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
             )
         }
 
+        val isKeyringAccount = vaultKeyringAccountStore.hasKeyringWrap(activeAccount.userId)
         val specialCircumstance = specialCircumstanceManager.specialCircumstance
         val showAccountMenu =
             route.unlockType == UnlockType.STANDARD &&
@@ -109,7 +110,11 @@ class VaultUnlockViewModel @AssistedInject constructor(
             environmentUrl = activeAccount.environment.label,
             input = "",
             isBiometricEnabled = activeAccount.isBiometricsEnabled,
-            isBiometricsValid = authRepository.isBiometricIntegrityValid(activeAccount.userId),
+            isBiometricsValid = if (isKeyringAccount) {
+                vaultUserKeyStore.hasCachedRecord()
+            } else {
+                authRepository.isBiometricIntegrityValid(activeAccount.userId)
+            },
             showAccountMenu = showAccountMenu,
             showBiometricInvalidatedMessage = false,
             vaultUnlockType = vaultUnlockType,
@@ -351,6 +356,10 @@ class VaultUnlockViewModel @AssistedInject constructor(
 
     private fun handleUnlockClick() {
         val activeUserId = authRepository.activeUserId ?: return
+        if (vaultKeyringAccountStore.hasKeyringWrap(activeUserId)) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(activeUserId)
+            return
+        }
 
         if (state.input.isEmpty()) {
             mutableStateFlow.update {
@@ -434,7 +443,9 @@ class VaultUnlockViewModel @AssistedInject constructor(
             }
 
             is VaultUnlockResult.BiometricDecodingError -> {
-                authRepository.clearBiometrics(userId = state.userId)
+                if (!vaultKeyringAccountStore.hasKeyringWrap(state.userId)) {
+                    authRepository.clearBiometrics(userId = state.userId)
+                }
                 mutableStateFlow.update {
                     it.copy(
                         isBiometricsValid = false,
@@ -489,7 +500,9 @@ class VaultUnlockViewModel @AssistedInject constructor(
     ) {
         val failureCount = state.keystoreAuthorizationFailureCount + 1
         if (failureCount >= KEYSTORE_AUTH_FAILURES_BEFORE_CLEAR) {
-            authRepository.clearBiometrics(userId = state.userId)
+            if (!vaultKeyringAccountStore.hasKeyringWrap(state.userId)) {
+                authRepository.clearBiometrics(userId = state.userId)
+            }
             mutableStateFlow.update {
                 it.copy(
                     isBiometricsValid = false,
@@ -564,6 +577,26 @@ class VaultUnlockViewModel @AssistedInject constructor(
     }
 
     private fun promptForBiometricsIfAvailable() {
+        if (vaultKeyringAccountStore.hasKeyringWrap(state.userId)) {
+            if (!state.showBiometricLogin || state.isFromLockFlow) return
+            val metadata = vaultKeyringAccountStore.getMetadata(state.userId)
+            when (
+                val prepared = vaultUserKeyStore.prepareUnlock(
+                    expectedVaultUserUuid = state.userId,
+                    expectedIssuer = metadata?.issuer,
+                )
+            ) {
+                is VaultUserKeyStore.PrepareResult.Ready -> {
+                    sendEvent(VaultUnlockEvent.PromptForBiometrics(cipher = prepared.cipher))
+                }
+
+                VaultUserKeyStore.PrepareResult.DifferentAccount,
+                VaultUserKeyStore.PrepareResult.NoDeviceLock,
+                VaultUserKeyStore.PrepareResult.Invalidated,
+                    -> Unit
+            }
+            return
+        }
         val cipher = authRepository.getOrCreateCipher(state.userId)
         if (state.showBiometricLogin && cipher != null && !state.isFromLockFlow) {
             sendEvent(VaultUnlockEvent.PromptForBiometrics(cipher = cipher))

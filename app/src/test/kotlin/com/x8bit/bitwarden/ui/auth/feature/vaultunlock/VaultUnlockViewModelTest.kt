@@ -24,6 +24,8 @@ import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.model.UnlockType
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.unlockScreenInputLabel
@@ -1549,6 +1551,77 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             authRepository.hasPendingAccountAddition = true
         }
     }
+
+    @Test
+    fun `keyring account automatic biometrics uses VaultUserKeyStore and never touches legacy cipher`() =
+        runTest {
+            val keyringCipher = mockk<Cipher>()
+            val keyringMetadata = VaultKeyringAccountStore.KeyringAccountMetadata(
+                vaultUserUuid = USER_ID,
+                issuer = "https://id.krotri.app",
+                orgId = "org-1",
+                kyUserId = "ky-user-1",
+                keyVersion = 1,
+                hasMasterPassword = false,
+            )
+            val mockKeyringAccountStore = mockk<VaultKeyringAccountStore>(relaxed = true) {
+                every { hasKeyringWrap(USER_ID) } returns true
+                every { getMetadata(USER_ID) } returns keyringMetadata
+            }
+            val mockUserKeyStore = mockk<VaultUserKeyStore>(relaxed = true) {
+                every { hasCachedRecord() } returns true
+                every {
+                    prepareUnlock(
+                        expectedVaultUserUuid = USER_ID,
+                        expectedIssuer = "https://id.krotri.app",
+                    )
+                } returns VaultUserKeyStore.PrepareResult.Ready(keyringCipher)
+            }
+            mutableUserStateFlow.value = UserState(
+                activeUserId = USER_ID,
+                accounts = listOf(
+                    DEFAULT_ACCOUNT.copy(
+                        isVaultUnlocked = false,
+                        isBiometricsEnabled = true,
+                        hasMasterPassword = false,
+                        hasKeyringWrap = true,
+                    ),
+                ),
+            )
+
+            val viewModel = VaultUnlockViewModel(
+                route = AuthGraph.VaultUnlockRoute(unlockType = UnlockType.STANDARD),
+                savedStateHandle = SavedStateHandle(),
+                authRepository = authRepository,
+                vaultRepo = vaultRepository,
+                bitwardenCredentialManager = bitwardenCredentialManager,
+                specialCircumstanceManager = specialCircumstanceManager,
+                appResumeManager = appResumeManager,
+                vaultLockManager = vaultLockManager,
+                vaultUserKeyStore = mockUserKeyStore,
+                vaultKeyringAccountStore = mockKeyringAccountStore,
+            )
+
+            viewModel.eventFlow.test {
+                assertEquals(VaultUnlockEvent.PromptForBiometrics(keyringCipher), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+            verify(exactly = 0) {
+                authRepository.getOrCreateCipher(any())
+                authRepository.isBiometricIntegrityValid(any())
+                authRepository.clearBiometrics(any())
+            }
+            verify(atLeast = 1) {
+                mockUserKeyStore.prepareUnlock(
+                    expectedVaultUserUuid = USER_ID,
+                    expectedIssuer = "https://id.krotri.app",
+                )
+            }
+            verify(exactly = 0) {
+                mockUserKeyStore.wipe()
+                mockUserKeyStore.wipeForAccount(any(), any())
+            }
+        }
 
     private fun createViewModel(
         state: VaultUnlockState? = null,

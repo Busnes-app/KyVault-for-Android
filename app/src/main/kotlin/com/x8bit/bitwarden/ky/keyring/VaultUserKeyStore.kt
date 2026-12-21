@@ -287,6 +287,15 @@ class VaultUserKeyStore(
             wipeLocked()
             return@synchronized PrepareResult.Invalidated
         }
+        // Verify pointer ownership BEFORE touching any staging alias or record file so another
+        // account's cached record or Keystore alias is never wiped.
+        if (expectedVaultUserUuid != null && pointer.vaultUserUuid != null) {
+            val ownerMatches = pointer.vaultUserUuid == expectedVaultUserUuid &&
+                (expectedIssuer == null || pointer.issuer == null || pointer.issuer == expectedIssuer)
+            if (!ownerMatches) {
+                return@synchronized PrepareResult.DifferentAccount
+            }
+        }
         val activeAlias = pointer.alias
         // If no save is in progress, clean up any orphaned staging key/file from a prior process death.
         if (pendingSaveAlias == null) {
@@ -298,13 +307,6 @@ class VaultUserKeyStore(
         if (!file.isFile) {
             wipeLocked()
             return@synchronized PrepareResult.Invalidated
-        }
-        if (expectedVaultUserUuid != null && pointer.vaultUserUuid != null) {
-            val ownerMatches = pointer.vaultUserUuid == expectedVaultUserUuid &&
-                (expectedIssuer == null || pointer.issuer == null || pointer.issuer == expectedIssuer)
-            if (!ownerMatches) {
-                return@synchronized PrepareResult.DifferentAccount
-            }
         }
         val parsed = runCatching { VaultUserKeyRecordFormat.decode(file.readBytes()) }.getOrNull()
             ?: run {

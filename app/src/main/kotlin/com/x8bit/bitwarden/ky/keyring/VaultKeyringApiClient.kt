@@ -121,6 +121,12 @@ class VaultKeyringApiClient(
                         "Native start failed with HTTP ${resp.code}.",
                     )
                 }
+                if (VaultKeyringProtocol.hasDuplicateJsonObjectKeys(raw, json)) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                        "Native start response contains duplicate JSON keys.",
+                    )
+                }
                 json.decodeFromString(NativeStartResponse.serializer(), raw)
             }
         } catch (e: IOException) {
@@ -154,6 +160,12 @@ class VaultKeyringApiClient(
                         VaultKeyringErrorCode.UNAVAILABLE
                     }
                     throw VaultKeyringException(code, "Native exchange failed with HTTP ${resp.code}.")
+                }
+                if (VaultKeyringProtocol.hasDuplicateJsonObjectKeys(raw, json)) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                        "Native exchange response contains duplicate JSON keys.",
+                    )
                 }
                 val parsed = json.decodeFromString(NativeExchangeResponse.serializer(), raw)
                 val returnedState = parsed.state
@@ -205,6 +217,12 @@ class VaultKeyringApiClient(
                         "Claiming keyring binding failed with HTTP ${resp.code}.",
                     )
                 }
+                if (VaultKeyringProtocol.hasDuplicateJsonObjectKeys(raw, json)) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                        "Keyring binding response contains duplicate JSON keys.",
+                    )
+                }
                 val parsed = json.decodeFromString(BindingResponseJson.serializer(), raw)
                 VaultKeyringBinding(
                     handoffExpected = parsed.handoffExpected,
@@ -244,9 +262,15 @@ class VaultKeyringApiClient(
             httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body.string()
                 when {
-                    resp.isSuccessful -> GetKeyringOutcome.Found(
-                        json.decodeFromString(KeyringEnvelopeResponse.serializer(), raw),
-                    )
+                    resp.isSuccessful -> {
+                        if (VaultKeyringProtocol.hasDuplicateJsonObjectKeys(raw, json)) {
+                            GetKeyringOutcome.Failed(resp.code, "Duplicate JSON keys in keyring response")
+                        } else {
+                            GetKeyringOutcome.Found(
+                                json.decodeFromString(KeyringEnvelopeResponse.serializer(), raw),
+                            )
+                        }
+                    }
                     resp.code == 404 -> GetKeyringOutcome.NotInitialized
                     else -> GetKeyringOutcome.Failed(resp.code, "HTTP ${resp.code}")
                 }

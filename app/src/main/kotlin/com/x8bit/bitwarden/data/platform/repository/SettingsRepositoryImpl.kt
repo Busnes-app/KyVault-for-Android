@@ -489,22 +489,59 @@ class SettingsRepositoryImpl(
     }
 
     override fun getVaultTimeoutStateFlow(userId: String): StateFlow<VaultTimeout> =
-        settingsDiskSource
-            .getVaultTimeoutInMinutesFlow(userId = userId)
-            .map { it.toVaultTimeout() }
+        combine(
+            settingsDiskSource.getVaultTimeoutInMinutesFlow(userId = userId),
+            vaultKeyringAccountStore?.changesFlow ?: flowOf(0L),
+        ) { timeoutMinutes, _ ->
+            effectiveVaultTimeout(userId = userId, timeoutMinutes = timeoutMinutes)
+        }
             .stateIn(
                 scope = unconfinedScope,
                 started = SharingStarted.Eagerly,
-                initialValue = settingsDiskSource
-                    .getVaultTimeoutInMinutes(userId = userId)
-                    .toVaultTimeout(),
+                initialValue = effectiveVaultTimeout(
+                    userId = userId,
+                    timeoutMinutes = settingsDiskSource.getVaultTimeoutInMinutes(userId = userId),
+                ),
             )
 
     override fun storeVaultTimeout(userId: String, vaultTimeout: VaultTimeout) {
+        if (vaultTimeout == VaultTimeout.Never) {
+            val write = {
+                settingsDiskSource.storeVaultTimeoutInMinutes(
+                    userId = userId,
+                    vaultTimeoutInMinutes = null,
+                )
+            }
+            val allowed = vaultKeyringAccountStore?.runIfNotKeyringAccount(userId, write) ?: run {
+                write()
+                true
+            }
+            if (!allowed) {
+                if (settingsDiskSource.getVaultTimeoutInMinutes(userId = userId) == null) {
+                    settingsDiskSource.storeVaultTimeoutInMinutes(
+                        userId = userId,
+                        vaultTimeoutInMinutes = VaultTimeout.FifteenMinutes.vaultTimeoutInMinutes,
+                    )
+                }
+                authDiskSource.storeUserAutoUnlockKey(userId = userId, userAutoUnlockKey = null)
+            }
+            return
+        }
         settingsDiskSource.storeVaultTimeoutInMinutes(
             userId = userId,
             vaultTimeoutInMinutes = vaultTimeout.vaultTimeoutInMinutes,
         )
+    }
+
+    private fun effectiveVaultTimeout(userId: String, timeoutMinutes: Int?): VaultTimeout {
+        val raw = timeoutMinutes.toVaultTimeout()
+        return if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true &&
+            raw == VaultTimeout.Never
+        ) {
+            VaultTimeout.FifteenMinutes
+        } else {
+            raw
+        }
     }
 
     override fun getVaultTimeoutActionStateFlow(
@@ -634,24 +671,46 @@ class SettingsRepositoryImpl(
     override suspend fun setupBiometricsKey(cipher: Cipher): BiometricsKeyResult {
         val userId = activeUserId
             ?: return BiometricsKeyResult.Error(error = NoActiveUserException())
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
+            return BiometricsKeyResult.Error(
+                error = IllegalStateException("Legacy biometrics setup is disabled for keyring accounts."),
+            )
+        }
         return vaultSdkSource
             .getUserEncryptionKey(userId = userId)
-            .onSuccess { biometricsKey ->
-                authDiskSource.storeUserBiometricUnlockKey(
-                    userId = userId,
-                    biometricsKey = try {
+            .fold(
+                onSuccess = { biometricsKey ->
+                    val encryptedKey = try {
                         cipher
                             .doFinal(biometricsKey.encodeToByteArray())
                             .toString(Charsets.ISO_8859_1)
                     } catch (e: GeneralSecurityException) {
                         Timber.w(e, "setupBiometricsKey failed encrypt the biometric key")
                         return BiometricsKeyResult.Error(error = e)
-                    },
-                )
-                authDiskSource.storeUserBiometricInitVector(userId = userId, iv = cipher.iv)
-            }
-            .fold(
-                onSuccess = { BiometricsKeyResult.Success },
+                    }
+                    val write = {
+                        authDiskSource.storeUserBiometricUnlockKey(
+                            userId = userId,
+                            biometricsKey = encryptedKey,
+                        )
+                        authDiskSource.storeUserBiometricInitVector(userId = userId, iv = cipher.iv)
+                    }
+                    val allowed = vaultKeyringAccountStore?.runIfNotKeyringAccount(userId, write)
+                        ?: run {
+                            write()
+                            true
+                        }
+                    if (allowed) {
+                        BiometricsKeyResult.Success
+                    } else {
+                        BiometricsKeyResult.Error(
+                            error = IllegalStateException(
+                                "Legacy biometrics setup is disabled for keyring accounts.",
+                            ),
+                        )
+                    }
+                },
                 onFailure = { BiometricsKeyResult.Error(error = it) },
             )
     }
@@ -662,6 +721,7 @@ class SettingsRepositoryImpl(
     ) {
         val userId = activeUserId ?: return
         if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
             authDiskSource.clearPinMaterial(userId = userId)
             return
         }
@@ -673,27 +733,34 @@ class SettingsRepositoryImpl(
                 )
                 .fold(
                     onSuccess = { enrollPinResponse ->
-                        authDiskSource.apply {
-                            storeEncryptedPin(
-                                userId = userId,
-                                encryptedPin = enrollPinResponse.userKeyEncryptedPin,
-                            )
-                            if (shouldRequireMasterPasswordOnRestart) {
-                                storeEphemeralPinProtectedUserKeyEnvelope(
+                        val write: () -> Unit = {
+                            authDiskSource.apply {
+                                storeEncryptedPin(
                                     userId = userId,
-                                    pinProtectedUserKeyEnvelope = enrollPinResponse
-                                        .pinProtectedUserKeyEnvelope,
+                                    encryptedPin = enrollPinResponse.userKeyEncryptedPin,
                                 )
-                            } else {
-                                storePersistentPinProtectedUserKeyEnvelope(
+                                if (shouldRequireMasterPasswordOnRestart) {
+                                    storeEphemeralPinProtectedUserKeyEnvelope(
+                                        userId = userId,
+                                        pinProtectedUserKeyEnvelope = enrollPinResponse
+                                            .pinProtectedUserKeyEnvelope,
+                                    )
+                                } else {
+                                    storePersistentPinProtectedUserKeyEnvelope(
+                                        userId = userId,
+                                        pinProtectedUserKeyEnvelope = enrollPinResponse
+                                            .pinProtectedUserKeyEnvelope,
+                                    )
+                                }
+                                // Remove any legacy pin protected user keys.
+                                @Suppress("DEPRECATION")
+                                storePinProtectedUserKey(
                                     userId = userId,
-                                    pinProtectedUserKeyEnvelope = enrollPinResponse
-                                        .pinProtectedUserKeyEnvelope,
+                                    pinProtectedUserKey = null,
                                 )
                             }
-                            // Remove any legacy pin protected user keys.
-                            storePinProtectedUserKey(userId = userId, pinProtectedUserKey = null)
                         }
+                        vaultKeyringAccountStore?.runIfNotKeyringAccount(userId, write) ?: write()
                     },
                     onFailure = {
                         // PIN derivation should only fail when the user's vault is locked. This

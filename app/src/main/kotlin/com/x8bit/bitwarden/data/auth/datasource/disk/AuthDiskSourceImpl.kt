@@ -207,9 +207,9 @@ class AuthDiskSourceImpl(
         )
         storeV2UpgradeToken(userId = userId, v2UpgradeToken = null)
         storeUserKeyId(userId = userId, userKeyId = null)
+        storeDeviceKey(userId = userId, deviceKey = null)
 
         // Certain values are never removed as required by the feature requirements:
-        // * DeviceKey
         // * PendingAuthRequest
         // * OnboardingStatus
         // * V2EncryptedMigrationsGracePeriodStart

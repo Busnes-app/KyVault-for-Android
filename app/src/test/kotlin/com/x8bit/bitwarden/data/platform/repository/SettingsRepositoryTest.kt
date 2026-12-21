@@ -39,7 +39,10 @@ import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkPolicy
+import com.x8bit.bitwarden.ky.keyring.KeyringLegacyUnlockRetirer
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import io.mockk.coEvery
+import kotlinx.coroutines.CompletableDeferred
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
@@ -1649,6 +1652,137 @@ class SettingsRepositoryTest {
             mutableActivePolicyFlow.emit(listOf(neverPolicy))
             // Clear the value completely
             fakeSettingsDiskSource.assertVaultTimeoutInMinutes(userId = USER_ID, expected = null)
+        }
+
+    @Test
+    fun `concurrent PIN enrollment and Never timeout write are blocked after keyring metadata save`() =
+        runTest {
+            val prefsMap = linkedMapOf<String, Any?>()
+            val prefs = object : android.content.SharedPreferences {
+                override fun getAll(): MutableMap<String, *> = prefsMap.toMutableMap()
+                override fun getString(key: String?, defValue: String?): String? =
+                    prefsMap[key] as? String ?: defValue
+                override fun getStringSet(
+                    key: String?,
+                    defValues: MutableSet<String>?,
+                ): MutableSet<String>? = defValues
+                override fun getInt(key: String?, defValue: Int): Int =
+                    prefsMap[key] as? Int ?: defValue
+                override fun getLong(key: String?, defValue: Long): Long =
+                    prefsMap[key] as? Long ?: defValue
+                override fun getFloat(key: String?, defValue: Float): Float =
+                    prefsMap[key] as? Float ?: defValue
+                override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+                    prefsMap[key] as? Boolean ?: defValue
+                override fun contains(key: String?): Boolean = prefsMap.containsKey(key)
+                override fun registerOnSharedPreferenceChangeListener(
+                    listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?,
+                ) = Unit
+                override fun unregisterOnSharedPreferenceChangeListener(
+                    listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?,
+                ) = Unit
+                override fun edit(): android.content.SharedPreferences.Editor =
+                    object : android.content.SharedPreferences.Editor {
+                        private val pending = linkedMapOf<String, Any?>()
+                        private var clearAll = false
+                        override fun putString(key: String?, value: String?) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putStringSet(key: String?, values: MutableSet<String>?) = this
+                        override fun putInt(key: String?, value: Int) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putLong(key: String?, value: Long) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putFloat(key: String?, value: Float) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putBoolean(key: String?, value: Boolean) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun remove(key: String?) = apply {
+                            if (key != null) pending[key] = null
+                        }
+                        override fun clear() = apply { clearAll = true }
+                        override fun commit(): Boolean {
+                            if (clearAll) prefsMap.clear()
+                            pending.forEach { (k, v) ->
+                                if (v == null) prefsMap.remove(k) else prefsMap[k] = v
+                            }
+                            return true
+                        }
+                        override fun apply() {
+                            commit()
+                        }
+                    }
+            }
+            val retirer = KeyringLegacyUnlockRetirer(
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+            )
+            val accountStore = VaultKeyringAccountStore(
+                prefs = prefs,
+                packageName = "org.kysecurity.vault",
+                legacyUnlockRetirer = retirer,
+            )
+            val keyringSettingsRepo = SettingsRepositoryImpl(
+                autofillManager = autofillManager,
+                autofillEnabledManager = autofillEnabledManager,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                vaultSdkSource = vaultSdkSource,
+                accessibilityEnabledManager = fakeAccessibilityEnabledManager,
+                dispatcherManager = FakeDispatcherManager(),
+                policyManager = policyManager,
+                flightRecorderManager = flightRecorderManager,
+                buildInfoManager = buildInfoManager,
+                vaultKeyringAccountStore = accountStore,
+            )
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
+
+            // Suspend enrollPin mid-flight while keyring metadata is saved concurrently.
+            val enrollGate = CompletableDeferred<EnrollPinResponse>()
+            coEvery { vaultSdkSource.enrollPin(userId = USER_ID, pin = "1234") } coAnswers {
+                enrollGate.await().asSuccess()
+            }
+
+            keyringSettingsRepo.storeUnlockPin(
+                pin = "1234",
+                shouldRequireMasterPasswordOnRestart = false,
+            )
+
+            // Account becomes keyring-wrapped before enrollPin returns.
+            accountStore.saveMetadata(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = USER_ID,
+                    issuer = "https://id.krotri.app",
+                    orgId = "org-1",
+                    kyUserId = "ky-user-1",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+
+            // Now enrollPin finishes — writer MUST recheck under lock and refuse to write PIN back.
+            enrollGate.complete(
+                EnrollPinResponse(
+                    userKeyEncryptedPin = "raced-enc-pin",
+                    pinProtectedUserKeyEnvelope = "raced-pin-envelope",
+                ),
+            )
+
+            assertNull(fakeAuthDiskSource.getEncryptedPin(USER_ID))
+            assertNull(fakeAuthDiskSource.getPersistentPinProtectedUserKeyEnvelope(USER_ID))
+            assertNull(fakeAuthDiskSource.getEphemeralPinProtectedUserKeyEnvelope(USER_ID))
+
+            // Storing Never timeout on a keyring account is also refused and kept at a safe timeout.
+            keyringSettingsRepo.storeVaultTimeout(USER_ID, VaultTimeout.Never)
+            assertEquals(15, fakeSettingsDiskSource.getVaultTimeoutInMinutes(USER_ID))
+            assertEquals(
+                VaultTimeout.FifteenMinutes,
+                keyringSettingsRepo.getVaultTimeoutStateFlow(USER_ID).value,
+            )
         }
 }
 

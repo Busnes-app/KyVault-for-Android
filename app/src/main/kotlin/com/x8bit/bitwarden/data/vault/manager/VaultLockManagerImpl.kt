@@ -53,6 +53,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.statusFor
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.data.vault.repository.util.toVaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.update
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -106,6 +107,7 @@ internal class VaultLockManagerImpl(
     private val keyRotationManager: KeyRotationManager,
     dispatcherManager: DispatcherManager,
     context: Context,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : VaultLockManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val ioScope = CoroutineScope(dispatcherManager.io)
@@ -191,6 +193,14 @@ internal class VaultLockManagerImpl(
         initUserCryptoMethod: InitUserCryptoMethod,
         organizationKeys: Map<String, String>?,
     ): VaultUnlockResult = withContext(context = NonCancellable) {
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true &&
+            initUserCryptoMethod !is InitUserCryptoMethod.DecryptedKey
+        ) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
+            return@withContext VaultUnlockResult.InvalidStateError(
+                error = IllegalStateException("Legacy unlock methods are disabled for keyring accounts."),
+            )
+        }
         flow {
             setVaultToUnlocking(userId = userId)
             emit(
@@ -263,13 +273,20 @@ internal class VaultLockManagerImpl(
         initUserCryptoMethod: InitUserCryptoMethod,
     ) {
         Timber.d("[Auth] Vault unlocked, method: %s", initUserCryptoMethod.logTag)
+        val isKeyringAccount = vaultKeyringAccountStore?.hasKeyringWrap(userId) == true
         processMasterPassword(initUserCryptoMethod = initUserCryptoMethod, userId = userId)
         clearInvalidUnlockCount(userId = userId)
-        trustedDeviceManager.trustThisDeviceIfNecessary(userId = userId)
+        if (!isKeyringAccount) {
+            trustedDeviceManager.trustThisDeviceIfNecessary(userId = userId)
+        }
         updateKdfIfNeeded(userId = userId, initUserCryptoMethod = initUserCryptoMethod)
-        pinProtectedUserKeyManager.migratePinProtectedUserKeyIfNeeded(userId = userId)
+        if (!isKeyringAccount) {
+            pinProtectedUserKeyManager.migratePinProtectedUserKeyIfNeeded(userId = userId)
+        }
         setVaultToUnlocked(userId = userId)
-        keyRotationManager.rotateAutoUnlockKey(userId = userId)
+        if (!isKeyringAccount) {
+            keyRotationManager.rotateAutoUnlockKey(userId = userId)
+        }
         keyRotationManager.rotateAuthenticatorSyncKey(userId = userId)
     }
 
@@ -405,6 +422,10 @@ internal class VaultLockManagerImpl(
     }
 
     private fun storeUserAutoUnlockKeyIfNecessary(userId: String) {
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
+            return
+        }
         val vaultTimeout = settingsRepository.getVaultTimeoutStateFlow(userId = userId).value
         if (vaultTimeout == VaultTimeout.Never &&
             authDiskSource.getUserAutoUnlockKey(userId = userId) == null
@@ -413,11 +434,14 @@ internal class VaultLockManagerImpl(
                 vaultSdkSource
                     .getUserEncryptionKey(userId = userId)
                     .getOrNull()
-                    ?.let {
-                        authDiskSource.storeUserAutoUnlockKey(
-                            userId = userId,
-                            userAutoUnlockKey = it,
-                        )
+                    ?.let { key ->
+                        val write = {
+                            authDiskSource.storeUserAutoUnlockKey(
+                                userId = userId,
+                                userAutoUnlockKey = key,
+                            )
+                        }
+                        vaultKeyringAccountStore?.runIfNotKeyringAccount(userId, write) ?: write()
                     }
             }
         }
@@ -538,6 +562,14 @@ internal class VaultLockManagerImpl(
         userId: String,
         vaultTimeout: VaultTimeout,
     ) {
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
+            authDiskSource.storeUserAutoUnlockKey(
+                userId = userId,
+                userAutoUnlockKey = null,
+            )
+            return
+        }
         if (vaultTimeout != VaultTimeout.Never) {
             // Clear the user encryption keys
             authDiskSource.storeUserAutoUnlockKey(
@@ -552,13 +584,20 @@ internal class VaultLockManagerImpl(
             val userAutoUnlockKey = vaultSdkSource
                 .getUserEncryptionKey(userId = userId)
                 .getOrNull()
-            authDiskSource.storeUserAutoUnlockKey(
-                userId = userId,
-                userAutoUnlockKey = userAutoUnlockKey,
-            )
+            val write = {
+                authDiskSource.storeUserAutoUnlockKey(
+                    userId = userId,
+                    userAutoUnlockKey = userAutoUnlockKey,
+                )
+            }
+            vaultKeyringAccountStore?.runIfNotKeyringAccount(userId, write) ?: write()
         } else {
             // Retrieve the key. If non-null, unlock the user
             authDiskSource.getUserAutoUnlockKey(userId = userId)?.let {
+                if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                    vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
+                    return
+                }
                 unlockVaultForUser(
                     userId = userId,
                     initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey(
@@ -599,7 +638,15 @@ internal class VaultLockManagerImpl(
         // immediate time interval timeout. Without this check it would be automatically switch
         // the active user back to an authenticated user if one exists.
         if (isUserLoggedOut(userId = userId)) return
-        val vaultTimeout = settingsRepository.getVaultTimeoutStateFlow(userId = userId).value
+        val rawVaultTimeout = settingsRepository.getVaultTimeoutStateFlow(userId = userId).value
+        val vaultTimeout = if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true &&
+            rawVaultTimeout == VaultTimeout.Never
+        ) {
+            vaultKeyringAccountStore.retireLegacyUnlockMaterial(userId)
+            VaultTimeout.FifteenMinutes
+        } else {
+            rawVaultTimeout
+        }
         val vaultTimeoutAction = settingsRepository
             .getVaultTimeoutActionStateFlow(userId = userId)
             .value

@@ -83,7 +83,9 @@ internal class UserLogoutManagerImpl(
         vaultKeyringFlowManager?.wipeForTier2(userId)
         vaultSdkSource.clearCrypto(userId = userId)
         authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
-        authDiskSource.clearPinMaterial(userId = userId)
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            authDiskSource.clearPinMaterial(userId = userId)
+        }
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
     }
 

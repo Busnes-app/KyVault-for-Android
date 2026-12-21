@@ -1,5 +1,10 @@
 package com.x8bit.bitwarden.ky.keyring
 
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -112,7 +117,11 @@ object VaultKeyringProtocol {
         val seed = ByteArray(VaultXWing.SEED_BYTES)
         random.nextBytes(seed)
         val priv = VaultXWing.fromSeed(seed)
-        val keyringPk = encodeBase64UrlNoPad(priv.publicKey.bytes)
+        val keyringPk = try {
+            encodeBase64UrlNoPad(priv.publicKey.bytes)
+        } finally {
+            priv.wipe()
+        }
         require(keyringPk.length == XWING_PK_B64_LEN) { "Unexpected X-Wing public key length: ${keyringPk.length}" }
 
         val stateBytes = ByteArray(32).also { random.nextBytes(it) }
@@ -410,6 +419,8 @@ object VaultKeyringProtocol {
                 "Could not open keyring handoff packet.",
                 e,
             )
+        } finally {
+            priv.wipe()
         }
         if (subkey.size != SUBKEY_BYTES) {
             subkey.fill(0)
@@ -449,6 +460,139 @@ object VaultKeyringProtocol {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Extracts the non-blank `"sub"` claim from a JWT access token payload, rejecting malformed
+     * tokens, non-string subjects, and payloads containing duplicate JSON object keys.
+     */
+    fun extractJwtSubjectOrNull(accessToken: String): String? {
+        val parts = accessToken.split('.')
+        if (parts.size != 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
+            return null
+        }
+        val payloadBytes = try {
+            Base64.getUrlDecoder().decode(parts[1])
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        val payloadJson = String(payloadBytes, StandardCharsets.UTF_8)
+        if (hasDuplicateJsonObjectKeys(payloadJson)) {
+            return null
+        }
+        return try {
+            val obj = Json.parseToJsonElement(payloadJson) as? JsonObject ?: return null
+            val sub = obj["sub"] as? JsonPrimitive ?: return null
+            if (!sub.isString) return null
+            sub.contentOrNull?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Returns `true` if [raw] contains duplicate keys within the same JSON object (top-level or
+     * nested), decoding JSON string escapes (including `\uXXXX`) so escaped key aliases are
+     * detected as duplicates.
+     */
+    fun hasDuplicateJsonObjectKeys(raw: String, json: Json = Json): Boolean {
+        var i = 0
+        val n = raw.length
+
+        fun skipWhitespace() {
+            while (i < n && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n')) {
+                i++
+            }
+        }
+
+        fun readQuotedString(): String? {
+            if (i >= n || raw[i] != '"') return null
+            val start = i
+            i++
+            while (i < n) {
+                val c = raw[i]
+                if (c == '\\') {
+                    i += 2
+                } else if (c == '"') {
+                    i++
+                    val token = raw.substring(start, i)
+                    return runCatching {
+                        json.decodeFromString(String.serializer(), token)
+                    }.getOrNull()
+                } else {
+                    i++
+                }
+            }
+            return null
+        }
+
+        fun scanValue(): Boolean {
+            skipWhitespace()
+            if (i >= n) return false
+            return when (raw[i]) {
+                '{' -> {
+                    i++
+                    val seenKeys = HashSet<String>()
+                    skipWhitespace()
+                    if (i < n && raw[i] == '}') {
+                        i++
+                        return false
+                    }
+                    while (i < n) {
+                        skipWhitespace()
+                        val key = readQuotedString() ?: return false
+                        if (!seenKeys.add(key)) {
+                            return true
+                        }
+                        skipWhitespace()
+                        if (i >= n || raw[i] != ':') return false
+                        i++
+                        if (scanValue()) return true
+                        skipWhitespace()
+                        if (i < n && raw[i] == ',') {
+                            i++
+                        } else if (i < n && raw[i] == '}') {
+                            i++
+                            return false
+                        } else {
+                            return false
+                        }
+                    }
+                    false
+                }
+                '[' -> {
+                    i++
+                    skipWhitespace()
+                    if (i < n && raw[i] == ']') {
+                        i++
+                        return false
+                    }
+                    while (i < n) {
+                        if (scanValue()) return true
+                        skipWhitespace()
+                        if (i < n && raw[i] == ',') {
+                            i++
+                        } else if (i < n && raw[i] == ']') {
+                            i++
+                            return false
+                        } else {
+                            return false
+                        }
+                    }
+                    false
+                }
+                '"' -> {
+                    readQuotedString()
+                    false
+                }
+                else -> {
+                    while (i < n && raw[i] !in ",]} \t\r\n") i++
+                    false
+                }
+            }
+        }
+
+        return scanValue()
     }
 
     private fun originEquals(a: URI, b: URI): Boolean {
