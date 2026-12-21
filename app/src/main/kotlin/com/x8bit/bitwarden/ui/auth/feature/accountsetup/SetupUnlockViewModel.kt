@@ -43,14 +43,11 @@ class SetupUnlockViewModel @AssistedInject constructor(
 ) : BaseViewModel<SetupUnlockState, SetupUnlockEvent, SetupUnlockAction>(
     // We load the state from the savedStateHandle for testing purposes.
     initialState = savedStateHandle[KEY_STATE] ?: run {
-        val userId = requireNotNull(authRepository.userStateFlow.value).activeUserId
+        val activeAccount = requireNotNull(authRepository.userStateFlow.value).activeAccount
+        val userId = activeAccount.userId
         SetupUnlockState(
             userId = userId,
-            isUnlockWithPasswordEnabled = authRepository
-                .userStateFlow
-                .value
-                ?.activeAccount
-                ?.hasMasterPassword != false,
+            isUnlockWithPasswordEnabled = activeAccount.hasMasterPassword,
             isUnlockWithPinEnabled = settingsRepository.isUnlockWithPinEnabled,
             isUnlockWithBiometricsEnabled = settingsRepository.isUnlockWithBiometricsEnabled &&
                 authRepository.isBiometricIntegrityValid(userId = userId),
@@ -59,6 +56,7 @@ class SetupUnlockViewModel @AssistedInject constructor(
                 key = FlagKey.UpdatedOnboardingFlow,
             ),
             isInitialSetup = isInitialSetup,
+            hasKeyringWrap = activeAccount.hasKeyringWrap,
         )
     },
 ) {
@@ -247,14 +245,17 @@ data class SetupUnlockState(
     val dialogState: DialogState?,
     val isInitialSetup: Boolean,
     val isUpdatedOnboardingFlowEnabled: Boolean,
+    val hasKeyringWrap: Boolean = false,
 ) : Parcelable {
     /**
      * Indicates whether the unlock with PIN option should be shown. It is only hidden during the
      * onboarding flow; it is still shown when opened from Settings. This is about visibility, not
      * about whether the user is able to set a PIN.
+     *
+     * Spec §7.5 & Test A7: App PIN is always hidden for accounts with a keyring wrap.
      */
     val shouldShowUnlockWithPin: Boolean
-        get() = !isUpdatedOnboardingFlowEnabled || !isInitialSetup
+        get() = !hasKeyringWrap && (!isUpdatedOnboardingFlowEnabled || !isInitialSetup)
 
     /**
      * Indicates whether the continue button should be enabled or disabled.

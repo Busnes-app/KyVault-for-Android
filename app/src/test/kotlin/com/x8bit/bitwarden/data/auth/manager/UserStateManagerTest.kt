@@ -6,6 +6,7 @@ import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.network.model.GetTokenResponseJson
 import com.bitwarden.network.model.KdfTypeJson
+import com.bitwarden.network.model.UserDecryptionOptionsJson
 import com.bitwarden.network.model.createMockOrganizationNetwork
 import com.bitwarden.policies.PolicyType
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
@@ -22,6 +23,7 @@ import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkPolicy
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -287,6 +289,121 @@ class UserStateManagerTest {
             userStateManager.userStateFlow.test {
                 val actualItem = awaitItem()
                 assertEquals(userState, actualItem)
+            }
+        }
+
+    @Test
+    fun `userStateFlow should re-emit when VaultKeyringAccountStore metadata is saved or cleared`() =
+        runTest {
+            val prefsMap = linkedMapOf<String, Any?>()
+            val prefs = object : android.content.SharedPreferences {
+                override fun getAll(): MutableMap<String, *> = prefsMap.toMutableMap()
+                override fun getString(key: String?, defValue: String?): String? =
+                    prefsMap[key] as? String ?: defValue
+                override fun getStringSet(
+                    key: String?,
+                    defValues: MutableSet<String>?,
+                ): MutableSet<String>? = defValues
+                override fun getInt(key: String?, defValue: Int): Int =
+                    prefsMap[key] as? Int ?: defValue
+                override fun getLong(key: String?, defValue: Long): Long =
+                    prefsMap[key] as? Long ?: defValue
+                override fun getFloat(key: String?, defValue: Float): Float =
+                    prefsMap[key] as? Float ?: defValue
+                override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+                    prefsMap[key] as? Boolean ?: defValue
+                override fun contains(key: String?): Boolean = prefsMap.containsKey(key)
+                override fun registerOnSharedPreferenceChangeListener(
+                    listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?,
+                ) = Unit
+                override fun unregisterOnSharedPreferenceChangeListener(
+                    listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?,
+                ) = Unit
+                override fun edit(): android.content.SharedPreferences.Editor =
+                    object : android.content.SharedPreferences.Editor {
+                        private val pending = linkedMapOf<String, Any?>()
+                        private var clearAll = false
+                        override fun putString(key: String?, value: String?) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putStringSet(key: String?, values: MutableSet<String>?) =
+                            this
+                        override fun putInt(key: String?, value: Int) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putLong(key: String?, value: Long) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putFloat(key: String?, value: Float) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun putBoolean(key: String?, value: Boolean) = apply {
+                            if (key != null) pending[key] = value
+                        }
+                        override fun remove(key: String?) = apply {
+                            if (key != null) pending[key] = null
+                        }
+                        override fun clear() = apply { clearAll = true }
+                        override fun commit(): Boolean {
+                            if (clearAll) prefsMap.clear()
+                            pending.forEach { (k, v) ->
+                                if (v == null) prefsMap.remove(k) else prefsMap[k] = v
+                            }
+                            return true
+                        }
+                        override fun apply() {
+                            commit()
+                        }
+                    }
+            }
+            val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+            val keyringUserStateManager = UserStateManagerImpl(
+                authDiskSource = fakeAuthDiskSource,
+                firstTimeActionManager = firstTimeActionManager,
+                vaultLockManager = vaultLockManager,
+                dispatcherManager = dispatcherManager,
+                policyManager = policyManager,
+                vaultKeyringAccountStore = accountStore,
+            )
+
+            val noMasterPasswordAccount = ACCOUNT_1.copy(
+                profile = PROFILE_1.copy(
+                    userDecryptionOptions = UserDecryptionOptionsJson(
+                        hasMasterPassword = false,
+                        trustedDeviceUserDecryptionOptions = null,
+                        keyConnectorUserDecryptionOptions = null,
+                        masterPasswordUnlock = null,
+                    ),
+                ),
+            )
+            fakeAuthDiskSource.userState = UserStateJson(
+                activeUserId = USER_ID_1,
+                accounts = mapOf(USER_ID_1 to noMasterPasswordAccount),
+            )
+
+            keyringUserStateManager.userStateFlow.test {
+                val initial = awaitItem()!!
+                assertFalse(initial.activeAccount.hasKeyringWrap)
+                assertTrue(initial.activeAccount.needsMasterPassword)
+
+                accountStore.saveMetadata(
+                    VaultKeyringAccountStore.KeyringAccountMetadata(
+                        vaultUserUuid = USER_ID_1,
+                        issuer = "https://id.krotri.app",
+                        orgId = "org-1",
+                        kyUserId = "ky-user-1",
+                        keyVersion = 1,
+                        hasMasterPassword = false,
+                    ),
+                )
+                val afterSave = awaitItem()!!
+                assertTrue(afterSave.activeAccount.hasKeyringWrap)
+                assertFalse(afterSave.activeAccount.needsMasterPassword)
+
+                accountStore.clearAccount(USER_ID_1)
+                val afterClear = awaitItem()!!
+                assertFalse(afterClear.activeAccount.hasKeyringWrap)
+                assertTrue(afterClear.activeAccount.needsMasterPassword)
             }
         }
 }

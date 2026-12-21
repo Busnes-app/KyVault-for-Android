@@ -128,18 +128,21 @@ configure<ApplicationExtension> {
             dimension = "brand"
             isDefault = true
             applicationId = "org.kysecurity.vault"
-            val hostedOrigin = if (isStagingBuild) {
-                "https://vault.staging.krotri.app"
+            val hostedHost = if (isStagingBuild) {
+                "vault.staging.krotri.app"
             } else {
-                "https://vault.krotri.app"
+                "vault.krotri.app"
             }
+            val hostedOrigin = "https://$hostedHost"
             val hostedIssuer = if (isStagingBuild) {
                 "https://id.staging.krotri.app"
             } else {
                 "https://id.krotri.app"
             }
+            manifestPlaceholders["hostedVaultHost"] = hostedHost
             buildConfigField(type = "boolean", name = "IS_HOSTED_BRAND", value = "true")
             buildConfigField(type = "String", name = "APP_DISPLAY_NAME", value = "\"Krotri Vault\"")
+            buildConfigField(type = "String", name = "HOSTED_VAULT_HOST", value = "\"$hostedHost\"")
             buildConfigField(type = "String", name = "HOSTED_VAULT_ORIGIN", value = "\"$hostedOrigin\"")
             buildConfigField(type = "String", name = "HOSTED_ISSUER_ORIGIN", value = "\"$hostedIssuer\"")
         }
@@ -148,6 +151,7 @@ configure<ApplicationExtension> {
             applicationId = "org.kysecurity.kyvault"
             buildConfigField(type = "boolean", name = "IS_HOSTED_BRAND", value = "false")
             buildConfigField(type = "String", name = "APP_DISPLAY_NAME", value = "\"Ky Vault\"")
+            buildConfigField(type = "String", name = "HOSTED_VAULT_HOST", value = "\"\"")
             buildConfigField(type = "String", name = "HOSTED_VAULT_ORIGIN", value = "\"\"")
             buildConfigField(type = "String", name = "HOSTED_ISSUER_ORIGIN", value = "\"\"")
         }
@@ -248,6 +252,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.bouncycastle.bcprov)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.providerevents)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)

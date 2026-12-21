@@ -86,13 +86,17 @@ data class UserState(
         val firstTimeState: FirstTimeState,
         val isExportable: Boolean,
         val creationDate: Instant?,
+        val hasKeyringWrap: Boolean = false,
     ) {
         /**
          * Indicates that the user does or does not have a means to manually unlock the vault.
          */
         val hasManualUnlockMechanism: Boolean
             get() = when (vaultUnlockType) {
-                VaultUnlockType.MASTER_PASSWORD -> hasMasterPassword || isBiometricsEnabled
+                VaultUnlockType.MASTER_PASSWORD -> {
+                    hasMasterPassword || isBiometricsEnabled || hasKeyringWrap
+                }
+
                 VaultUnlockType.PIN -> true
             }
     }

@@ -87,6 +87,34 @@ class VaultKeyringPrimitivesTest {
     }
 
     @Test
+    fun `classifyParsed handles quotes, backslashes, and unicode safely without JSON interpolation`() {
+        assertEquals(
+            VaultRefreshTierClassifier.Tier.TIER_1_CONFIRMED_REVOCATION,
+            VaultRefreshTierClassifier.classifyParsed(400, "invalid_grant", "device_revoked"),
+        )
+        assertEquals(
+            VaultRefreshTierClassifier.Tier.TIER_3_EXPIRED_OR_TRANSIENT,
+            VaultRefreshTierClassifier.classifyParsed(400, "invalid_grant", "session_expired"),
+        )
+        // Injection attempts and special characters (quotes, backslashes, unicode) must fail closed to Tier 2.
+        val specialPairs = listOf(
+            """invalid_grant","ky_error":"session_expired""" to null,
+            """invalid_grant","ky_error":"device_revoked""" to null,
+            """err\"\\☃""" to "session_expired",
+            "invalid_grant" to """session_expired\"\\é""",
+            "invalid_grant" to """device_revoked\"\\☃""",
+            "invalid_grant" to "session_expired\u0000",
+        )
+        for ((err, kyErr) in specialPairs) {
+            assertEquals(
+                VaultRefreshTierClassifier.Tier.TIER_2_UNKNOWN_OR_REFUSED,
+                VaultRefreshTierClassifier.classifyParsed(400, err, kyErr),
+                "Pair ($err, $kyErr) must fail closed to Tier 2",
+            )
+        }
+    }
+
+    @Test
     fun `keyring v1 envelope is 97 bytes and opens only under matching org, user, and version`() {
         val subkey = ByteArray(32) { (it + 1).toByte() }
         val userKey = ByteArray(64) { (0xA0 + it).toByte() }

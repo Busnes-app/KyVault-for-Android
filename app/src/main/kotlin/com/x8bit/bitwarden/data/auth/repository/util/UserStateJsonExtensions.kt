@@ -222,6 +222,7 @@ fun UserStateJson.toUserState(
     vaultUnlockTypeProvider: (userId: String) -> VaultUnlockType,
     isDeviceTrustedProvider: (userId: String) -> Boolean,
     getUserPolicies: (userId: String, policy: PolicyType) -> List<Policy>,
+    hasKeyringWrapProvider: (userId: String) -> Boolean = { false },
 ): UserState =
     UserState(
         activeUserId = this.activeUserId,
@@ -258,7 +259,9 @@ fun UserStateJson.toUserState(
                 // the reset password permission via their organization(s). A Key Connector user
                 // never needs one, even after being promoted to owner or admin. Any other user
                 // without a password needs to set one.
+                val hasKeyringWrap = hasKeyringWrapProvider(userId)
                 val userNeedsMasterPassword = when {
+                    hasKeyringWrap -> false
                     trustedDevice != null -> hasManageResetPasswordPermission
                     keyConnectorOptions != null -> false
                     else -> true
@@ -311,6 +314,7 @@ fun UserStateJson.toUserState(
                     isExportable = !hasPersonalOwnershipRestrictedOrg &&
                         !hasPersonalVaultExportRestrictedOrg,
                     creationDate = profile.creationDate,
+                    hasKeyringWrap = hasKeyringWrap,
                 )
             },
         hasPendingAccountAddition = hasPendingAccountAddition,

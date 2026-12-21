@@ -29,6 +29,9 @@ import com.x8bit.bitwarden.data.platform.manager.util.toGetCredentialsRequestOrN
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringProtocol
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.model.UnlockType
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.emptyInputDialogMessage
@@ -66,6 +69,8 @@ class VaultUnlockViewModel @AssistedInject constructor(
     private val bitwardenCredentialManager: BitwardenCredentialManager,
     private val appResumeManager: AppResumeManager,
     private val vaultLockManager: VaultLockManager,
+    private val vaultUserKeyStore: VaultUserKeyStore,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore,
     savedStateHandle: SavedStateHandle,
 ) : BaseViewModel<VaultUnlockState, VaultUnlockEvent, VaultUnlockAction>(
     // We load the state from the savedStateHandle for testing purposes.
@@ -251,6 +256,38 @@ class VaultUnlockViewModel @AssistedInject constructor(
     }
 
     private fun handleBiometricsUnlockClick() {
+        if (vaultKeyringAccountStore.hasKeyringWrap(state.userId)) {
+            val metadata = vaultKeyringAccountStore.getMetadata(state.userId)
+            when (
+                val prepared = vaultUserKeyStore.prepareUnlock(
+                    expectedVaultUserUuid = state.userId,
+                    expectedIssuer = metadata?.issuer,
+                )
+            ) {
+                is VaultUserKeyStore.PrepareResult.Ready -> {
+                    sendEvent(
+                        event = VaultUnlockEvent.PromptForBiometrics(
+                            cipher = prepared.cipher,
+                        ),
+                    )
+                }
+
+                VaultUserKeyStore.PrepareResult.DifferentAccount,
+                VaultUserKeyStore.PrepareResult.NoDeviceLock,
+                VaultUserKeyStore.PrepareResult.Invalidated,
+                    -> {
+                    // Spec §7.5 & Test A3: no cached unlock for this account (or cache wiped);
+                    // prompt fresh Krotri Account unlock without regenerating the user key.
+                    mutableStateFlow.update {
+                        it.copy(
+                            isBiometricsValid = false,
+                            showBiometricInvalidatedMessage = true,
+                        )
+                    }
+                }
+            }
+            return
+        }
         val cipher = authRepository.getOrCreateCipher(state.userId)
         if (cipher != null) {
             sendEvent(
@@ -273,7 +310,35 @@ class VaultUnlockViewModel @AssistedInject constructor(
         val activeUserId = authRepository.activeUserId ?: return
         mutableStateFlow.update { it.copy(dialog = VaultUnlockState.VaultUnlockDialog.Loading) }
         viewModelScope.launch {
-            val vaultUnlockResult = vaultRepo.unlockVaultWithBiometrics(cipher = action.cipher)
+            val vaultUnlockResult = if (vaultKeyringAccountStore.hasKeyringWrap(activeUserId)) {
+                val scope = vaultKeyringAccountStore.getRecordScope(activeUserId)
+                if (scope == null) {
+                    vaultUserKeyStore.wipeForAccount(vaultUserUuid = activeUserId)
+                    VaultUnlockResult.BiometricDecodingError(error = null)
+                } else {
+                    when (val decrypted = vaultUserKeyStore.finishUnlock(action.cipher, scope)) {
+                        is VaultUserKeyStore.DecryptResult.Success -> {
+                            try {
+                                val b64Key = VaultKeyringProtocol.encodeSdkDecryptedUserKey(
+                                    decrypted.userKey,
+                                )
+                                vaultRepo.unlockVaultWithDecryptedUserKey(
+                                    userId = activeUserId,
+                                    decryptedUserKey = b64Key,
+                                )
+                            } finally {
+                                decrypted.userKey.fill(0)
+                            }
+                        }
+
+                        VaultUserKeyStore.DecryptResult.Invalidated -> {
+                            VaultUnlockResult.BiometricDecodingError(error = null)
+                        }
+                    }
+                }
+            } else {
+                vaultRepo.unlockVaultWithBiometrics(cipher = action.cipher)
+            }
             sendAction(
                 VaultUnlockAction.Internal.ReceiveVaultUnlockResult(
                     userId = activeUserId,
