@@ -2,6 +2,10 @@ package com.x8bit.bitwarden.ky.keyring
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Non-secret per-account keyring metadata store (`2026-12-10-vault-keyring-unlock-design.md` §7.4–§7.5).
@@ -39,6 +43,11 @@ class VaultKeyringAccountStore(
             )
     }
 
+    private val _changesFlow = MutableStateFlow(0L)
+
+    /** Monotonic revision emitted whenever keyring account metadata is saved or cleared. */
+    val changesFlow: StateFlow<Long> = _changesFlow.asStateFlow()
+
     fun hasKeyringWrap(vaultUserUuid: String): Boolean =
         prefs.getBoolean(key(vaultUserUuid, "has_wrap"), false)
 
@@ -71,6 +80,7 @@ class VaultKeyringAccountStore(
             .putInt(key(metadata.vaultUserUuid, "key_version"), metadata.keyVersion)
             .putBoolean(key(metadata.vaultUserUuid, "has_mp"), metadata.hasMasterPassword)
             .apply()
+        _changesFlow.update { it + 1L }
     }
 
     fun clearAccount(vaultUserUuid: String) {
@@ -82,10 +92,12 @@ class VaultKeyringAccountStore(
             .remove(key(vaultUserUuid, "key_version"))
             .remove(key(vaultUserUuid, "has_mp"))
             .apply()
+        _changesFlow.update { it + 1L }
     }
 
     fun clearAll() {
         prefs.edit().clear().apply()
+        _changesFlow.update { it + 1L }
     }
 
     private fun key(userId: String, field: String): String = "vault_kr_${userId}_$field"

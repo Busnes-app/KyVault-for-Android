@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
@@ -95,6 +96,7 @@ class UserStateManagerImpl(
             mutableHasPendingAccountDeletionStateFlow,
             mutableUserStateTransactionCountStateFlow,
             vaultLockManager.isActiveUserUnlockingFlow,
+            vaultKeyringAccountStore?.changesFlow ?: emptyFlow(),
         ),
     ) { array ->
         val userStateJson = array[0] as UserStateJson?
