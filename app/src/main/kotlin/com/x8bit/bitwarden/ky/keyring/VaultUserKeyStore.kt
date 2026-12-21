@@ -64,6 +64,9 @@ class VaultUserKeyStore(
         /** Ready to pass [cipher] inside `BiometricPrompt.CryptoObject(cipher)`. */
         data class Ready(val cipher: Cipher) : PrepareResult()
 
+        /** Cached record belongs to a different account; leave it intact and prompt Krotri sign-in. */
+        data object DifferentAccount : PrepareResult()
+
         /** Device has no secure lock screen; caller must run fresh keyring sign-in (`prompt=login`). */
         data object NoDeviceLock : PrepareResult()
 
@@ -265,8 +268,15 @@ class VaultUserKeyStore(
     /**
      * Prepares a decryption [Cipher] for `BiometricPrompt.CryptoObject` to unlock an existing
      * cached user key.
+     *
+     * When [expectedVaultUserUuid] is supplied and the cached pointer belongs to a different
+     * account (or different [expectedIssuer]), returns [PrepareResult.DifferentAccount] WITHOUT
+     * wiping the other account's cached record or Keystore alias.
      */
-    fun prepareUnlock(): PrepareResult = synchronized(lock) {
+    fun prepareUnlock(
+        expectedVaultUserUuid: String? = null,
+        expectedIssuer: String? = null,
+    ): PrepareResult = synchronized(lock) {
         if (!isDeviceSecure()) {
             wipeLocked()
             return@synchronized PrepareResult.NoDeviceLock
@@ -286,6 +296,13 @@ class VaultUserKeyStore(
         val file = recordFileFor(activeAlias)
         if (!file.isFile) {
             return@synchronized PrepareResult.Invalidated
+        }
+        if (expectedVaultUserUuid != null && pointer.vaultUserUuid != null) {
+            val ownerMatches = pointer.vaultUserUuid == expectedVaultUserUuid &&
+                (expectedIssuer == null || pointer.issuer == null || pointer.issuer == expectedIssuer)
+            if (!ownerMatches) {
+                return@synchronized PrepareResult.DifferentAccount
+            }
         }
         val parsed = runCatching { VaultUserKeyRecordFormat.decode(file.readBytes()) }.getOrNull()
             ?: run {
@@ -319,11 +336,15 @@ class VaultUserKeyStore(
         scope: VaultUserKeyRecordFormat.Scope,
     ): DecryptResult = synchronized(lock) {
         val pointer = readPointerLocked()
-        if (pointer.malformed ||
-            (pointer.vaultUserUuid != null && pointer.vaultUserUuid != scope.vaultUserUuid) ||
+        if (pointer.malformed) {
+            wipeLocked()
+            return@synchronized DecryptResult.Invalidated
+        }
+        if ((pointer.vaultUserUuid != null && pointer.vaultUserUuid != scope.vaultUserUuid) ||
             (pointer.issuer != null && pointer.issuer != scope.issuer)
         ) {
-            wipeLocked()
+            // Pointer belongs to another account: refuse decryption without wiping the other
+            // account's cached record or Keystore alias.
             return@synchronized DecryptResult.Invalidated
         }
         val file = recordFileFor(pointer.alias)

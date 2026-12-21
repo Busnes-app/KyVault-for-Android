@@ -6,7 +6,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +37,7 @@ class VaultKeyringFlowManager(
     private val hostedIssuerOrigin: String = BuildConfig.HOSTED_ISSUER_ORIGIN,
     private val expectedClientId: String = "kyvault",
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val seedTtlMs: Long = VaultKeyringProtocol.SEED_TTL_MS,
 ) {
     sealed class FlowEvent {
         data object Idle : FlowEvent()
@@ -77,6 +80,7 @@ class VaultKeyringFlowManager(
     private val lock = Any()
     private var pendingFlow: PendingVaultNativeFlow? = null
     private var acceptedCallback: AcceptedCallback? = null
+    private var expiryJob: Job? = null
     private var flowEpoch: Long = 0L
 
     private data class AcceptedCallback(
@@ -149,16 +153,18 @@ class VaultKeyringFlowManager(
                 idpCodeChallenge = creds.idpCodeChallenge,
                 vaultCodeVerifier = creds.vaultCodeVerifier,
                 vaultCodeChallenge = creds.vaultCodeChallenge,
-                expiresAtMs = nowMs() + VaultKeyringProtocol.SEED_TTL_MS,
+                expiresAtMs = nowMs() + seedTtlMs,
                 fresh = fresh,
             )
             synchronized(lock) {
+                expiryJob?.cancel()
                 pendingFlow?.wipe()
                 acceptedCallback?.wipe()
                 acceptedCallback = null
                 pendingFlow = newFlow
                 flowEpoch++
                 _events.value = FlowEvent.Idle
+                scheduleExpiryLocked(flowEpoch, newFlow.expiresAtMs)
             }
             return verifiedUrl
         } finally {
@@ -210,17 +216,29 @@ class VaultKeyringFlowManager(
                 return result
             }
             is VaultCallbackParseResult.OAuthError -> {
+                synchronized(lock) {
+                    if (flowEpoch == currentEpoch) {
+                        expiryJob?.cancel()
+                        expiryJob = null
+                        _events.value = FlowEvent.Failed(
+                            VaultKeyringErrorCode.UNAVAILABLE,
+                            parsed.errorDescription.ifBlank { parsed.error },
+                        )
+                    }
+                }
                 flowSnapshot.wipe()
-                _events.value = FlowEvent.Failed(
-                    VaultKeyringErrorCode.UNAVAILABLE,
-                    parsed.errorDescription.ifBlank { parsed.error },
-                )
                 result.complete(true)
                 return result
             }
             is VaultCallbackParseResult.FragmentRejected -> {
+                synchronized(lock) {
+                    if (flowEpoch == currentEpoch) {
+                        expiryJob?.cancel()
+                        expiryJob = null
+                        _events.value = FlowEvent.Failed(parsed.code, parsed.message)
+                    }
+                }
                 flowSnapshot.wipe()
-                _events.value = FlowEvent.Failed(parsed.code, parsed.message)
                 result.complete(true)
                 return result
             }
@@ -242,6 +260,16 @@ class VaultKeyringFlowManager(
                         retainedFlow = synchronized(lock) {
                             if (flowEpoch != currentEpoch) {
                                 false
+                            } else if (nowMs() > flowSnapshot.expiresAtMs) {
+                                expiryJob?.cancel()
+                                expiryJob = null
+                                acceptedCallback?.wipe()
+                                acceptedCallback = null
+                                _events.value = FlowEvent.Failed(
+                                    VaultKeyringErrorCode.SEED_MISSING,
+                                    "Keyring sign-in timed out. Please sign in again.",
+                                )
+                                false
                             } else {
                                 acceptedCallback?.wipe()
                                 acceptedCallback = AcceptedCallback(
@@ -249,6 +277,7 @@ class VaultKeyringFlowManager(
                                     fragment = parsed.fragment,
                                     epoch = currentEpoch,
                                 )
+                                scheduleExpiryLocked(currentEpoch, flowSnapshot.expiresAtMs)
                                 _events.value = FlowEvent.ReadyForTokenExchange(
                                     vaultCode = exchangeResp.code,
                                     vaultCodeVerifier = flowSnapshot.vaultCodeVerifier,
@@ -258,10 +287,14 @@ class VaultKeyringFlowManager(
                                 true
                             }
                         }
-                        verdict = retainedFlow
+                        verdict = retainedFlow || synchronized(lock) {
+                            flowEpoch == currentEpoch && _events.value is FlowEvent.Failed
+                        }
                     } catch (e: VaultKeyringException) {
                         verdict = synchronized(lock) {
                             if (flowEpoch == currentEpoch) {
+                                expiryJob?.cancel()
+                                expiryJob = null
                                 _events.value = FlowEvent.Failed(
                                     e.code,
                                     e.message ?: "Native exchange failed.",
@@ -274,6 +307,8 @@ class VaultKeyringFlowManager(
                     } catch (e: Exception) {
                         verdict = synchronized(lock) {
                             if (flowEpoch == currentEpoch) {
+                                expiryJob?.cancel()
+                                expiryJob = null
                                 _events.value = FlowEvent.Failed(
                                     VaultKeyringErrorCode.UNAVAILABLE,
                                     e.message ?: "Native exchange failed.",
@@ -309,6 +344,8 @@ class VaultKeyringFlowManager(
         generateFirstOpenKeys: () -> GeneratedAccountKeys,
     ): UnlockWithKeyringOutcome {
         val accepted = synchronized(lock) {
+            expiryJob?.cancel()
+            expiryJob = null
             val current = acceptedCallback
             acceptedCallback = null
             current
@@ -319,6 +356,12 @@ class VaultKeyringFlowManager(
 
         var subkey: ByteArray? = null
         try {
+            if (nowMs() > accepted.flow.expiresAtMs) {
+                return UnlockWithKeyringOutcome.Failed(
+                    VaultKeyringErrorCode.SEED_MISSING,
+                    "Keyring sign-in timed out. Please sign in again.",
+                )
+            }
             val binding = apiClient.claimBinding(
                 origin = accepted.flow.vaultOrigin,
                 accessToken = accessToken,
@@ -506,12 +549,39 @@ class VaultKeyringFlowManager(
 
     fun cancelPendingFlow() {
         synchronized(lock) {
+            expiryJob?.cancel()
+            expiryJob = null
             pendingFlow?.wipe()
             pendingFlow = null
             acceptedCallback?.wipe()
             acceptedCallback = null
             flowEpoch++
             _events.value = FlowEvent.Idle
+        }
+    }
+
+    private fun scheduleExpiryLocked(epoch: Long, expiresAtMs: Long) {
+        expiryJob?.cancel()
+        val remainingMs = (expiresAtMs - nowMs()).coerceAtLeast(0L)
+        expiryJob = scope.launch {
+            delay(remainingMs)
+            synchronized(lock) {
+                if (flowEpoch != epoch) return@synchronized
+                if (nowMs() >= expiresAtMs) {
+                    expiryJob = null
+                    pendingFlow?.wipe()
+                    pendingFlow = null
+                    acceptedCallback?.wipe()
+                    acceptedCallback = null
+                    flowEpoch++
+                    if (_events.value is FlowEvent.ReadyForTokenExchange) {
+                        _events.value = FlowEvent.Failed(
+                            VaultKeyringErrorCode.SEED_MISSING,
+                            "Keyring sign-in timed out. Please sign in again.",
+                        )
+                    }
+                }
+            }
         }
     }
 

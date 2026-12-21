@@ -257,7 +257,13 @@ class VaultUnlockViewModel @AssistedInject constructor(
 
     private fun handleBiometricsUnlockClick() {
         if (vaultKeyringAccountStore.hasKeyringWrap(state.userId)) {
-            when (val prepared = vaultUserKeyStore.prepareUnlock()) {
+            val metadata = vaultKeyringAccountStore.getMetadata(state.userId)
+            when (
+                val prepared = vaultUserKeyStore.prepareUnlock(
+                    expectedVaultUserUuid = state.userId,
+                    expectedIssuer = metadata?.issuer,
+                )
+            ) {
                 is VaultUserKeyStore.PrepareResult.Ready -> {
                     sendEvent(
                         event = VaultUnlockEvent.PromptForBiometrics(
@@ -266,11 +272,12 @@ class VaultUnlockViewModel @AssistedInject constructor(
                     )
                 }
 
+                VaultUserKeyStore.PrepareResult.DifferentAccount,
                 VaultUserKeyStore.PrepareResult.NoDeviceLock,
                 VaultUserKeyStore.PrepareResult.Invalidated,
                     -> {
-                    // Spec §7.5 & Test A3: cache wiped; prompt fresh Krotri Account unlock,
-                    // never regenerating or re-initializing the user key.
+                    // Spec §7.5 & Test A3: no cached unlock for this account (or cache wiped);
+                    // prompt fresh Krotri Account unlock without regenerating the user key.
                     mutableStateFlow.update {
                         it.copy(
                             isBiometricsValid = false,
@@ -306,7 +313,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
             val vaultUnlockResult = if (vaultKeyringAccountStore.hasKeyringWrap(activeUserId)) {
                 val scope = vaultKeyringAccountStore.getRecordScope(activeUserId)
                 if (scope == null) {
-                    vaultUserKeyStore.wipe()
+                    vaultUserKeyStore.wipeForAccount(vaultUserUuid = activeUserId)
                     VaultUnlockResult.BiometricDecodingError(error = null)
                 } else {
                     when (val decrypted = vaultUserKeyStore.finishUnlock(action.cipher, scope)) {

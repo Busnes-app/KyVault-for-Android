@@ -780,6 +780,113 @@ class VaultKeyringFlowIntegrationTest {
         assertArrayEquals(keyB, unlockedB.userKey)
     }
 
+    @Test
+    fun `acceptedCallback enforces 18-minute TTL and scheduled timer wipes abandoned seed`() = runBlocking {
+        val captured = mutableMapOf<String, String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val origin = "http://127.0.0.1:${server.address.port}"
+        val issuer = origin
+        val redirectUri = "$origin/auth/android/callback"
+        server.createContext("/identity/connect/native/start") { ex ->
+            val req = VaultKeyringApiClient.defaultJson().decodeFromString(
+                VaultKeyringApiClient.NativeStartRequest.serializer(),
+                ex.requestBody.readBytes().toString(StandardCharsets.UTF_8),
+            )
+            captured["state"] = req.state
+            val authUrl = "$issuer/api/oauth/authorize?" +
+                "client_id=kyvault" +
+                "&redirect_uri=${enc(redirectUri)}" +
+                "&state=${enc(req.state)}" +
+                "&code_challenge=${enc(req.codeChallenge)}" +
+                "&code_challenge_method=S256" +
+                "&keyring_pk=${enc(req.keyringPk)}"
+            sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
+        }
+        server.createContext("/identity/connect/native/exchange") { ex ->
+            sendJson(ex, 200, """{"code":"vault-code-ttl","state":"${captured["state"]}"}""")
+        }
+        server.start()
+        try {
+            // 1. Advancing clock past 18-minute TTL rejects completeKeyringUnlock with SEED_MISSING.
+            var clockMs = 1_000_000L
+            val clockFlowManager = VaultKeyringFlowManager(
+                apiClient = VaultKeyringApiClient(),
+                accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
+                userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
+                nowMs = { clockMs },
+                isHostedBrand = true,
+                hostedVaultOrigin = origin,
+                hostedVaultHost = "127.0.0.1",
+                hostedIssuerOrigin = issuer,
+            )
+            clockFlowManager.startNativeFlow(allowLoopbackHttp = true)
+            assertTrue(
+                clockFlowManager.deliverCallback(
+                    rawUri = "$redirectUri?code=idp-code&state=${captured["state"]}",
+                    allowLoopbackHttp = true,
+                ).await(),
+            )
+            clockMs += VaultKeyringProtocol.SEED_TTL_MS + 1L
+            val expiredOutcome = clockFlowManager.completeKeyringUnlock(
+                accessToken = "bearer-expired",
+                vaultUserUuid = testVaultUserUuid,
+                generateFirstOpenKeys = { error("must not generate keys after TTL") },
+            )
+            assertTrue(expiredOutcome is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed)
+            assertEquals(
+                VaultKeyringErrorCode.SEED_MISSING,
+                (expiredOutcome as VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed).code,
+            )
+
+            // 2. Scheduled expiry timer automatically wipes abandoned acceptedCallback without
+            //    completeKeyringUnlock ever being called.
+            val timerFlowManager = VaultKeyringFlowManager(
+                apiClient = VaultKeyringApiClient(),
+                accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
+                userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
+                isHostedBrand = true,
+                hostedVaultOrigin = origin,
+                hostedVaultHost = "127.0.0.1",
+                hostedIssuerOrigin = issuer,
+                seedTtlMs = 80L,
+            )
+            timerFlowManager.startNativeFlow(allowLoopbackHttp = true)
+            assertTrue(
+                timerFlowManager.deliverCallback(
+                    rawUri = "$redirectUri?code=idp-code-2&state=${captured["state"]}",
+                    allowLoopbackHttp = true,
+                ).await(),
+            )
+            assertTrue(timerFlowManager.events.value is VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange)
+
+            // Wait for the scheduled TTL timer to fire.
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (timerFlowManager.events.value is VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange &&
+                System.currentTimeMillis() < deadline
+            ) {
+                kotlinx.coroutines.delay(20L)
+            }
+            val eventAfterTtl = timerFlowManager.events.value
+            assertTrue(
+                eventAfterTtl is VaultKeyringFlowManager.FlowEvent.Failed &&
+                    eventAfterTtl.code == VaultKeyringErrorCode.SEED_MISSING,
+                "Scheduled TTL wipe must expire ReadyForTokenExchange with SEED_MISSING, got $eventAfterTtl",
+            )
+            val afterTimerOutcome = timerFlowManager.completeKeyringUnlock(
+                accessToken = "bearer-after-timer",
+                vaultUserUuid = testVaultUserUuid,
+                generateFirstOpenKeys = { error("must not run after scheduled wipe") },
+            )
+            assertTrue(afterTimerOutcome is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed)
+            assertEquals(
+                VaultKeyringErrorCode.SEED_MISSING,
+                (afterTimerOutcome as VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed).code,
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
     private fun enc(v: String): String = URLEncoder.encode(v, StandardCharsets.UTF_8.name())
 
     private fun sendJson(ex: HttpExchange, code: Int, body: String) {

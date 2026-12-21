@@ -280,26 +280,57 @@ class VaultUserKeyStoreTest {
     }
 
     @Test
-    fun `tampered pointer owner fails finishUnlock closed and wipes record and alias`() {
+    fun `different account prepareUnlock and finishUnlock refuse unlock without wiping cached owner`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val keyA = ByteArray(64) { (it + 29).toByte() }
+        val scopeB = scope.copy(userId = "user-B", vaultUserUuid = "vault-uuid-B")
+        val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
+        val keyB = ByteArray(64) { (it + 29).toByte() }
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, keyB, scopeB))
+
+        // Switching to Account A: prepareUnlock returns DifferentAccount without prompting or wiping B.
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.DifferentAccount,
+            store.prepareUnlock(
+                expectedVaultUserUuid = scopeA.vaultUserUuid,
+                expectedIssuer = scopeA.issuer,
+            ),
+        )
+        assertTrue(store.hasCachedRecord())
+
+        // Even if finishUnlock is called with Account A's scope, decryption is refused WITHOUT wiping B.
+        val rawReady = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        assertEquals(
+            VaultUserKeyStore.DecryptResult.Invalidated,
+            store.finishUnlock(rawReady.cipher, scopeA),
+        )
+        assertTrue(store.hasCachedRecord())
+
+        // Account B still unlocks cleanly.
+        val decB = store.prepareUnlock(
+            expectedVaultUserUuid = scopeB.vaultUserUuid,
+            expectedIssuer = scopeB.issuer,
+        ) as VaultUserKeyStore.PrepareResult.Ready
+        val resultB = store.finishUnlock(decB.cipher, scopeB) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(keyB, resultB.userKey)
+    }
+
+    @Test
+    fun `malformed pointer file fails closed and wipes record and alias`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val keyA = ByteArray(64) { (it + 31).toByte() }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, keyA, scope))
 
-        // Tamper pointer owner UUID so wipeForAccount(scope.vaultUserUuid) would be evaded.
+        // Corrupt pointer file JSON -> prepareUnlock wipes both record and Keystore alias.
         val pointerFile = File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME)
-        pointerFile.writeText(
-            """{"alias":"${VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS}","vaultUserUuid":"other-uuid","issuer":"${scope.issuer}"}""",
-            Charsets.UTF_8,
-        )
+        pointerFile.writeText("""{"alias":"bad","vaultUserUuid":123}""", Charsets.UTF_8)
 
-        val decReady = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
-        assertEquals(
-            VaultUserKeyStore.DecryptResult.Invalidated,
-            store.finishUnlock(decReady.cipher, scope),
-        )
+        assertEquals(VaultUserKeyStore.PrepareResult.Invalidated, store.prepareUnlock())
         assertFalse(store.hasCachedRecord())
         assertTrue(backend.keys.isEmpty())
     }
