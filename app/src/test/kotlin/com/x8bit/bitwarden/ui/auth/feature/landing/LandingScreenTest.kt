@@ -45,6 +45,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class LandingScreenTest : BitwardenComposeTest() {
     private var capturedEmail: String? = null
@@ -370,14 +371,27 @@ class LandingScreenTest : BitwardenComposeTest() {
     }
 
     @Test
+    fun `legacy US environment displays bitwarden com rather than krotri host`() {
+        mutableStateFlow.update {
+            it.copy(
+                selectedEnvironmentType = Environment.Type.US,
+                selectedEnvironmentLabel = Environment.Prod.Us.label,
+            )
+        }
+        composeTestRule
+            .onNodeWithText(Environment.Prod.Us.label)
+            .assertIsDisplayed()
+    }
+
+    @Test
     fun `selecting environment should send EnvironmentOptionSelect action`() {
-        val isKrotri = com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand
+        val isKrotri = KyBrandConfig.isKrotriBrand
         val selectedType = if (isKrotri) Environment.Type.SELF_HOSTED else Environment.Type.EU
         val selectedLabel = if (isKrotri) "Self-hosted" else Environment.Prod.Eu.label
 
         // Clicking to open dialog
         composeTestRule
-            .onNodeWithText(com.x8bit.bitwarden.ky.branding.KyBrandConfig.defaultRegionLabel())
+            .onNodeWithText(KyBrandConfig.defaultRegionLabel())
             .performClick()
 
         // Clicking item on dialog
@@ -532,7 +546,7 @@ private val DEFAULT_STATE = LandingState(
     isContinueButtonEnabled = true,
     isRememberEmailEnabled = false,
     selectedEnvironmentType = Environment.Type.US,
-    selectedEnvironmentLabel = Environment.Prod.Us.label,
+    selectedEnvironmentLabel = KyBrandConfig.defaultEnvironment().label,
     isSelectedEnvironmentFedRamp = false,
     dialog = null,
     accountSummaries = persistentListOf(),

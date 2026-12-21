@@ -8,7 +8,10 @@ import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.manager.file.FileManager
 import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.baseApiUrl
+import com.bitwarden.data.repository.util.baseIdentityUrl
 import com.bitwarden.ui.platform.base.BaseViewModelTest
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.bitwarden.ui.platform.components.snackbar.model.BitwardenSnackbarData
 import com.bitwarden.ui.platform.manager.snackbar.SnackbarRelayManager
 import com.bitwarden.ui.platform.model.FileData
@@ -122,6 +125,40 @@ class EnvironmentViewModelTest : BaseViewModelTest() {
             assertEquals(EnvironmentEvent.NavigateBack, awaitItem())
         }
     }
+
+    @Test
+    fun `SaveClick with all blank URLs restores default hosted environment in Krotri flavor`() =
+        runTest {
+            fakeEnvironmentRepository.environment = KyBrandConfig.defaultEnvironment()
+            val viewModel = createViewModel()
+
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(EnvironmentAction.SaveClick)
+                assertEquals(EnvironmentEvent.NavigateBack, awaitItem())
+            }
+
+            if (KyBrandConfig.isKrotriBrand) {
+                assertEquals(
+                    KyBrandConfig.defaultEnvironment(),
+                    fakeEnvironmentRepository.environment,
+                )
+                assertEquals(
+                    "${KyBrandConfig.hostedVaultOrigin}/api",
+                    fakeEnvironmentRepository.environment.baseApiUrl,
+                )
+                assertEquals(
+                    "${KyBrandConfig.hostedVaultOrigin}/identity",
+                    fakeEnvironmentRepository.environment.baseIdentityUrl,
+                )
+            } else {
+                assertEquals(
+                    Environment.SelfHosted(
+                        environmentUrlData = EnvironmentUrlDataJson(base = ""),
+                    ),
+                    fakeEnvironmentRepository.environment,
+                )
+            }
+        }
 
     @Test
     fun `SaveClick should show the error dialog when any URLs are invalid`() = runTest {

@@ -19,6 +19,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class SettingsLogManagerTest {
     private val settingsRepository = mockk<SettingsRepository> {
@@ -68,7 +69,7 @@ class SettingsLogManagerTest {
     fun `data should report every setting as disabled when nothing is enabled`() {
         assertEquals(
             """
-            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
+            ${KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Disabled
               Unlock with PIN: Disabled
@@ -134,7 +135,7 @@ class SettingsLogManagerTest {
 
         assertEquals(
             """
-            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
+            ${KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Enabled
               Unlock with PIN: Enabled
@@ -181,7 +182,7 @@ class SettingsLogManagerTest {
 
         assertEquals(
             """
-            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
+            ${KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Disabled
               Unlock with PIN: Enabled
@@ -221,7 +222,7 @@ class SettingsLogManagerTest {
 
         assertEquals(
             """
-            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
+            ${KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Disabled
               Unlock with PIN: Disabled
@@ -261,7 +262,7 @@ class SettingsLogManagerTest {
 
         assertEquals(
             """
-            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
+            ${KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Disabled
               Unlock with PIN: Disabled
@@ -314,7 +315,7 @@ class SettingsLogManagerTest {
 
         assertEquals(
             """
-            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
+            ${KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Disabled
               Unlock with PIN: Disabled

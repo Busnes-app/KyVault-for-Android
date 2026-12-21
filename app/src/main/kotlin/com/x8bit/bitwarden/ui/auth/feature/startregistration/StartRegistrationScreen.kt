@@ -82,29 +82,18 @@ fun StartRegistrationScreen(
     val snackbarHostState = rememberBitwardenSnackbarHostState()
     EventsEffect(viewModel) { event ->
         when (event) {
-            is NavigateToPrivacyPolicy -> {
-                intentManager.launchUri(
-                    KyBrandConfig.privacyPolicyUrl("https://bitwarden.com/privacy/").toUri(),
-                )
-            }
-
-            is NavigateToTerms -> {
-                intentManager.launchUri(
-                    KyBrandConfig.termsUrl("https://bitwarden.com/terms/").toUri(),
-                )
-            }
-
-            is StartRegistrationEvent.NavigateToUnsubscribe -> {
-                intentManager.launchUri(
-                    KyBrandConfig.unsubscribeUrl("https://bitwarden.com/email-preferences/").toUri(),
-                )
-            }
-
-            is StartRegistrationEvent.NavigateToServerSelectionInfo -> {
-                intentManager.launchUri(
-                    KyBrandConfig.helpUrl("https://bitwarden.com/help/server-geographies/").toUri(),
-                )
-            }
+            is NavigateToPrivacyPolicy -> intentManager.launchUri(
+                KyBrandConfig.privacyPolicyUrl("https://bitwarden.com/privacy/").toUri(),
+            )
+            is NavigateToTerms -> intentManager.launchUri(
+                KyBrandConfig.termsUrl("https://bitwarden.com/terms/").toUri(),
+            )
+            is StartRegistrationEvent.NavigateToUnsubscribe -> intentManager.launchUri(
+                KyBrandConfig.unsubscribeUrl("https://bitwarden.com/email-preferences/").toUri(),
+            )
+            is StartRegistrationEvent.NavigateToServerSelectionInfo -> intentManager.launchUri(
+                KyBrandConfig.helpUrl("https://bitwarden.com/help/server-geographies/").toUri(),
+            )
 
             is StartRegistrationEvent.NavigateBack -> onNavigateBack.invoke()
             is StartRegistrationEvent.NavigateToCompleteRegistration -> {
@@ -210,6 +199,10 @@ private fun StartRegistrationContent(
                     dialogTitle = stringResource(id = BitwardenString.create_account_on),
                     options = state.environmentTypeOptions,
                     selectedOption = state.selectedEnvironmentType,
+                    selectedOptionDisplayLabel = state.selectedEnvironmentLabel.takeIf {
+                        KyBrandConfig.isKrotriBrand &&
+                            state.selectedEnvironmentType != Environment.Type.SELF_HOSTED
+                    },
                     onOptionSelected = handler.onEnvironmentTypeSelect,
                     onHelpClick = handler.onServerGeologyHelpClick,
                     modifier = Modifier

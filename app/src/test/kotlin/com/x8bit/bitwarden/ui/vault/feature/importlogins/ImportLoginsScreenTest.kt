@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class ImportLoginsScreenTest : BitwardenComposeTest() {
     private var navigateBackCalled = false
@@ -191,7 +192,7 @@ class ImportLoginsScreenTest : BitwardenComposeTest() {
         mutableImportLoginsEventFlow.tryEmit(ImportLoginsEvent.OpenHelpLink)
         verify {
             intentManager.startCustomTabsActivity(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .helpUrl("https://bitwarden.com/help/import-data/")
                     .toUri(),
             )

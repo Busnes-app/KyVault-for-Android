@@ -16,6 +16,7 @@ import com.x8bit.bitwarden.BuildConfig
  * Self-hosted Ky Vault (`ky` brand flavor, [BuildConfig.IS_HOSTED_BRAND] == false) preserves
  * upstream behavior without leaking Krotri branding.
  */
+@Suppress("TooManyFunctions")
 object KyBrandConfig {
     const val KROTRI_SITE_URL: String = "https://krotri.com"
     const val KROTRI_PRIVACY_URL: String = "https://krotri.com/privacy.html"
@@ -89,7 +90,9 @@ object KyBrandConfig {
         environment: Environment,
         isHostedBrand: Boolean = isKrotriBrand,
         hostedOrigin: String = hostedVaultOrigin,
-    ): Environment.Type = if (isDefaultHostedEnvironment(environment, isHostedBrand, hostedOrigin)) {
+    ): Environment.Type = if (
+        isDefaultHostedEnvironment(environment, isHostedBrand, hostedOrigin)
+    ) {
         Environment.Type.US
     } else {
         environment.type
@@ -116,25 +119,40 @@ object KyBrandConfig {
         isHostedBrand: Boolean = isKrotriBrand,
     ): String = if (isHostedBrand) KROTRI_SITE_URL else upstreamUrl
 
+    /**
+     * Resolves the privacy policy URL for the active flavor.
+     */
     fun privacyPolicyUrl(
         upstreamUrl: String = "https://bitwarden.com/privacy",
         isHostedBrand: Boolean = isKrotriBrand,
     ): String = if (isHostedBrand) KROTRI_PRIVACY_URL else upstreamUrl
 
+    /**
+     * Resolves the terms of service URL for the active flavor.
+     */
     fun termsUrl(
         upstreamUrl: String = "https://bitwarden.com/terms/",
         isHostedBrand: Boolean = isKrotriBrand,
     ): String = if (isHostedBrand) KROTRI_TERMS_URL else upstreamUrl
 
+    /**
+     * Resolves the email preferences / unsubscribe URL for the active flavor.
+     */
     fun unsubscribeUrl(
         upstreamUrl: String = "https://bitwarden.com/email-preferences/",
         isHostedBrand: Boolean = isKrotriBrand,
     ): String = if (isHostedBrand) KROTRI_SITE_URL else upstreamUrl
 
+    /**
+     * Returns the external domain label displayed in confirmation dialogs.
+     */
     fun externalSiteDomainLabel(
         isHostedBrand: Boolean = isKrotriBrand,
     ): String = if (isHostedBrand) KROTRI_DOMAIN_LABEL else "bitwarden.com"
 
+    /**
+     * Returns the placeholder text for the custom server URL input field.
+     */
     fun serverUrlPlaceholder(
         isHostedBrand: Boolean = isKrotriBrand,
     ): String = if (isHostedBrand) {
@@ -143,14 +161,23 @@ object KyBrandConfig {
         "ex. https://bitwarden.company.com"
     }
 
+    /**
+     * Returns the filename prefix used for exported vault files.
+     */
     fun exportFilePrefix(
         isHostedBrand: Boolean = isKrotriBrand,
     ): String = if (isHostedBrand) "krotri_vault_export" else "bitwarden_export"
 
+    /**
+     * Returns the header line used in exported diagnostic settings logs.
+     */
     fun settingsLogHeader(
         isHostedBrand: Boolean = isKrotriBrand,
     ): String = if (isHostedBrand) "=== Krotri Vault Settings ===" else "=== Bitwarden Settings ==="
 
+    /**
+     * Returns autocomplete environment URLs for debug builds.
+     */
     fun debugAutocompleteEnvironments(
         isHostedBrand: Boolean = isKrotriBrand,
     ): List<String> = if (isHostedBrand) {
@@ -162,6 +189,9 @@ object KyBrandConfig {
         Environment.DEFAULT_INTERNAL_ENVIRONMENTS
     }
 
+    /**
+     * Returns the About screen copyright and GPL-3.0 attribution footer for [year].
+     */
     fun copyrightInfo(
         year: Int,
         isHostedBrand: Boolean = isKrotriBrand,

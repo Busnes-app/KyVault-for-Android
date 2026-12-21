@@ -8,6 +8,7 @@ import com.x8bit.bitwarden.ui.platform.base.BitwardenComposeTest
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class AboutPrivilegedAppsScreenTest : BitwardenComposeTest() {
 
@@ -33,7 +34,7 @@ class AboutPrivilegedAppsScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `content is displayed correctly`() {
-        val isKrotri = com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand
+        val isKrotri = KyBrandConfig.isKrotriBrand
         val brandName = if (isKrotri) "Krotri Vault" else "Bitwarden"
         val communityName = if (isKrotri) "Krotri community" else "Bitwarden community"
         composeTestRule

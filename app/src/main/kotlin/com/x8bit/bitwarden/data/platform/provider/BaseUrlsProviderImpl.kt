@@ -22,7 +22,7 @@ class BaseUrlsProviderImpl(
         val preAuthUrlData = environmentDiskSource.preAuthEnvironmentUrlData
         return when {
             preAuthUrlData != null -> preAuthUrlData.toEnvironmentUrls()
-            // Preserve legacy US host for existing stored accounts whose environmentUrlData is null.
+            // Preserve legacy US host for stored accounts with null environmentUrlData.
             authDiskSource?.userState?.activeAccount != null -> Environment.Prod.Us
             else -> KyBrandConfig.defaultEnvironment()
         }

@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class EnvironmentScreenTest : BitwardenComposeTest() {
     private var onNavigateBackCalled = false
@@ -146,7 +147,7 @@ class EnvironmentScreenTest : BitwardenComposeTest() {
             .performClick()
             .assertTextEquals(
                 "Server URL",
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig.serverUrlPlaceholder(),
+                KyBrandConfig.serverUrlPlaceholder(),
                 "",
             )
 

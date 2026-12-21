@@ -67,11 +67,10 @@ fun SetupBrowserAutofillScreen(
             }
 
             SetupBrowserAutofillEvent.NavigateToBrowserIntegrationsInfo -> {
-                intentManager.launchUri(
-                    KyBrandConfig
-                        .helpUrl("https://bitwarden.com/help/auto-fill-android/#browser-integrations/")
-                        .toUri(),
+                val url = KyBrandConfig.helpUrl(
+                    "https://bitwarden.com/help/auto-fill-android/#browser-integrations/",
                 )
+                intentManager.launchUri(url.toUri())
             }
         }
     }

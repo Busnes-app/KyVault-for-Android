@@ -222,12 +222,18 @@ class EnvironmentRepositoryTest {
         )
         assertEquals(krotriEnv, fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
 
-        fakeAuthDiskSource.userState = fakeAuthDiskSource.userState!!.copy(activeUserId = "legacyUser")
+        fakeAuthDiskSource.userState =
+            fakeAuthDiskSource.userState!!.copy(activeUserId = "legacyUser")
         assertEquals(Environment.Prod.Us, repository.environment)
         assertEquals(
             EnvironmentUrlDataJson.DEFAULT_US,
             fakeEnvironmentDiskSource.preAuthEnvironmentUrlData,
         )
+
+        // Logging out the last account resets pre-auth environment to the flavor default.
+        fakeAuthDiskSource.userState = null
+        assertNull(fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+        assertEquals(KyBrandConfig.defaultEnvironment(), repository.environment)
     }
 
     private fun getMockUserState(

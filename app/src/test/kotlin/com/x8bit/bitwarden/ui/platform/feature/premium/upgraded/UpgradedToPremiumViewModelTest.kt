@@ -11,6 +11,7 @@ import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import com.x8bit.bitwarden.data.billing.manager.UPGRADED_TO_PREMIUM_LEARN_MORE_URL
 
 class UpgradedToPremiumViewModelTest : BaseViewModelTest() {
 
@@ -25,7 +26,7 @@ class UpgradedToPremiumViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(UpgradedToPremiumAction.LearnMoreClick)
             assertEquals(
                 UpgradedToPremiumEvent.NavigateToUrl(
-                    url = com.x8bit.bitwarden.data.billing.manager.UPGRADED_TO_PREMIUM_LEARN_MORE_URL,
+                    url = UPGRADED_TO_PREMIUM_LEARN_MORE_URL,
                 ),
                 awaitItem(),
             )

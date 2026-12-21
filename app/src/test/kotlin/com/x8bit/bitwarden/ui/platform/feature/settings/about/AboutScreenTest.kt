@@ -32,6 +32,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.Year
 import java.time.ZoneOffset
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class AboutScreenTest : BitwardenComposeTest() {
     private var haveCalledNavigateBack = false
@@ -106,7 +107,7 @@ class AboutScreenTest : BitwardenComposeTest() {
     @Suppress("MaxLineLength")
     @Test
     fun `on bitwarden help center click should display confirmation dialog and confirm click should emit HelpCenterClick`() {
-        val label = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+        val label = if (KyBrandConfig.isKrotriBrand) {
             "Krotri Vault help center"
         } else {
             "Bitwarden help center"
@@ -143,7 +144,7 @@ class AboutScreenTest : BitwardenComposeTest() {
     @Suppress("MaxLineLength")
     @Test
     fun `on bitwarden web vault click should display confirmation dialog and confirm click should emit WebVaultClick`() {
-        val label = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+        val label = if (KyBrandConfig.isKrotriBrand) {
             "Krotri Vault web app"
         } else {
             "Bitwarden web vault"
@@ -203,7 +204,7 @@ class AboutScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(AboutEvent.NavigateToFlightRecorderHelp)
         verify(exactly = 1) {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .helpUrl("https://bitwarden.com/help/flight-recorder")
                     .toUri(),
             )
@@ -215,7 +216,7 @@ class AboutScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(AboutEvent.NavigateToHelpCenter)
         verify {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .helpUrl("https://bitwarden.com/help")
                     .toUri(),
             )
@@ -227,7 +228,7 @@ class AboutScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(AboutEvent.NavigateToPrivacyPolicy)
         verify {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .privacyPolicyUrl("https://bitwarden.com/privacy")
                     .toUri(),
             )
@@ -239,7 +240,7 @@ class AboutScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(AboutEvent.NavigateToLearnAboutOrganizations)
         verify {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .helpUrl("https://bitwarden.com/help/about-organizations")
                     .toUri(),
             )
@@ -251,7 +252,7 @@ class AboutScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(AboutEvent.NavigateToSourceCode)
         verify {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig.SOURCE_CODE_URL.toUri(),
+                KyBrandConfig.SOURCE_CODE_URL.toUri(),
             )
         }
     }

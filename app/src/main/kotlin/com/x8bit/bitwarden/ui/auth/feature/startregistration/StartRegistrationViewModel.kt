@@ -47,13 +47,15 @@ class StartRegistrationViewModel @Inject constructor(
     private val environmentRepository: EnvironmentRepository,
 ) : BaseViewModel<StartRegistrationState, StartRegistrationEvent, StartRegistrationAction>(
     initialState = savedStateHandle[KEY_STATE] ?: run {
-        val environmentType = KyBrandConfig.selectorTypeFor(environmentRepository.environment)
+        val environment = environmentRepository.environment
+        val environmentType = KyBrandConfig.selectorTypeFor(environment)
         StartRegistrationState(
             emailInput = "",
             nameInput = "",
             isReceiveMarketingEmailsToggled = environmentType == Environment.Type.US,
             isContinueButtonEnabled = false,
             selectedEnvironmentType = environmentType,
+            selectedEnvironmentLabel = environment.label,
             dialog = null,
         )
     },
@@ -163,6 +165,7 @@ class StartRegistrationViewModel @Inject constructor(
         mutableStateFlow.update {
             it.copy(
                 selectedEnvironmentType = KyBrandConfig.selectorTypeFor(action.environment),
+                selectedEnvironmentLabel = action.environment.label,
             )
         }
     }
@@ -329,6 +332,7 @@ data class StartRegistrationState(
     val isContinueButtonEnabled: Boolean,
     val selectedEnvironmentType: Environment.Type,
     val dialog: StartRegistrationDialog?,
+    val selectedEnvironmentLabel: String = Environment.Prod.Us.label,
 ) : Parcelable {
     /**
      * The selectable environments.

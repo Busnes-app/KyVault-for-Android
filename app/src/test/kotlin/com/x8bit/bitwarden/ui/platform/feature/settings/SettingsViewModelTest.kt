@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import com.x8bit.bitwarden.data.billing.manager.UPGRADED_TO_PREMIUM_LEARN_MORE_URL
 
 class SettingsViewModelTest : BaseViewModelTest() {
 
@@ -326,7 +327,7 @@ class SettingsViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(SettingsAction.UpgradedToPremiumCardClick)
             assertEquals(
                 SettingsEvent.NavigateToUrl(
-                    url = com.x8bit.bitwarden.data.billing.manager.UPGRADED_TO_PREMIUM_LEARN_MORE_URL,
+                    url = UPGRADED_TO_PREMIUM_LEARN_MORE_URL,
                 ),
                 awaitItem(),
             )

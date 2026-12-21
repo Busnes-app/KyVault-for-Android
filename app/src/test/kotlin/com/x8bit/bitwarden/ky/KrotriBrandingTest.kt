@@ -1,7 +1,12 @@
 package com.x8bit.bitwarden.ky
 
+import androidx.lifecycle.SavedStateHandle
 import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
+import com.bitwarden.core.data.manager.model.FlagKey
+import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.data.datasource.disk.model.ServerConfig
+import com.bitwarden.data.repository.ServerConfigRepository
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.baseApiUrl
 import com.bitwarden.data.repository.util.baseEventsUrl
@@ -9,16 +14,25 @@ import com.bitwarden.data.repository.util.baseIconUrl
 import com.bitwarden.data.repository.util.baseIdentityUrl
 import com.bitwarden.data.repository.util.baseWebSendUrl
 import com.bitwarden.data.repository.util.baseWebVaultUrlOrDefault
+import com.bitwarden.ui.platform.components.snackbar.model.BitwardenSnackbarData
+import com.bitwarden.ui.platform.manager.snackbar.SnackbarRelayManager
 import com.x8bit.bitwarden.BuildConfig
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
+import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
+import com.x8bit.bitwarden.data.platform.manager.FeatureFlagManager
 import com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepositoryImpl
+import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ky.branding.toAppEnvironmentOrDefault
+import com.x8bit.bitwarden.ui.auth.feature.landing.LandingViewModel
+import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -29,7 +43,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Verifies Krotri flavor rebranding, default server configuration, flavor isolation (`krotri` vs
- * `ky`), multi-locale string coverage, and GPL-3.0 open-source attribution compliance.
+ * `ky`), default string coverage, and GPL-3.0 open-source attribution compliance.
  */
 class KrotriBrandingTest {
 
@@ -97,7 +111,10 @@ class KrotriBrandingTest {
         )
         assertEquals(Environment.Prod.Us, kyEnv)
         assertEquals("bitwarden.com", kyEnv.label)
-        assertEquals("bitwarden.com", KyBrandConfig.defaultRegionLabel(isHostedBrand = false, hostedHost = ""))
+        assertEquals(
+            "bitwarden.com",
+            KyBrandConfig.defaultRegionLabel(isHostedBrand = false, hostedHost = ""),
+        )
         assertEquals(
             "https://bitwarden.com/privacy",
             KyBrandConfig.privacyPolicyUrl(isHostedBrand = false),
@@ -114,8 +131,16 @@ class KrotriBrandingTest {
             "bitwarden.com",
             KyBrandConfig.externalSiteDomainLabel(isHostedBrand = false),
         )
-        assertFalse(KyBrandConfig.copyrightInfo(year = 2026, isHostedBrand = false).contains("Krotri", ignoreCase = true))
-        assertFalse(KyBrandConfig.exportFilePrefix(isHostedBrand = false).contains("krotri", ignoreCase = true))
+        assertFalse(
+            KyBrandConfig
+                .copyrightInfo(year = 2026, isHostedBrand = false)
+                .contains("Krotri", ignoreCase = true),
+        )
+        assertFalse(
+            KyBrandConfig
+                .exportFilePrefix(isHostedBrand = false)
+                .contains("krotri", ignoreCase = true),
+        )
     }
 
     @Test
@@ -133,11 +158,23 @@ class KrotriBrandingTest {
 
     @Test
     fun `krotri urls and gpl attribution are properly configured`() {
-        assertEquals("https://krotri.com", KyBrandConfig.helpUrl("https://bitwarden.com/help", isHostedBrand = true))
-        assertEquals("https://krotri.com/privacy.html", KyBrandConfig.privacyPolicyUrl(isHostedBrand = true))
-        assertEquals("https://krotri.com/terms.html", KyBrandConfig.termsUrl(isHostedBrand = true))
+        assertEquals(
+            "https://krotri.com",
+            KyBrandConfig.helpUrl("https://bitwarden.com/help", isHostedBrand = true),
+        )
+        assertEquals(
+            "https://krotri.com/privacy.html",
+            KyBrandConfig.privacyPolicyUrl(isHostedBrand = true),
+        )
+        assertEquals(
+            "https://krotri.com/terms.html",
+            KyBrandConfig.termsUrl(isHostedBrand = true),
+        )
         assertEquals("krotri.com", KyBrandConfig.externalSiteDomainLabel(isHostedBrand = true))
-        assertEquals("https://github.com/Busnes-app/KyVault-for-Android", KyBrandConfig.SOURCE_CODE_URL)
+        assertEquals(
+            "https://github.com/Busnes-app/KyVault-for-Android",
+            KyBrandConfig.SOURCE_CODE_URL,
+        )
 
         val copyright = KyBrandConfig.copyrightInfo(year = 2026, isHostedBrand = true)
         assertTrue(copyright.contains("Based on Bitwarden's open-source Android app"))
@@ -147,7 +184,7 @@ class KrotriBrandingTest {
     }
 
     @Test
-    fun `stored account with null environmentUrls preserves legacy US identity host on selection and token refresh`() {
+    fun `stored null-env account keeps US host and resets cleanly on last-account logout`() {
         val authDiskSource = FakeAuthDiskSource()
         val environmentDiskSource = FakeEnvironmentDiskSource()
         val environmentRepository = EnvironmentRepositoryImpl(
@@ -160,10 +197,16 @@ class KrotriBrandingTest {
             authDiskSource = authDiskSource,
         )
 
-        // Fresh install (no stored accounts): defaults to flavor server (vault.krotri.app on krotri).
+        // Fresh install without stored accounts uses the active flavor's default server.
         if (BuildConfig.IS_HOSTED_BRAND) {
-            assertEquals(BuildConfig.HOSTED_VAULT_ORIGIN, environmentRepository.environment.environmentUrlData.base)
-            assertEquals("${BuildConfig.HOSTED_VAULT_ORIGIN}/identity", baseUrlsProvider.getBaseIdentityUrl())
+            assertEquals(
+                BuildConfig.HOSTED_VAULT_ORIGIN,
+                environmentRepository.environment.environmentUrlData.base,
+            )
+            assertEquals(
+                "${BuildConfig.HOSTED_VAULT_ORIGIN}/identity",
+                baseUrlsProvider.getBaseIdentityUrl(),
+            )
         } else {
             assertEquals(Environment.Prod.Us, environmentRepository.environment)
         }
@@ -206,8 +249,62 @@ class KrotriBrandingTest {
         assertEquals("https://identity.bitwarden.com", baseUrlsProvider.getBaseIdentityUrl())
         assertEquals("https://api.bitwarden.com", baseUrlsProvider.getBaseApiUrl())
         assertEquals("https://events.bitwarden.com", baseUrlsProvider.getBaseEventsUrl())
-        assertEquals("identity.bitwarden.com", URI.create(baseUrlsProvider.getBaseIdentityUrl()).host)
+        assertEquals(
+            "identity.bitwarden.com",
+            URI.create(baseUrlsProvider.getBaseIdentityUrl()).host,
+        )
         assertFalse(baseUrlsProvider.getBaseIdentityUrl().contains("krotri"))
+
+        // Log out the last account (legacy US): pre-auth environment must reset to the flavor
+        // default so LandingViewModel's displayed host matches the actual API & identity host.
+        authDiskSource.userState = null
+        val authRepository = mockk<AuthRepository>(relaxed = true) {
+            every { rememberedEmailAddress } returns null
+            every { userStateFlow } returns MutableStateFlow(null)
+        }
+        val vaultRepository = mockk<VaultRepository>(relaxed = true)
+        val serverConfigRepository = mockk<ServerConfigRepository> {
+            every { serverConfigStateFlow } returns MutableStateFlow<ServerConfig?>(null)
+        }
+        val snackbarRelayManager = mockk<SnackbarRelayManager<SnackbarRelay>> {
+            every {
+                getSnackbarDataFlow(SnackbarRelay.ENVIRONMENT_SAVED)
+            } returns bufferedMutableSharedFlow<BitwardenSnackbarData>()
+        }
+        val featureFlagManager = mockk<FeatureFlagManager> {
+            every { getFeatureFlag(FlagKey.FedRamp) } returns false
+            every { getFeatureFlagFlow(FlagKey.FedRamp) } returns MutableStateFlow(false)
+        }
+        val landingViewModel = LandingViewModel(
+            authRepository = authRepository,
+            vaultRepository = vaultRepository,
+            environmentRepository = environmentRepository,
+            serverConfigRepository = serverConfigRepository,
+            snackbarRelayManager = snackbarRelayManager,
+            savedStateHandle = SavedStateHandle(),
+            featureFlagManager = featureFlagManager,
+        )
+
+        val expectedEnv = KyBrandConfig.defaultEnvironment()
+        assertEquals(expectedEnv, environmentRepository.environment)
+        assertEquals(expectedEnv.label, landingViewModel.stateFlow.value.selectedEnvironmentLabel)
+        assertEquals(expectedEnv.baseApiUrl, baseUrlsProvider.getBaseApiUrl())
+        assertEquals(expectedEnv.baseIdentityUrl, baseUrlsProvider.getBaseIdentityUrl())
+        if (BuildConfig.IS_HOSTED_BRAND) {
+            assertEquals(
+                BuildConfig.HOSTED_VAULT_HOST,
+                landingViewModel.stateFlow.value.selectedEnvironmentLabel,
+            )
+            assertEquals(
+                BuildConfig.HOSTED_VAULT_HOST,
+                URI.create(baseUrlsProvider.getBaseIdentityUrl()).host,
+            )
+            assertEquals(
+                BuildConfig.HOSTED_VAULT_HOST,
+                URI.create(baseUrlsProvider.getBaseApiUrl()).host,
+            )
+            assertFalse(baseUrlsProvider.getBaseIdentityUrl().contains("bitwarden.com"))
+        }
     }
 
     @Test
@@ -215,7 +312,10 @@ class KrotriBrandingTest {
         val repoRoot = locateRepoRoot()
         val uiDefaultStrings = File(repoRoot, "ui/src/main/res/values/strings.xml")
         val krotriDefaultStrings = File(repoRoot, "app/src/krotri/res/values/strings.xml")
-        val krotriNonLocalizedStrings = File(repoRoot, "app/src/krotri/res/values/strings_non_localized.xml")
+        val krotriNonLocalized = File(
+            repoRoot,
+            "app/src/krotri/res/values/strings_non_localized.xml",
+        )
         val detectBrandRegex = Regex(
             pattern = "bitwarden",
             option = RegexOption.IGNORE_CASE,
@@ -226,7 +326,7 @@ class KrotriBrandingTest {
         val bitwardenKeys = uiEntries
             .filterValues { detectBrandRegex.containsMatchIn(it) }
             .keys
-        assertTrue(bitwardenKeys.isNotEmpty(), "Expected upstream Bitwarden string keys to validate")
+        assertTrue(bitwardenKeys.isNotEmpty(), "Expected upstream Bitwarden string keys")
 
         val krotriEntries = parseStringResources(krotriDefaultStrings)
         val missingOverrides = bitwardenKeys.filterNot { it in krotriEntries }
@@ -235,13 +335,13 @@ class KrotriBrandingTest {
             "Missing Krotri default string overrides: ${missingOverrides.take(10)}",
         )
 
-        val leakingKrotriStrings = (krotriEntries + parseStringResources(krotriNonLocalizedStrings))
+        val leakingKrotriStrings = (krotriEntries + parseStringResources(krotriNonLocalized))
             .filter { (key, value) ->
                 key !in allowedAttributionKeys && detectBrandRegex.containsMatchIn(value)
             }
         assertTrue(
             leakingKrotriStrings.isEmpty(),
-            "Found Bitwarden brand text in Krotri strings outside attribution: $leakingKrotriStrings",
+            "Found Bitwarden text in Krotri strings outside attribution: $leakingKrotriStrings",
         )
 
         // Verify explicit attribution string exists in Krotri default values
@@ -254,16 +354,28 @@ class KrotriBrandingTest {
     }
 
     @Test
-    fun `ky flavor and main resources do not contain krotri branding and release does not override app_name`() {
+    fun `ky flavor and main resources stay clean and release preserves app_name`() {
         val repoRoot = locateRepoRoot()
         val kyStrings = File(repoRoot, "app/src/ky/res/values/strings_non_localized.xml").readText()
-        assertFalse(kyStrings.contains("Krotri", ignoreCase = true), "ky flavor must not contain Krotri branding")
+        assertFalse(
+            kyStrings.contains("Krotri", ignoreCase = true),
+            "ky flavor must not contain Krotri branding",
+        )
         assertTrue(kyStrings.contains("Ky Vault"), "ky flavor must preserve Ky Vault app_name")
 
-        val mainStrings = File(repoRoot, "app/src/main/res/values/strings_non_localized.xml").readText()
-        assertFalse(mainStrings.contains("Krotri", ignoreCase = true), "main resources must not leak Krotri branding")
+        val mainStrings = File(
+            repoRoot,
+            "app/src/main/res/values/strings_non_localized.xml",
+        ).readText()
+        assertFalse(
+            mainStrings.contains("Krotri", ignoreCase = true),
+            "main resources must not leak Krotri branding",
+        )
 
-        val releaseStringsFile = File(repoRoot, "app/src/release/res/values/strings_non_localized.xml")
+        val releaseStringsFile = File(
+            repoRoot,
+            "app/src/release/res/values/strings_non_localized.xml",
+        )
         assertFalse(
             releaseStringsFile.exists() && releaseStringsFile.readText().contains("app_name"),
             "release buildType must not override flavor app_name",
@@ -271,7 +383,10 @@ class KrotriBrandingTest {
 
         // Verify GPL-3.0 LICENSE file remains intact
         val licenseFile = File(repoRoot, "LICENSE")
-        assertTrue(licenseFile.exists() && licenseFile.readText().contains("GNU GENERAL PUBLIC LICENSE"))
+        assertTrue(
+            licenseFile.exists() &&
+                licenseFile.readText().contains("GNU GENERAL PUBLIC LICENSE"),
+        )
     }
 
     @Test
@@ -288,8 +403,14 @@ class KrotriBrandingTest {
             val file = File(repoRoot, relPath)
             assertTrue(file.exists(), "Missing Krotri branded drawable: $relPath")
             val xml = file.readText()
-            assertFalse(xml.contains("#175DDC", ignoreCase = true), "$relPath must not use Bitwarden blue")
-            assertFalse(xml.contains("android:name=\"logo\""), "$relPath must not be recolored to Bitwarden logo tint")
+            assertFalse(
+                xml.contains("#175DDC", ignoreCase = true),
+                "$relPath must not use Bitwarden blue",
+            )
+            assertFalse(
+                xml.contains("android:name=\"logo\""),
+                "$relPath must not use Bitwarden logo tint",
+            )
         }
     }
 

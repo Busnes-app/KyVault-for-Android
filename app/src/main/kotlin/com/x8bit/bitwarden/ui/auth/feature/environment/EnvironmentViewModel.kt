@@ -55,10 +55,12 @@ class EnvironmentViewModel @Inject constructor(
     initialState = savedStateHandle[KEY_STATE] ?: run {
         val environmentUrlData = when (val environment = environmentRepository.environment) {
             is Environment.Prod -> EnvironmentUrlDataJson(base = "")
-            is Environment.SelfHosted -> if (KyBrandConfig.isDefaultHostedEnvironment(environment)) {
-                EnvironmentUrlDataJson(base = "")
-            } else {
-                environment.environmentUrlData
+            is Environment.SelfHosted -> {
+                if (KyBrandConfig.isDefaultHostedEnvironment(environment)) {
+                    EnvironmentUrlDataJson(base = "")
+                } else {
+                    environment.environmentUrlData
+                }
             }
         }
         val keyUri = environmentUrlData.keyUri?.toUri()
@@ -157,16 +159,25 @@ class EnvironmentViewModel @Inject constructor(
         val updatedApiServerUrl = state.apiServerUrl.prefixHttpsIfNecessaryOrNull()
         val updatedIdentityServerUrl = state.identityServerUrl.prefixHttpsIfNecessaryOrNull()
         val updatedIconsServerUrl = state.iconsServerUrl.prefixHttpsIfNecessaryOrNull()
-        environmentRepository.environment = Environment.SelfHosted(
-            environmentUrlData = EnvironmentUrlDataJson(
-                base = updatedServerUrl,
-                api = updatedApiServerUrl,
-                identity = updatedIdentityServerUrl,
-                icon = updatedIconsServerUrl,
-                webVault = updatedWebVaultServerUrl,
-                keyUri = state.keyUri,
-            ),
-        )
+        val allUrlsBlank = updatedServerUrl.isBlank() &&
+            updatedWebVaultServerUrl == null &&
+            updatedApiServerUrl == null &&
+            updatedIdentityServerUrl == null &&
+            updatedIconsServerUrl == null
+        environmentRepository.environment = if (KyBrandConfig.isKrotriBrand && allUrlsBlank) {
+            KyBrandConfig.defaultEnvironment()
+        } else {
+            Environment.SelfHosted(
+                environmentUrlData = EnvironmentUrlDataJson(
+                    base = updatedServerUrl,
+                    api = updatedApiServerUrl,
+                    identity = updatedIdentityServerUrl,
+                    icon = updatedIconsServerUrl,
+                    webVault = updatedWebVaultServerUrl,
+                    keyUri = state.keyUri,
+                ),
+            )
+        }
 
         snackbarRelayManager.sendSnackbarData(
             data = BitwardenSnackbarData(message = BitwardenString.environment_saved.asText()),

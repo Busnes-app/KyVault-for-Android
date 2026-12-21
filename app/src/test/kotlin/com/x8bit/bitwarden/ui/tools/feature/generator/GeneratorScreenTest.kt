@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Before
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertTrue
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 @Suppress("LargeClass")
 class GeneratorScreenTest : BitwardenComposeTest() {
@@ -1603,7 +1604,7 @@ class GeneratorScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(GeneratorEvent.NavigateToTooltip)
         verify {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .helpUrl("https://bitwarden.com/help/generator/#username-types")
                     .toUri(),
             )

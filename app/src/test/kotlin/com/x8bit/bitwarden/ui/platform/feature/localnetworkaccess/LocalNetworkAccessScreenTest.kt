@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class LocalNetworkAccessScreenTest : BitwardenComposeTest() {
 
@@ -55,7 +56,7 @@ class LocalNetworkAccessScreenTest : BitwardenComposeTest() {
         composeTestRule
             .onNodeWithText(text = "Access your local network")
             .assertIsDisplayed()
-        val brandName = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
             "Krotri Vault"
         } else {
             "Bitwarden"
@@ -104,7 +105,7 @@ class LocalNetworkAccessScreenTest : BitwardenComposeTest() {
         composeTestRule
             .onNodeWithText(text = "Enable local network access")
             .performClick()
-        val brandName = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
             "Krotri Vault"
         } else {
             "Bitwarden"

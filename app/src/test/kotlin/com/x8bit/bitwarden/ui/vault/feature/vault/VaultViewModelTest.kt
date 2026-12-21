@@ -112,6 +112,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.time.Duration.Companion.milliseconds
+import com.x8bit.bitwarden.data.billing.manager.UPGRADED_TO_PREMIUM_LEARN_MORE_URL
 
 @Suppress("LargeClass")
 class VaultViewModelTest : BaseViewModelTest() {
@@ -597,7 +598,7 @@ class VaultViewModelTest : BaseViewModelTest() {
                 )
                 assertEquals(
                     VaultEvent.NavigateToUrl(
-                        url = com.x8bit.bitwarden.data.billing.manager.UPGRADED_TO_PREMIUM_LEARN_MORE_URL,
+                        url = UPGRADED_TO_PREMIUM_LEARN_MORE_URL,
                     ),
                     awaitItem(),
                 )

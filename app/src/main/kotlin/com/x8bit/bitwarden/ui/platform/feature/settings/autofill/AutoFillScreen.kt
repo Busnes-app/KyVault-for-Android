@@ -140,9 +140,8 @@ fun AutoFillScreen(
             }
 
             AutoFillEvent.NavigateToLearnMore -> {
-                intentManager.launchUri(
-                    KyBrandConfig.helpUrl("https://bitwarden.com/help/uri-match-detection/").toUri(),
-                )
+                val url = KyBrandConfig.helpUrl("https://bitwarden.com/help/uri-match-detection/")
+                intentManager.launchUri(url.toUri())
             }
 
             AutoFillEvent.NavigateToAutofillHelp -> {

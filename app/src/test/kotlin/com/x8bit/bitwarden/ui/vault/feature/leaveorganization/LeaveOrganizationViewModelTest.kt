@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import java.net.UnknownHostException
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class LeaveOrganizationViewModelTest : BaseViewModelTest() {
 
@@ -74,7 +75,7 @@ class LeaveOrganizationViewModelTest : BaseViewModelTest() {
             val event = awaitItem()
             assert(event is LeaveOrganizationEvent.LaunchUri)
             assertEquals(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig.helpUrl("https://bitwarden.com/help/transfer-ownership/"),
+                KyBrandConfig.helpUrl("https://bitwarden.com/help/transfer-ownership/"),
                 (event as LeaveOrganizationEvent.LaunchUri).uri,
             )
         }

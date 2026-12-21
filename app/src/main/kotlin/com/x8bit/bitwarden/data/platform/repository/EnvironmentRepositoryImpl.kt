@@ -59,6 +59,12 @@ class EnvironmentRepositoryImpl(
             .userStateFlow
             .onEach { userState ->
                 val activeAccount = userState?.activeAccount ?: run {
+                    if (lastActiveUserId != null) {
+                        // Reset pre-auth environment when the last account is logged out/removed
+                        // so subsequent sign-in defaults to the flavor's default server instead of
+                        // retaining the logged-out account's server.
+                        environmentDiskSource.preAuthEnvironmentUrlData = null
+                    }
                     lastActiveUserId = null
                     return@onEach
                 }
@@ -66,7 +72,7 @@ class EnvironmentRepositoryImpl(
                 val accountEnv = activeAccount.settings.environmentUrlData
                 when {
                     accountEnv != null -> {
-                        // If the active account has environment data, set that as the current value.
+                        // If the active account has environment data, use it as the current value.
                         environmentDiskSource.preAuthEnvironmentUrlData = accountEnv
                     }
 

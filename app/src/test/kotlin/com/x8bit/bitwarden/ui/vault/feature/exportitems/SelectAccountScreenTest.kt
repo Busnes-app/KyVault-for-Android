@@ -30,6 +30,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class SelectAccountScreenTest : BitwardenComposeTest() {
     private var onAccountSelectedCalled: Boolean = false
@@ -145,7 +146,7 @@ class SelectAccountScreenTest : BitwardenComposeTest() {
             .onNodeWithText("No accounts available")
             .assertIsDisplayed()
 
-        val brandName = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
             "Krotri Vault"
         } else {
             "Bitwarden"

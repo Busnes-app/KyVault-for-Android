@@ -177,6 +177,8 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import javax.net.ssl.SSLHandshakeException
+import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
+import com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl
 
 @Suppress("LargeClass")
 class AuthRepositoryTest {
@@ -7093,8 +7095,8 @@ class AuthRepositoryTest {
         fakeEnvironmentRepository.environment = Environment.SelfHosted(
             EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
         )
-        val fakeEnvDiskSource = com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource()
-        val baseUrlsProvider = com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl(
+        val fakeEnvDiskSource = FakeEnvironmentDiskSource()
+        val baseUrlsProvider = BaseUrlsProviderImpl(
             environmentDiskSource = fakeEnvDiskSource,
             authDiskSource = fakeAuthDiskSource,
         )
@@ -7113,7 +7115,8 @@ class AuthRepositoryTest {
         }
 
         repository.switchAccount(userId = legacyUserId)
-        fakeEnvDiskSource.preAuthEnvironmentUrlData = fakeEnvironmentRepository.environment.environmentUrlData
+        fakeEnvDiskSource.preAuthEnvironmentUrlData =
+            fakeEnvironmentRepository.environment.environmentUrlData
         val refreshResult = repository.refreshAccessTokenSynchronously(userId = legacyUserId)
 
         assertEquals(Environment.Prod.Us, fakeEnvironmentRepository.environment)

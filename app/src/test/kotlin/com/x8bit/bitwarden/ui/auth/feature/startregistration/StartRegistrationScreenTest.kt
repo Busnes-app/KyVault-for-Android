@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class StartRegistrationScreenTest : BitwardenComposeTest() {
 
@@ -121,7 +122,7 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(StartRegistrationEvent.NavigateToPrivacyPolicy)
         verify {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .privacyPolicyUrl("https://bitwarden.com/privacy/")
                     .toUri(),
             )
@@ -133,7 +134,7 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(StartRegistrationEvent.NavigateToTerms)
         verify {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .termsUrl("https://bitwarden.com/terms/")
                     .toUri(),
             )
@@ -145,7 +146,7 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(StartRegistrationEvent.NavigateToUnsubscribe)
         verify {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .unsubscribeUrl("https://bitwarden.com/email-preferences/")
                     .toUri(),
             )
@@ -210,7 +211,7 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
 
         verify {
             intentManager.launchUri(
-                uri = com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                uri = KyBrandConfig
                     .helpUrl("https://bitwarden.com/help/server-geographies/")
                     .toUri(),
             )
@@ -219,13 +220,13 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `when environment selected in dialog should send EnvironmentTypeSelect action`() {
-        val isKrotri = com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand
+        val isKrotri = KyBrandConfig.isKrotriBrand
         val selectedType = if (isKrotri) Environment.Type.SELF_HOSTED else Environment.Type.EU
         val selectedLabel = if (isKrotri) "Self-hosted" else Environment.Prod.Eu.label
 
         // Clicking to open dialog
         composeTestRule
-            .onNodeWithText(com.x8bit.bitwarden.ky.branding.KyBrandConfig.defaultRegionLabel())
+            .onNodeWithText(KyBrandConfig.defaultRegionLabel())
             .performScrollTo()
             .performClick()
 
@@ -264,7 +265,7 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `when unsubscribe custom action invoked should send UnsubscribeMarketingEmailsClick`() {
-        val brandName = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
             "Krotri Vault"
         } else {
             "Bitwarden"
@@ -305,5 +306,6 @@ private val DEFAULT_STATE: StartRegistrationState = StartRegistrationState(
     isReceiveMarketingEmailsToggled = false,
     isContinueButtonEnabled = false,
     selectedEnvironmentType = Environment.Type.US,
+    selectedEnvironmentLabel = KyBrandConfig.defaultEnvironment().label,
     dialog = null,
 )

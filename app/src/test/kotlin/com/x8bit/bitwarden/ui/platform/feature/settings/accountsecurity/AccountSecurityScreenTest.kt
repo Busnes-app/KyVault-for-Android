@@ -45,6 +45,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import javax.crypto.Cipher
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 @Suppress("LargeClass")
 class AccountSecurityScreenTest : BitwardenComposeTest() {
@@ -355,7 +356,7 @@ class AccountSecurityScreenTest : BitwardenComposeTest() {
             .onAllNodesWithText("Enter your PIN code")
             .filterToOne(hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
-        val brandName = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
             "Krotri Vault"
         } else {
             "Bitwarden"
@@ -1606,7 +1607,7 @@ class AccountSecurityScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(AccountSecurityEvent.NavigateToFingerprintPhrase)
         verify {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .helpUrl("http://bitwarden.com/help/fingerprint-phrase")
                     .toUri(),
             )

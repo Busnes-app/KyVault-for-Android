@@ -31,6 +31,7 @@ import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class AppearanceScreenTest : BitwardenComposeTest() {
 
@@ -197,7 +198,7 @@ class AppearanceScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(AppearanceEvent.NavigateToWebsiteIconsHelp)
         verify {
             intentManager.launchUri(
-                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                KyBrandConfig
                     .helpUrl("https://bitwarden.com/help/website-icons/")
                     .toUri(),
             )
