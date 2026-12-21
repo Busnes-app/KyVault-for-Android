@@ -258,4 +258,49 @@ class VaultUserKeyStoreTest {
         assertFalse(store.hasCachedRecord())
         assertTrue(backend.keys.isEmpty())
     }
+
+    @Test
+    fun `wipeForAccount with null issuer matches by UUID only without touching other accounts`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
+        val keyA = ByteArray(64) { (it + 13).toByte() }
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, keyA, scopeA))
+
+        // Different UUID with null issuer must leave A untouched.
+        assertFalse(store.wipeForAccount(vaultUserUuid = "vault-uuid-B", issuer = null))
+        assertTrue(store.hasCachedRecord())
+
+        // Matching UUID with null issuer wipes A.
+        assertTrue(store.wipeForAccount(vaultUserUuid = scopeA.vaultUserUuid, issuer = null))
+        assertFalse(store.hasCachedRecord())
+        assertTrue(backend.keys.isEmpty())
+    }
+
+    @Test
+    fun `tampered pointer owner fails finishUnlock closed and wipes record and alias`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val keyA = ByteArray(64) { (it + 29).toByte() }
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, keyA, scope))
+
+        // Tamper pointer owner UUID so wipeForAccount(scope.vaultUserUuid) would be evaded.
+        val pointerFile = File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME)
+        pointerFile.writeText(
+            """{"alias":"${VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS}","vaultUserUuid":"other-uuid","issuer":"${scope.issuer}"}""",
+            Charsets.UTF_8,
+        )
+
+        val decReady = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        assertEquals(
+            VaultUserKeyStore.DecryptResult.Invalidated,
+            store.finishUnlock(decReady.cipher, scope),
+        )
+        assertFalse(store.hasCachedRecord())
+        assertTrue(backend.keys.isEmpty())
+    }
 }

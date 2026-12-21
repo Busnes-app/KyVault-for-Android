@@ -704,6 +704,82 @@ class VaultKeyringFlowIntegrationTest {
         assertTrue(accountStore.hasKeyringWrap(accountBUuid))
     }
 
+    @Test
+    fun `wipeForTier1 and wipeForTier2 wipe owning account even when metadata is missing or incomplete`() {
+        val prefs = InMemorySharedPreferences()
+        val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+        val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
+        val issuer = "https://id.krotri.app"
+        val accountAUuid = "1111aaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        val accountBUuid = "2222bbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+        val metaA = VaultKeyringAccountStore.KeyringAccountMetadata(
+            vaultUserUuid = accountAUuid,
+            issuer = issuer,
+            orgId = testOrgId,
+            kyUserId = "ky-user-A",
+            keyVersion = 1,
+            hasMasterPassword = false,
+        )
+        val metaB = VaultKeyringAccountStore.KeyringAccountMetadata(
+            vaultUserUuid = accountBUuid,
+            issuer = issuer,
+            orgId = testOrgId,
+            kyUserId = "ky-user-B",
+            keyVersion = 1,
+            hasMasterPassword = false,
+        )
+        val scopeA = metaA.toRecordScope("org.kysecurity.vault")
+        val scopeB = metaB.toRecordScope("org.kysecurity.vault")
+        val keyA = ByteArray(64) { (0x11 + it).toByte() }
+        val keyB = ByteArray(64) { (0x22 + it).toByte() }
+
+        val flowManager = VaultKeyringFlowManager(
+            apiClient = VaultKeyringApiClient(),
+            accountStore = accountStore,
+            userKeyStore = userKeyStore,
+            isHostedBrand = true,
+            hostedVaultOrigin = "https://vault.krotri.app",
+            hostedVaultHost = "vault.krotri.app",
+            hostedIssuerOrigin = issuer,
+        )
+
+        // Case 1: Account A has has_wrap=true, but issuer/key_version metadata is missing -> getMetadata returns null.
+        // Account A's cached key MUST still be wiped on Tier 2 and Tier 1.
+        prefs.edit().putBoolean("vault_kr_${accountAUuid}_has_wrap", true).commit()
+        assertTrue(accountStore.hasKeyringWrap(accountAUuid))
+        assertNull(accountStore.getMetadata(accountAUuid))
+
+        val encA1 = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(userKeyStore.commitSave(encA1.cipher, keyA, scopeA))
+        flowManager.wipeForTier2(accountAUuid)
+        assertFalse(userKeyStore.hasCachedRecord(), "Tier 2 must wipe A even when metadata is incomplete")
+        assertTrue(accountStore.hasKeyringWrap(accountAUuid))
+
+        val encA2 = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(userKeyStore.commitSave(encA2.cipher, keyA, scopeA))
+        flowManager.wipeForTier1(accountAUuid)
+        assertFalse(userKeyStore.hasCachedRecord(), "Tier 1 must wipe A even when metadata is incomplete")
+        assertFalse(accountStore.hasKeyringWrap(accountAUuid), "Tier 1 must clear partial metadata")
+
+        // Case 2: Account A has has_wrap=true with missing metadata, while Account B's key is cached.
+        // Wiping A must NOT touch Account B's cached unlock.
+        prefs.edit().putBoolean("vault_kr_${accountAUuid}_has_wrap", true).commit()
+        accountStore.saveMetadata(metaB)
+        val encB = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(userKeyStore.commitSave(encB.cipher, keyB, scopeB))
+
+        flowManager.wipeForTier2(accountAUuid)
+        assertTrue(userKeyStore.hasCachedRecord())
+        flowManager.wipeForTier1(accountAUuid)
+        assertFalse(accountStore.hasKeyringWrap(accountAUuid))
+        assertTrue(userKeyStore.hasCachedRecord(), "Wiping A with missing metadata must not delete B's cached key")
+
+        val decB = userKeyStore.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        val unlockedB = userKeyStore.finishUnlock(decB.cipher, scopeB) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(keyB, unlockedB.userKey)
+    }
+
     private fun enc(v: String): String = URLEncoder.encode(v, StandardCharsets.UTF_8.name())
 
     private fun sendJson(ex: HttpExchange, code: Int, body: String) {

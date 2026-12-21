@@ -515,27 +515,39 @@ class VaultKeyringFlowManager(
         }
     }
 
-    /** Wipes cached user key (if owned by [vaultUserUuid]) and account metadata on Tier 1 revocation/logout. */
+    /**
+     * Wipes cached user key (if owned by [vaultUserUuid]) and clears account metadata on Tier 1
+     * revocation/logout. Never returns early when metadata is missing or incomplete: falls back
+     * to UUID-only owner matching so a revoked account cannot retain its cached biometric key,
+     * while leaving any other account's cached record untouched.
+     */
     fun wipeForTier1(vaultUserUuid: String) {
-        val metadata = accountStore.getMetadata(vaultUserUuid) ?: return
+        val hadKeyringWrap = accountStore.hasKeyringWrap(vaultUserUuid)
+        val issuer = accountStore.getMetadata(vaultUserUuid)?.issuer
         val wiped = userKeyStore.wipeForAccount(
             vaultUserUuid = vaultUserUuid,
-            issuer = metadata.issuer,
+            issuer = issuer,
         )
-        if (wiped || !userKeyStore.hasCachedRecord()) {
+        if (wiped || (hadKeyringWrap && !userKeyStore.hasCachedRecord())) {
             cancelPendingFlow()
         }
         accountStore.clearAccount(vaultUserUuid)
     }
 
-    /** Wipes cached user key (if owned by [vaultUserUuid]) on Tier 2 unknown/refused refresh (keeps local DB). */
+    /**
+     * Wipes cached user key (if owned by [vaultUserUuid]) on Tier 2 unknown/refused refresh
+     * (keeps local DB). Never returns early when metadata is missing or incomplete: falls back
+     * to UUID-only owner matching so a refused account cannot retain its cached biometric key,
+     * while leaving any other account's cached record untouched.
+     */
     fun wipeForTier2(vaultUserUuid: String) {
-        val metadata = accountStore.getMetadata(vaultUserUuid) ?: return
+        val hadKeyringWrap = accountStore.hasKeyringWrap(vaultUserUuid)
+        val issuer = accountStore.getMetadata(vaultUserUuid)?.issuer
         val wiped = userKeyStore.wipeForAccount(
             vaultUserUuid = vaultUserUuid,
-            issuer = metadata.issuer,
+            issuer = issuer,
         )
-        if (wiped || !userKeyStore.hasCachedRecord()) {
+        if (wiped || (hadKeyringWrap && !userKeyStore.hasCachedRecord())) {
             cancelPendingFlow()
         }
     }

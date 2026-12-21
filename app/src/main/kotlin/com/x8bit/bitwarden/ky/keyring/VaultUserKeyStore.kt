@@ -95,27 +95,55 @@ class VaultUserKeyStore(
         val alias: String,
         val vaultUserUuid: String?,
         val issuer: String?,
+        val malformed: Boolean = false,
     )
 
     private val pointerJson = Json { ignoreUnknownKeys = true }
 
     private fun readPointerLocked(): PointerState {
-        val raw = runCatching {
-            if (aliasPointerFile.isFile) aliasPointerFile.readText(Charsets.UTF_8).trim() else null
-        }.getOrNull()
-        if (raw.isNullOrEmpty()) {
+        if (!aliasPointerFile.isFile) {
             return PointerState(alias = PRIMARY_KEYSTORE_ALIAS, vaultUserUuid = null, issuer = null)
         }
-        val parsed = runCatching { pointerJson.parseToJsonElement(raw) }.getOrNull() as? JsonObject
-        if (parsed != null) {
-            val aliasRaw = (parsed["alias"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-            val alias = if (aliasRaw == ALT_KEYSTORE_ALIAS) ALT_KEYSTORE_ALIAS else PRIMARY_KEYSTORE_ALIAS
-            val uuid = (parsed["vaultUserUuid"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-            val issuer = (parsed["issuer"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-            return PointerState(alias = alias, vaultUserUuid = uuid, issuer = issuer)
+        val raw = runCatching { aliasPointerFile.readText(Charsets.UTF_8).trim() }.getOrNull()
+        if (raw.isNullOrEmpty()) {
+            return PointerState(
+                alias = PRIMARY_KEYSTORE_ALIAS,
+                vaultUserUuid = null,
+                issuer = null,
+                malformed = true,
+            )
         }
-        val legacyAlias = if (raw == ALT_KEYSTORE_ALIAS) ALT_KEYSTORE_ALIAS else PRIMARY_KEYSTORE_ALIAS
-        return PointerState(alias = legacyAlias, vaultUserUuid = null, issuer = null)
+        if (raw == PRIMARY_KEYSTORE_ALIAS || raw == ALT_KEYSTORE_ALIAS) {
+            return PointerState(alias = raw, vaultUserUuid = null, issuer = null)
+        }
+        val parsed = runCatching { pointerJson.parseToJsonElement(raw) }.getOrNull() as? JsonObject
+            ?: return PointerState(
+                alias = PRIMARY_KEYSTORE_ALIAS,
+                vaultUserUuid = null,
+                issuer = null,
+                malformed = true,
+            )
+        val aliasRaw = (parsed["alias"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val uuid = (parsed["vaultUserUuid"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull
+            ?.takeIf { it.isNotEmpty() }
+        val issuer = (parsed["issuer"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull
+            ?.takeIf { it.isNotEmpty() }
+        if ((aliasRaw != PRIMARY_KEYSTORE_ALIAS && aliasRaw != ALT_KEYSTORE_ALIAS) ||
+            uuid == null ||
+            issuer == null
+        ) {
+            return PointerState(
+                alias = PRIMARY_KEYSTORE_ALIAS,
+                vaultUserUuid = null,
+                issuer = null,
+                malformed = true,
+            )
+        }
+        return PointerState(alias = aliasRaw, vaultUserUuid = uuid, issuer = issuer)
     }
 
     private fun encodePointer(alias: String, scope: VaultUserKeyRecordFormat.Scope): ByteArray =
@@ -243,7 +271,12 @@ class VaultUserKeyStore(
             wipeLocked()
             return@synchronized PrepareResult.NoDeviceLock
         }
-        val activeAlias = activeAliasLocked()
+        val pointer = readPointerLocked()
+        if (pointer.malformed) {
+            wipeLocked()
+            return@synchronized PrepareResult.Invalidated
+        }
+        val activeAlias = pointer.alias
         // If no save is in progress, clean up any orphaned staging key/file from a prior process death.
         if (pendingSaveAlias == null) {
             val staleAlias = otherAlias(activeAlias)
@@ -279,13 +312,21 @@ class VaultUserKeyStore(
 
     /**
      * Decrypts the cached 64-byte user key using the authenticated [CryptoObject] [cipher].
-     * Any AAD/scope mismatch or tag failure wipes the record and aliases.
+     * Any pointer/owner mismatch, AAD/scope mismatch, or tag failure wipes the record and aliases.
      */
     fun finishUnlock(
         authenticatedCipher: Cipher,
         scope: VaultUserKeyRecordFormat.Scope,
     ): DecryptResult = synchronized(lock) {
-        val file = recordFileFor(activeAliasLocked())
+        val pointer = readPointerLocked()
+        if (pointer.malformed ||
+            (pointer.vaultUserUuid != null && pointer.vaultUserUuid != scope.vaultUserUuid) ||
+            (pointer.issuer != null && pointer.issuer != scope.issuer)
+        ) {
+            wipeLocked()
+            return@synchronized DecryptResult.Invalidated
+        }
+        val file = recordFileFor(pointer.alias)
         if (!file.isFile) {
             wipeLocked()
             return@synchronized DecryptResult.Invalidated
@@ -320,10 +361,14 @@ class VaultUserKeyStore(
      */
     fun wipeForAccount(vaultUserUuid: String, issuer: String? = null): Boolean = synchronized(lock) {
         val pointer = readPointerLocked()
-        if (!recordFileFor(pointer.alias).isFile) {
+        val hasAnyRecord = recordFileFor(pointer.alias).isFile ||
+            primaryRecordFile.isFile ||
+            altRecordFile.isFile
+        if (!hasAnyRecord) {
             return@synchronized false
         }
         val ownerMatches = when {
+            pointer.malformed -> true
             pointer.vaultUserUuid == null -> true
             pointer.vaultUserUuid != vaultUserUuid -> false
             issuer != null && pointer.issuer != null && pointer.issuer != issuer -> false
