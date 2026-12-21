@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: blocked domains / network rules -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,18 A82,82 0 1,1 99.99,18 Z" />
+
+    <!-- Minimal geometric globe -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M100,38 A62,62 0 1,1 99.99,38 Z" />
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M100,38 A28,62 0 1,1 99.99,38 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M100,38 A62,62 0 1,1 99.99,38 Z M100,38 A28,62 0 1,1 99.99,38 Z M40,80 H160 M40,120 H160 M100,38 V162"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3.2" />
+
+    <!-- Blocked domain pill badge -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M142,116 A24,24 0 1,1 141.99,116 Z" />
+    <path
+        android:name="strokeOnAccent"
+        android:pathData="M132,140 H152"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4" />
+</vector>

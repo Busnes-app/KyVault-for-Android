@@ -52,6 +52,7 @@ import com.bitwarden.ui.platform.composition.LocalBiometricsManager
 import com.bitwarden.ui.platform.manager.biometrics.BiometricsManager
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.MainViewModel
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.inputFieldVisibilityToggleTestTag
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.unlockScreenInputLabel
@@ -332,6 +333,18 @@ fun VaultUnlockScreen(
                     isEnabled = state.input.isNotEmpty(),
                     modifier = Modifier
                         .testTag("UnlockVaultButton")
+                        .standardHorizontalMargin()
+                        .fillMaxWidth(),
+                )
+            }
+            if (KyBrandConfig.isKrotriBrand) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = KyBrandConfig.KROTRI_OPERATOR_LINE,
+                    style = BitwardenTheme.typography.bodySmall,
+                    color = BitwardenTheme.colorScheme.text.secondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
                         .standardHorizontalMargin()
                         .fillMaxWidth(),
                 )

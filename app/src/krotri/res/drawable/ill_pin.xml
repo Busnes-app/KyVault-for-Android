@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: PIN / empty state badge -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,18 A82,82 0 1,1 99.99,18 Z" />
+
+    <!-- Keypad card -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48,36 H152 A12,12 0 0,1 164,48 V152 A12,12 0 0,1 152,164 H48 A12,12 0 0,1 36,152 V48 A12,12 0 0,1 48,36 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M48,36 H152 A12,12 0 0,1 164,48 V152 A12,12 0 0,1 152,164 H48 A12,12 0 0,1 36,152 V48 A12,12 0 0,1 48,36 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3.2" />
+
+    <!-- PIN entry field -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M56,52 H144 A6,6 0 0,1 150,58 V74 A6,6 0 0,1 144,80 H56 A6,6 0 0,1 50,74 V58 A6,6 0 0,1 56,52 Z" />
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M72,62 A4.5,4.5 0 1,1 72,71 A4.5,4.5 0 1,1 72,62 Z M90,62 A4.5,4.5 0 1,1 90,71 A4.5,4.5 0 1,1 90,62 Z M108,62 A4.5,4.5 0 1,1 108,71 A4.5,4.5 0 1,1 108,62 Z M126,62 A4.5,4.5 0 1,1 126,71 A4.5,4.5 0 1,1 126,62 Z" />
+
+    <!-- 3x2 geometric keypad dots -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M62,94 H78 A4,4 0 0,1 82,98 V110 A4,4 0 0,1 78,114 H62 A4,4 0 0,1 58,110 V98 A4,4 0 0,1 62,94 Z M92,94 H108 A4,4 0 0,1 112,98 V110 A4,4 0 0,1 108,114 H92 A4,4 0 0,1 88,110 V98 A4,4 0 0,1 92,94 Z M122,94 H138 A4,4 0 0,1 142,98 V110 A4,4 0 0,1 138,114 H122 A4,4 0 0,1 118,110 V98 A4,4 0 0,1 122,94 Z M62,126 H78 A4,4 0 0,1 82,130 V142 A4,4 0 0,1 78,146 H62 A4,4 0 0,1 58,142 V130 A4,4 0 0,1 62,126 Z M92,126 H108 A4,4 0 0,1 112,130 V142 A4,4 0 0,1 108,146 H92 A4,4 0 0,1 88,142 V130 A4,4 0 0,1 92,126 Z M122,126 H138 A4,4 0 0,1 142,130 V142 A4,4 0 0,1 138,146 H122 A4,4 0 0,1 118,142 V130 A4,4 0 0,1 122,126 Z" />
+</vector>

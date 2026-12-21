@@ -23,6 +23,7 @@ object KyBrandConfig {
     const val KROTRI_TERMS_URL: String = "https://krotri.com/terms.html"
     const val KROTRI_SUPPORT_EMAIL: String = "support@krotri.com"
     const val KROTRI_DOMAIN_LABEL: String = "krotri.com"
+    const val KROTRI_OPERATOR_LINE: String = "Krotri, built on Ky\u00A0Technologies."
     const val SOURCE_CODE_URL: String = "https://github.com/Busnes-app/KyVault-for-Android"
     const val UPSTREAM_ATTRIBUTION_TEXT: String =
         "Based on Bitwarden's open-source Android app (GPL-3.0-only)"

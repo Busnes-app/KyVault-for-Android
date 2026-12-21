@@ -28,6 +28,8 @@ import com.bitwarden.ui.platform.navigation.NavigationController
 import com.bitwarden.ui.platform.navigation.components.BitwardenNavDisplay
 import com.bitwarden.ui.platform.navigation.util.rememberNavigationController
 import com.bitwarden.ui.platform.theme.BitwardenTheme
+import com.bitwarden.ui.platform.theme.BrandTheme
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.bitwarden.ui.platform.util.setHorizonOSAppLayout
 import com.bitwarden.ui.platform.util.setupEdgeToEdge
 import com.bitwarden.ui.platform.util.validate
@@ -276,6 +278,11 @@ private fun MainActivityContent(
         BitwardenTheme(
             theme = state.theme,
             dynamicColor = state.isDynamicColorsEnabled,
+            brand = if (KyBrandConfig.isKrotriBrand) {
+                BrandTheme.KROTRI
+            } else {
+                BrandTheme.DEFAULT
+            },
         ) {
             BitwardenNavDisplay(
                 modifier = Modifier.background(BitwardenTheme.colorScheme.background.primary),

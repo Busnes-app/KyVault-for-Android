@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: organization warning -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M50,8 A42,42 0 1,1 49.99,8 Z" />
+
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,22 H60 A6,6 0 0,1 66,28 V78 H18 V28 A6,6 0 0,1 24,22 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M24,22 H60 A6,6 0 0,1 66,28 V78 H18 V28 A6,6 0 0,1 24,22 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="2.6" />
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M28,32 H38 V40 H28 Z M46,32 H56 V40 H46 Z M28,48 H38 V56 H28 Z" />
+
+    <!-- Alert badge -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M71,48 L88,78 A4,4 0 0,1 84.5,84 H57.5 A4,4 0 0,1 54,78 Z" />
+    <path
+        android:name="strokeOnAccent"
+        android:pathData="M71,60 V70"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M71,74.2 A1.8,1.8 0 1,1 71,77.8 A1.8,1.8 0 1,1 71,74.2 Z" />
+</vector>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: email verification code -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="97dp"
+    android:height="97dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M50,8 A42,42 0 1,1 49.99,8 Z" />
+
+    <!-- Code card rising from envelope -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M28,20 H72 A6,6 0 0,1 78,26 V54 H22 V26 A6,6 0 0,1 28,20 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M28,20 H72 A6,6 0 0,1 78,26 V54 H22 V26 A6,6 0 0,1 28,20 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="2.6" />
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M36,33 A2.6,2.6 0 1,1 36,38.2 A2.6,2.6 0 1,1 36,33 Z M45,33 A2.6,2.6 0 1,1 45,38.2 A2.6,2.6 0 1,1 45,33 Z M55,33 A2.6,2.6 0 1,1 55,38.2 A2.6,2.6 0 1,1 55,33 Z M64,33 A2.6,2.6 0 1,1 64,38.2 A2.6,2.6 0 1,1 64,33 Z" />
+
+    <!-- Envelope pocket -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M16,44 L50,64 L84,44 V74 A6,6 0 0,1 78,80 H22 A6,6 0 0,1 16,74 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M16,44 L50,64 L84,44 V74 A6,6 0 0,1 78,80 H22 A6,6 0 0,1 16,74 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.6" />
+</vector>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: open-source / empty category crest -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M50,8 A42,42 0 1,1 49.99,8 Z" />
+
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,24 H76 A10,10 0 0,1 86,34 V66 A10,10 0 0,1 76,76 H24 A10,10 0 0,1 14,66 V34 A10,10 0 0,1 24,24 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M24,24 H76 A10,10 0 0,1 86,34 V66 A10,10 0 0,1 76,76 H24 A10,10 0 0,1 14,66 V34 A10,10 0 0,1 24,24 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="2.8" />
+
+    <!-- Code angle brackets & slash -->
+    <path
+        android:name="strokeLine"
+        android:pathData="M38,40 L28,50 L38,60 M62,40 L72,50 L62,60 M54,38 L46,62"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+</vector>

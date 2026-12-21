@@ -268,13 +268,26 @@ private fun AboutScreenContent(
                 .fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                text = state.copyrightInfo.invoke(),
-                textAlign = TextAlign.Center,
-                style = BitwardenTheme.typography.bodySmall,
-                color = BitwardenTheme.colorScheme.text.primary,
-            )
+            ) {
+                if (KyBrandConfig.isKrotriBrand) {
+                    Text(
+                        text = KyBrandConfig.KROTRI_OPERATOR_LINE,
+                        textAlign = TextAlign.Center,
+                        style = BitwardenTheme.typography.labelMedium,
+                        color = BitwardenTheme.colorScheme.text.secondary,
+                    )
+                    Spacer(modifier = Modifier.height(height = 6.dp))
+                }
+                Text(
+                    text = state.copyrightInfo.invoke(),
+                    textAlign = TextAlign.Center,
+                    style = BitwardenTheme.typography.bodySmall,
+                    color = BitwardenTheme.colorScheme.text.primary,
+                )
+            }
         }
         Spacer(modifier = Modifier.height(height = 16.dp))
         Spacer(modifier = Modifier.navigationBarsPadding())

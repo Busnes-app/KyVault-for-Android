@@ -90,7 +90,13 @@ private fun ImageVector.Builder.cloneVectorGroupWithUpdatedColors(
                         else -> vectorNode.fill
                     },
                     fillAlpha = vectorNode.fillAlpha,
-                    stroke = vectorNode.stroke,
+                    stroke = when (vectorNode.name) {
+                        "strokeLine" -> SolidColor(colors.illustration.stroke)
+                        "strokeAccent" -> SolidColor(colors.illustration.fillAccent)
+                        "strokeSecondary" -> SolidColor(colors.illustration.fillSecondary)
+                        "strokeOnAccent" -> SolidColor(colors.illustration.fillTertiary)
+                        else -> vectorNode.stroke
+                    },
                     strokeAlpha = vectorNode.strokeAlpha,
                     strokeLineWidth = vectorNode.strokeLineWidth,
                     strokeLineCap = vectorNode.strokeLineCap,
