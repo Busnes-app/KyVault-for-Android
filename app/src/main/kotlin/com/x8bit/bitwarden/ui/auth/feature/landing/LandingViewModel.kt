@@ -22,10 +22,12 @@ import com.x8bit.bitwarden.data.auth.repository.model.UserState
 import com.x8bit.bitwarden.data.platform.manager.FeatureFlagManager
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toAccountSummaries
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -57,7 +59,7 @@ class LandingViewModel @Inject constructor(
             emailInput = rememberedEmailAddress.orEmpty(),
             isContinueButtonEnabled = rememberedEmailAddress != null,
             isRememberEmailEnabled = rememberedEmailAddress != null,
-            selectedEnvironmentType = environment.type,
+            selectedEnvironmentType = KyBrandConfig.selectorTypeFor(environment),
             selectedEnvironmentLabel = environment.label,
             isSelectedEnvironmentFedRamp = environment.isFedRamp,
             dialog = null,
@@ -262,7 +264,7 @@ class LandingViewModel @Inject constructor(
 
     private fun handleEnvironmentTypeSelect(action: LandingAction.EnvironmentTypeSelect) {
         val environment = when (action.environmentType) {
-            Environment.Type.US -> Environment.Prod.Us
+            Environment.Type.US -> KyBrandConfig.defaultEnvironment()
             Environment.Type.EU -> Environment.Prod.Eu
             Environment.Type.FED_RAMP -> Environment.Prod.FedRamp
             Environment.Type.SELF_HOSTED -> {
@@ -282,7 +284,7 @@ class LandingViewModel @Inject constructor(
     ) {
         mutableStateFlow.update {
             it.copy(
-                selectedEnvironmentType = action.environment.type,
+                selectedEnvironmentType = KyBrandConfig.selectorTypeFor(action.environment),
                 selectedEnvironmentLabel = action.environment.label,
                 isSelectedEnvironmentFedRamp = action.environment.isFedRamp,
             )
@@ -343,10 +345,17 @@ data class LandingState(
      * The selectable environments.
      */
     val environmentTypeOptions: ImmutableList<Environment.Type>
-        get() = Environment.Type
-            .entries
-            .filterNot { it == Environment.Type.FED_RAMP && !isFedRampEnabled }
-            .toImmutableList()
+        get() = if (KyBrandConfig.isKrotriBrand) {
+            persistentListOf(
+                Environment.Type.US,
+                Environment.Type.SELF_HOSTED,
+            )
+        } else {
+            Environment.Type
+                .entries
+                .filterNot { it == Environment.Type.FED_RAMP && !isFedRampEnabled }
+                .toImmutableList()
+        }
 
     /**
      * Determines if the user should be allowed to create a new account.

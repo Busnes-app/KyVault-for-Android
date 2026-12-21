@@ -1602,7 +1602,11 @@ class GeneratorScreenTest : BitwardenComposeTest() {
     fun `on NavigateToTooltip should call launchUri on IntentManager`() {
         mutableEventFlow.tryEmit(GeneratorEvent.NavigateToTooltip)
         verify {
-            intentManager.launchUri("https://bitwarden.com/help/generator/#username-types".toUri())
+            intentManager.launchUri(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/generator/#username-types")
+                    .toUri(),
+            )
         }
     }
 

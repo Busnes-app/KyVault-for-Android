@@ -144,7 +144,11 @@ class EnvironmentScreenTest : BitwardenComposeTest() {
             .onNodeWithText("Server URL")
             // Click to focus to see placeholder
             .performClick()
-            .assertTextEquals("Server URL", "ex. https://bitwarden.company.com", "")
+            .assertTextEquals(
+                "Server URL",
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig.serverUrlPlaceholder(),
+                "",
+            )
 
         mutableStateFlow.update { it.copy(serverUrl = "server-url") }
 

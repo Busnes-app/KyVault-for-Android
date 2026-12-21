@@ -371,21 +371,23 @@ class LandingScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `selecting environment should send EnvironmentOptionSelect action`() {
-        val selectedEnvironment = Environment.Prod.Eu
+        val isKrotri = com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand
+        val selectedType = if (isKrotri) Environment.Type.SELF_HOSTED else Environment.Type.EU
+        val selectedLabel = if (isKrotri) "Self-hosted" else Environment.Prod.Eu.label
 
         // Clicking to open dialog
         composeTestRule
-            .onNodeWithText(Environment.Prod.Us.label)
+            .onNodeWithText(com.x8bit.bitwarden.ky.branding.KyBrandConfig.defaultRegionLabel())
             .performClick()
 
         // Clicking item on dialog
         composeTestRule
-            .onNodeWithText(selectedEnvironment.label)
+            .onNodeWithText(selectedLabel)
             .assert(hasAnyAncestor(isDialog()))
             .performClick()
 
         verify {
-            viewModel.trySendAction(LandingAction.EnvironmentTypeSelect(selectedEnvironment.type))
+            viewModel.trySendAction(LandingAction.EnvironmentTypeSelect(selectedType))
         }
 
         // Make sure dialog is hidden:

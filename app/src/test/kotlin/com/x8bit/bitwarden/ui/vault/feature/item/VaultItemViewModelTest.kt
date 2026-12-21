@@ -2081,7 +2081,9 @@ class VaultItemViewModelTest : BaseViewModelTest() {
                 )
                 assertEquals(
                     VaultItemEvent.NavigateToUri(
-                        "https://bitwarden.com/help/integrated-authenticator",
+                        com.x8bit.bitwarden.ky.branding.KyBrandConfig.helpUrl(
+                            "https://bitwarden.com/help/integrated-authenticator",
+                        ),
                     ),
                     awaitItem(),
                 )

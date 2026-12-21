@@ -19,6 +19,7 @@ import com.x8bit.bitwarden.data.vault.manager.VaultMigrationManager
 import com.x8bit.bitwarden.data.vault.manager.VaultSyncManager
 import com.x8bit.bitwarden.data.vault.manager.model.VaultMigrationData
 import com.x8bit.bitwarden.data.vault.repository.model.MigratePersonalVaultResult
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.launchIn
@@ -126,7 +127,7 @@ class MigrateToMyItemsViewModel @Inject constructor(
     private fun handleHelpLinkClicked() {
         sendEvent(
             MigrateToMyItemsEvent.LaunchUri(
-                uri = "https://bitwarden.com/help/transfer-ownership/",
+                uri = KyBrandConfig.helpUrl("https://bitwarden.com/help/transfer-ownership/"),
             ),
         )
     }

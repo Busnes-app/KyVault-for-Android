@@ -326,7 +326,7 @@ class SettingsViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(SettingsAction.UpgradedToPremiumCardClick)
             assertEquals(
                 SettingsEvent.NavigateToUrl(
-                    url = "https://bitwarden.com/help/password-manager-plans/",
+                    url = com.x8bit.bitwarden.data.billing.manager.UPGRADED_TO_PREMIUM_LEARN_MORE_URL,
                 ),
                 awaitItem(),
             )

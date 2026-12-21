@@ -109,7 +109,9 @@ class AutoFillScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(AutoFillEvent.NavigateToAutofillHelp)
         verify(exactly = 1) {
             intentManager.launchUri(
-                uri = "https://bitwarden.com/help/auto-fill-android-troubleshooting/".toUri(),
+                uri = com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/auto-fill-android-troubleshooting/")
+                    .toUri(),
             )
         }
     }
@@ -867,7 +869,11 @@ class AutoFillScreenTest : BitwardenComposeTest() {
     fun `on NavigateToLearnMore should call launchUri`() {
         mutableEventFlow.tryEmit(AutoFillEvent.NavigateToLearnMore)
         verify(exactly = 1) {
-            intentManager.launchUri("https://bitwarden.com/help/uri-match-detection/".toUri())
+            intentManager.launchUri(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/uri-match-detection/")
+                    .toUri(),
+            )
         }
     }
 
@@ -913,7 +919,11 @@ class AutoFillScreenTest : BitwardenComposeTest() {
     fun `on NavigateToFillAssistHelp should call launchUri`() {
         mutableEventFlow.tryEmit(AutoFillEvent.NavigateToFillAssistHelp)
         verify(exactly = 1) {
-            intentManager.launchUri("https://bitwarden.com/help/fill-assist/".toUri())
+            intentManager.launchUri(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/fill-assist/")
+                    .toUri(),
+            )
         }
     }
 }

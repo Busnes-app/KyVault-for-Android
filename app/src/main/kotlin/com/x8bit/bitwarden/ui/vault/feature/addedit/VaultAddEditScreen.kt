@@ -73,6 +73,7 @@ import com.bitwarden.ui.platform.composition.LocalIntentManager
 import com.bitwarden.ui.platform.manager.IntentManager
 import com.bitwarden.ui.platform.manager.biometrics.BiometricsManager
 import com.bitwarden.ui.platform.manager.exit.ExitManager
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.bitwarden.ui.platform.manager.util.startAppSettingsActivity
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
@@ -175,13 +176,17 @@ fun VaultAddEditScreen(
 
             is VaultAddEditEvent.NavigateToTooltipUri -> {
                 intentManager.launchUri(
-                    "https://bitwarden.com/help/managing-items/#protect-individual-items".toUri(),
+                    KyBrandConfig
+                        .helpUrl("https://bitwarden.com/help/managing-items/#protect-individual-items")
+                        .toUri(),
                 )
             }
 
             is VaultAddEditEvent.NavigateToAuthenticatorKeyTooltipUri -> {
                 intentManager.launchUri(
-                    "https://bitwarden.com/help/integrated-authenticator".toUri(),
+                    KyBrandConfig
+                        .helpUrl("https://bitwarden.com/help/integrated-authenticator")
+                        .toUri(),
                 )
             }
 
@@ -212,7 +217,9 @@ fun VaultAddEditScreen(
             is VaultAddEditEvent.ShowSnackbar -> snackbarHostState.showSnackbar(event.data)
 
             VaultAddEditEvent.NavigateToLearnMore -> {
-                intentManager.launchUri("https://bitwarden.com/help/uri-match-detection/".toUri())
+                intentManager.launchUri(
+                    KyBrandConfig.helpUrl("https://bitwarden.com/help/uri-match-detection/").toUri(),
+                )
             }
 
             is VaultAddEditEvent.NavigateToPremium -> {

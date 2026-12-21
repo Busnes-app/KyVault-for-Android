@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_bitwarden_as_passkey_manager_description">ಸಾಧನ ಸೆಟ್ಟಿಂಗ್ಗಳಲ್ಲಿ Krotri Vault ಅನ್ನು ನಿಮ್ಮ ಪಾಸ್ಕೀ ಪೂರೈಕೆದಾರರಾಗಿ ಹೊಂದಿಸಿ.</string>
+    <string name="bitwarden_autofill_service">Krotri Vault ಸ್ವಯಂ ಭರ್ತಿ ಸೇವೆ</string>
+    <string name="login_to_bitwarden">Krotri Vault ಗೆ ಲಾಗಿನ್ ಮಾಡಿ</string>
+    <string name="web_vault">Krotri Vault ವೆಬ್ ವಾಲ್ಟ್</string>
+    <string name="bitwarden_autofill_service_alert2">ನಿಮ್ಮ ವಾಲ್ಟ್ಗೆ ಹೊಸ ಲಾಗಿನ್ಗಳನ್ನು ಸೇರಿಸಲು ಸುಲಭವಾದ ಮಾರ್ಗವೆಂದರೆ Krotri Vault ಸ್ವಯಂ ಭರ್ತಿ ಸೇವೆಯಿಂದ. “ಸೆಟ್ಟಿಂಗ್ಗಳು” ಪರದೆಗೆ ನ್ಯಾವಿಗೇಟ್ ಮಾಡುವ ಮೂಲಕ Krotri Vault ಸ್ವಯಂ ಭರ್ತಿ ಸೇವೆಯನ್ನು ಬಳಸುವುದರ ಬಗ್ಗೆ ಇನ್ನಷ್ಟು ತಿಳಿಯಿರಿ.</string>
+    <string name="default_uri_match_detection_description">URI ಹೊಂದಾಣಿಕೆ ಪತ್ತೆಯು Krotri Vault ಸ್ವಯಂ ಭರ್ತಿ ಸಲಹೆಗಳನ್ನು ಹೇಗೆ ಗುರುತಿಸುತ್ತದೆ ಎಂಬುದನ್ನು ನಿಯಂತ್ರಿಸುತ್ತದೆ.</string>
+    <string name="autofill_tile_accessibility_required">ಸ್ವಯಂ ಭರ್ತಿ ಟೈಲ್ ಬಳಸಲು Krotri Vault ಸೆಟ್ಟಿಂಗ್ಗಳಿಂದ “ಸ್ವಯಂ ಭರ್ತಿ ಪ್ರವೇಶಿಸುವಿಕೆ ಸೇವೆ” ಆನ್ ಮಾಡಿ.</string>
+    <string name="accessibility_disclosure_text">Krotri Vault ಅಪ್ಲಿಕೇಶನ್ಗಳು ಮತ್ತು ವೆಬ್ಸೈಟ್ಗಳಲ್ಲಿ ಲಾಗಿನ್ ಕ್ಷೇತ್ರಗಳನ್ನು ಹುಡುಕಲು ಪ್ರವೇಶಿಸುವಿಕೆ ಸೇವೆಯನ್ನು ಬಳಸುತ್ತದೆ, ನಂತರ ಅಪ್ಲಿಕೇಶನ್ ಅಥವಾ ಸೈಟ್ಗೆ ಹೊಂದಾಣಿಕೆ ಕಂಡುಬಂದಾಗ ಬಳಕೆದಾರಹೆಸರು ಮತ್ತು ಪಾಸ್ವರ್ಡ್ ಅನ್ನು ನಮೂದಿಸಲು ಸೂಕ್ತವಾದ ಕ್ಷೇತ್ರ ID ಗಳನ್ನು ಸ್ಥಾಪಿಸುತ್ತದೆ. ಸೇವೆಯು ನಮಗೆ ಒದಗಿಸುವ ಯಾವುದೇ ಮಾಹಿತಿಯನ್ನು ನಾವು ಸಂಗ್ರಹಿಸುವುದಿಲ್ಲ, ಮತ್ತು ರುಜುವಾತುಗಳ ಪಠ್ಯ ನಮೂದು ಹೊರತುಪಡಿಸಿ ಯಾವುದೇ ಪರದೆಯ ಅಂಶಗಳನ್ನು ನಿಯಂತ್ರಿಸಲು ನಾವು ಯಾವುದೇ ಪ್ರಯತ್ನವನ್ನು ಮಾಡುವುದಿಲ್ಲ.</string>
+    <string name="accessibility_disclosure_start_up_text_1">Krotri Vault ಪ್ರವೇಶಿಸುವಿಕೆ-ಆಧಾರಿತ ಸ್ವಯಂ ಭರ್ತಿಯನ್ನು ನೀಡುವ ಮೊದಲು ಈ ಸೂಚನೆಯು ಅಗತ್ಯವಿದೆ.</string>
+    <string name="accessibility_disclosure_start_up_text_2">Krotri Vault ಲಾಗಿನ್ ಕ್ಷೇತ್ರಗಳನ್ನು ಪತ್ತೆಹಚ್ಚಲು Android ನ ಪ್ರವೇಶಿಸುವಿಕೆ ಸೇವೆಯನ್ನು ಬಳಸುವ ಐಚ್ಛಿಕ ಸ್ವಯಂ ಭರ್ತಿ ವಿಧಾನವನ್ನು ನೀಡುತ್ತದೆ. ನೀವು ಅದನ್ನು ಸಕ್ರಿಯಗೊಳಿಸಿದರೆ, Krotri Vault ಸೂಕ್ತವಾದ ಕ್ಷೇತ್ರಗಳನ್ನು ಗುರುತಿಸುತ್ತದೆ ಮತ್ತು ಹೊಂದಾಣಿಕೆ ಕಂಡುಬಂದಾಗ ನಿಮ್ಮ ರುಜುವಾತುಗಳನ್ನು ಭರ್ತಿ ಮಾಡುತ್ತದೆ.</string>
+    <string name="new_to_bitwarden">Krotri Vault ಗೆ ಹೊಸಬರೇ?</string>
+    <string name="approve_this_request_in_your_bitwarden_account_on_another_unlocked_device_or_in_the_web_app">Approve this request in your Krotri Vault account on another unlocked device or in the web app. Account access requests must be turned on in Settings.</string>
+    <string name="bitwarden_help_center">Krotri Vault Help Center</string>
+    <string name="passkey_management_explanation_long">ಹೊಸ ಪಾಸ್ಕೀಗಳನ್ನು ಉಳಿಸಲು ಮತ್ತು ನಿಮ್ಮ ವಾಲ್ಟ್ನಲ್ಲಿ ಸಂಗ್ರಹಿಸಲಾದ ಪಾಸ್ಕೀಗಳೊಂದಿಗೆ ಲಾಗಿನ್ ಮಾಡಲು Krotri Vault ಬಳಸಿ.</string>
+    <string name="autofill_services_explanation_long">ನಿಮ್ಮ ಸಾಧನದಲ್ಲಿನ ಇತರ ಅಪ್ಲಿಕೇಶನ್ಗಳಿಗೆ ಸೈನ್ ಇನ್ ಮಾಡಲು ನಿಮ್ಮ ಉಳಿಸಿದ ಲಾಗಿನ್ ಮಾಹಿತಿಯನ್ನು ಬಳಸಲು Krotri Vault ಗೆ ಅನುಮತಿಸಿ.</string>
+    <string name="two_step_login_description_long">Krotri Vault ವೆಬ್ ಅಪ್ಲಿಕೇಶನ್ನಲ್ಲಿ ಎರಡು-ಹಂತದ ಲಾಗಿನ್ ಅನ್ನು ಹೊಂದಿಸುವ ಮೂಲಕ ನಿಮ್ಮ ಖಾತೆಯನ್ನು ಹೆಚ್ಚು ಸುರಕ್ಷಿತವಾಗಿಸಿ.</string>
+    <string name="change_master_password_description_long">ನಿಮ್ಮ ಮಾಸ್ಟರ್ ಪಾಸ್ವರ್ಡ್ ಅನ್ನು ನೀವು Krotri Vault ವೆಬ್ ಅಪ್ಲಿಕೇಶನ್ನಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.</string>
+    <string name="learn_more_about_how_to_use_bitwarden_on_the_help_center">ಸಹಾಯ ಕೇಂದ್ರದಲ್ಲಿ Krotri Vault ಅನ್ನು ಹೇಗೆ ಬಳಸುವುದು ಎಂಬುದರ ಬಗ್ಗೆ ಇನ್ನಷ್ಟು ತಿಳಿಯಿರಿ.</string>
+    <string name="privacy_policy_description_long">krotri.com ನಲ್ಲಿ ನಮ್ಮ ಗೌಪ್ಯತಾ ನೀತಿಯನ್ನು ಪರಿಶೀಲಿಸಿ.</string>
+    <string name="explore_more_features_of_your_bitwarden_account_on_the_web_app">ವೆಬ್ ಅಪ್ಲಿಕೇಶನ್ನಲ್ಲಿ ನಿಮ್ಮ Krotri Vault ಖಾತೆಯ ಹೆಚ್ಚಿನ ವೈಶಿಷ್ಟ್ಯಗಳನ್ನು ಅನ್ವೇಷಿಸಿ.</string>
+    <string name="learn_about_organizations_description_long">Krotri Vault ಸಂಸ್ಥೆಯನ್ನು ಬಳಸುವ ಮೂಲಕ ನಿಮ್ಮ ವಾಲ್ಟ್ ಐಟಂಗಳನ್ನು ಇತರರೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಲು ನಿಮಗೆ ಅನುಮತಿಸುತ್ತದೆ. krotri.com ವೆಬ್ಸೈಟ್ನಲ್ಲಿ ಇನ್ನಷ್ಟು ತಿಳಿಯಿರಿ.</string>
+    <string name="your_passkey_will_be_saved_to_your_bitwarden_vault_for_x">ನಿಮ್ಮ ಪಾಸ್ಕೀಯನ್ನು %1$s ಗಾಗಿ ನಿಮ್ಮ Krotri Vault ವಾಲ್ಟ್ಗೆ ಉಳಿಸಲಾಗುತ್ತದೆ</string>
+    <string name="your_password_will_be_saved_to_your_bitwarden_vault_for_x">ನಿಮ್ಮ ಪಾಸ್ವರ್ಡ್ ಅನ್ನು %1$s ಗಾಗಿ ನಿಮ್ಮ Krotri Vault ವಾಲ್ಟ್ಗೆ ಉಳಿಸಲಾಗುತ್ತದೆ</string>
+    <string name="get_emails_from_bitwarden_for_announcements_advices_and_research_opportunities_unsubscribe_any_time">ಘೋಷಣೆಗಳು, ಸಲಹೆ ಮತ್ತು ಸಂಶೋಧನಾ ಅವಕಾಶಗಳಿಗಾಗಿ Krotri Vault ನಿಂದ ಇಮೇಲ್ಗಳನ್ನು ಪಡೆಯಿರಿ. ಯಾವುದೇ ಸಮಯದಲ್ಲಿ <annotation link="unsubscribe">ಅನ್ಸಬ್ಸ್ಕ್ರೈಬ್</annotation> ಮಾಡಿ.</string>
+    <string name="welcome_message_1">ಲಾಗಿನ್ಗಳು, ಕಾರ್ಡ್ಗಳು ಮತ್ತು ಗುರುತುಗಳನ್ನು ನಿಮ್ಮ ಸುರಕ್ಷಿತ ವಾಲ್ಟ್ಗೆ ಉಳಿಸಿ. Krotri Vault ನಿಮಗೆ ಮುಖ್ಯವಾದುದನ್ನು ರಕ್ಷಿಸಲು ಶೂನ್ಯ-ಜ್ಞಾನ, ಎಂಡ್-ಟು-ಎಂಡ್ ಎನ್ಕ್ರಿಪ್ಷನ್ ಅನ್ನು ಬಳಸುತ್ತದೆ.</string>
+    <string name="welcome_message_4">Krotri Vault ಮೊಬೈಲ್, ಬ್ರೌಸರ್ ಮತ್ತು ಡೆಸ್ಕ್ಟಾಪ್ ಅಪ್ಲಿಕೇಶನ್ಗಳೊಂದಿಗೆ ಅನಿಯಮಿತ ಸಾಧನಗಳಲ್ಲಿ ಅನಿಯಮಿತ ಪಾಸ್ವರ್ಡ್ಗಳನ್ನು ಉಳಿಸಿ.</string>
+    <string name="bitwarden_cannot_recover_a_lost_or_forgotten_master_password">Krotri Vault ಕಳೆದುಹೋದ ಅಥವಾ ಮರೆತುಹೋದ ಮಾಸ್ಟರ್ ಪಾಸ್ವರ್ಡ್ ಅನ್ನು ಮರುಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ.</string>
+    <string name="bitwarden_cannot_reset_a_lost_or_forgotten_master_password">Krotri Vault ಕಳೆದುಹೋದ ಅಥವಾ ಮರೆತುಹೋದ ಮಾಸ್ಟರ್ ಪಾಸ್ವರ್ಡ್ ಅನ್ನು ಮರುಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_singular">Krotri Vault ನಿಮ್ಮ ಪಾಸ್ವರ್ಡ್ಗಳನ್ನು ಸ್ವಯಂ ಭರ್ತಿ ಮಾಡಲು ವಿಶೇಷ ಅನುಮತಿಗಳ ಅಗತ್ಯವಿರುವ ಬ್ರೌಸರ್ ಅನ್ನು ನೀವು ಬಳಸುತ್ತಿದ್ದೀರಿ.</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_plural">Krotri Vault ನಿಮ್ಮ ಪಾಸ್ವರ್ಡ್ಗಳನ್ನು ಸ್ವಯಂ ಭರ್ತಿ ಮಾಡಲು ವಿಶೇಷ ಅನುಮತಿಗಳ ಅಗತ್ಯವಿರುವ ಬ್ರೌಸರ್ಗಳನ್ನು ನೀವು ಬಳಸುತ್ತಿದ್ದೀರಿ.</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_singular">Krotri Vault ನಿಮ್ಮ ಪಾಸ್ವರ್ಡ್ಗಳನ್ನು ಸ್ವಯಂ ಭರ್ತಿ ಮಾಡಲು ವಿಶೇಷ ಅನುಮತಿಗಳ ಅಗತ್ಯವಿರುವ ಬ್ರೌಸರ್ ಅನ್ನು ನೀವು ಬಳಸುತ್ತಿದ್ದೀರಿ. ಕೆಳಗೆ ನಿಮ್ಮ ಆದ್ಯತೆಯ ಸ್ವಯಂ ಭರ್ತಿ ಏಕೀಕರಣವನ್ನು ಸಕ್ರಿಯಗೊಳಿಸಿ.</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_plural">Krotri Vault ನಿಮ್ಮ ಪಾಸ್ವರ್ಡ್ಗಳನ್ನು ಸ್ವಯಂ ಭರ್ತಿ ಮಾಡಲು ವಿಶೇಷ ಅನುಮತಿಗಳ ಅಗತ್ಯವಿರುವ ಬ್ರೌಸರ್ಗಳನ್ನು ನೀವು ಬಳಸುತ್ತಿದ್ದೀರಿ. ಮುಂದುವರಿಯಲು ನಿಮ್ಮ ಎಲ್ಲಾ ಸ್ಥಾಪಿಸಿದ ಬ್ರೌಸರ್ಗಳಿಗೆ ಸ್ವಯಂ ಭರ್ತಿಯನ್ನು ಸಕ್ರಿಯಗೊಳಿಸಿ.</string>
+    <string name="what_bitwarden_has_to_offer">ನೀವು ಈಗ Krotri Vault ನೀಡುವ ಎಲ್ಲವನ್ನೂ ಅನ್ವೇಷಿಸಬಹುದು ಮತ್ತು ನಿಮ್ಮ ಪಾಸ್ವರ್ಡ್ಗಳನ್ನು ಸುರಕ್ಷಿತವಾಗಿ ನಿರ್ವಹಿಸಲು ಪ್ರಾರಂಭಿಸಬಹುದು.</string>
+    <string name="from_your_computer_follow_these_instructions_to_export_saved_passwords">ನಿಮ್ಮ ಕಂಪ್ಯೂಟರ್ನಿಂದ, ನಿಮ್ಮ ಬ್ರೌಸರ್ ಅಥವಾ ಇತರ ಪಾಸ್ವರ್ಡ್ ಮ್ಯಾನೇಜರ್ನಿಂದ ಉಳಿಸಿದ ಪಾಸ್ವರ್ಡ್ಗಳನ್ನು ರಫ್ತು ಮಾಡಲು ಈ ಸೂಚನೆಗಳನ್ನು ಅನುಸರಿಸಿ. ನಂತರ, ಅವುಗಳನ್ನು ಸುರಕ್ಷಿತವಾಗಿ Krotri Vault ಗೆ ಆಮದು ಮಾಡಿ.</string>
+    <string name="log_in_to_the_bitwarden_web_app">Krotri Vault ವೆಬ್ ಅಪ್ಲಿಕೇಶನ್ಗೆ ಲಾಗಿನ್ ಮಾಡಿ.</string>
+    <string name="log_in_to_bitwarden">Krotri Vault ಗೆ ಲಾಗಿನ್ ಮಾಡಿ</string>
+    <string name="import_logins_to_bitwarden">Krotri Vault ಗೆ ಲಾಗಿನ್ಗಳನ್ನು ಆಮದು ಮಾಡಿ</string>
+    <string name="in_the_bitwarden_navigation_find_the_tools_option_and_select_import_data">Krotri Vault ನ್ಯಾವಿಗೇಷನ್ನಲ್ಲಿ, <annotation emphasis="bold">Tools ಆಯ್ಕೆಯನ್ನು ಕಂಡುಹಿಡಿಯಿರಿ</annotation> ಮತ್ತು <annotation emphasis="bold">Import data ಆಯ್ಕೆಮಾಡಿ.</annotation></string>
+    <string name="this_is_not_a_recognized_bitwarden_server_you_may_need_to_check_with_your_provider_or_update_your_server">ಇದು ಗುರುತಿಸಲ್ಪಟ್ಟ Krotri Vault ಸರ್ವರ್ ಅಲ್ಲ. ನೀವು ನಿಮ್ಮ ಪೂರೈಕೆದಾರರೊಂದಿಗೆ ಪರಿಶೀಲಿಸಬೇಕಾಗಬಹುದು ಅಥವಾ ನಿಮ್ಮ ಸರ್ವರ್ ಅನ್ನು ನವೀಕರಿಸಬೇಕಾಗಬಹುದು.</string>
+    <string name="go_to_bitwarden_com_download_to_integrate_bitwarden_into_browser">ತಡೆರಹಿತ ಅನುಭವಕ್ಕಾಗಿ ನಿಮ್ಮ ನೆಚ್ಚಿನ ಬ್ರೌಸರ್ಗೆ Krotri Vault ಅನ್ನು ಸಂಯೋಜಿಸಲು krotri.com ಗೆ ಹೋಗಿ.</string>
+    <string name="log_in_at_bitwarden_com_to_easily_manage_your_account">ನಿಮ್ಮ ಖಾತೆಯನ್ನು ಸುಲಭವಾಗಿ ನಿರ್ವಹಿಸಲು ಮತ್ತು ಸೆಟ್ಟಿಂಗ್ಗಳನ್ನು ನವೀಕರಿಸಲು krotri.com ನಲ್ಲಿ ಲಾಗಿನ್ ಮಾಡಿ.</string>
+    <string name="manage_your_logins_from_anywhere_with_bitwarden_tools">ವೆಬ್ ಮತ್ತು ಡೆಸ್ಕ್ಟಾಪ್ಗಾಗಿ Krotri Vault ಉಪಕರಣಗಳೊಂದಿಗೆ ನಿಮ್ಮ ಲಾಗಿನ್ಗಳನ್ನು ಎಲ್ಲಿಂದಲಾದರೂ ನಿರ್ವಹಿಸಿ.</string>
+    <string name="bitwarden_tools">Krotri Vault ಉಪಕರಣಗಳು</string>
+    <string name="bitwarden_can_notify_you_each_time_you_receive_a_new_login_request_from_another_device">ಇತರ ಸಾಧನದಿಂದ ನೀವು ಹೊಸ ಲಾಗಿನ್ ವಿನಂತಿಯನ್ನು ಸ್ವೀಕರಿಸಿದಾಗ마다 Krotri Vault ನಿಮಗೆ ಸೂಚಿಸಬಹುದು.</string>
+    <string name="we_couldnt_verify_the_servers_certificate">ನಮಗೆ ಸರ್ವರ್ನ ಪ್ರಮಾಣಪತ್ರವನ್ನು ಪರಿಶೀಲಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ನಿಮ್ಮ ಸಾಧನದಲ್ಲಿನ ಪ್ರಮಾಣಪತ್ರ ಸರಪಳಿ ಅಥವಾ ಪ್ರಾಕ್ಸಿ ಸೆಟ್ಟಿಂಗ್ಗಳು ಅಥವಾ ನಿಮ್ಮ Krotri Vault ಸರ್ವರ್ ಅನ್ನು ಸರಿಯಾಗಿ ಹೊಂದಿಸಲಾಗಿಲ್ಲದಿರಬಹುದು.</string>
+    <string name="after_you_save_your_new_password_to_bitwarden_don_t_forget_to_update_it_on_your_account_website">ನಿಮ್ಮ ಹೊಸ ಪಾಸ್ವರ್ಡ್ ಅನ್ನು Krotri Vault ನಲ್ಲಿ ಉಳಿಸಿದ ನಂತರ, ಅದನ್ನು ನಿಮ್ಮ ಖಾತೆಯ ವೆಬ್ಸೈಟ್ನಲ್ಲಿ ಅಪ್ಡೇಟ್ ಮಾಡಲು ಮರೆಯಬೇಡಿ.</string>
+    <string name="system_certificates_are_not_as_secure_as_importing_certificates_to_bitwarden">ಸಿಸ್ಟಮ್ ಪ್ರಮಾಣಪತ್ರವನ್ನು ಬಳಸುವುದು Krotri Vault ನೊಂದಿಗೆ ಪ್ರಮಾಣಪತ್ರವನ್ನು ಸಂಗ್ರಹಿಸುವುದಕ್ಕಿಂತ ಕಡಿಮೆ ಸುರಕ್ಷಿತವಾಗಿದೆ. ಮುಂದುವರಿಯುವುದು ಈಗಾಗಲೇ ಸ್ಥಾಪಿಸಲಾಗಿದ್ದರೆ ಲಭ್ಯವಿರುವ ಸಿಸ್ಟಮ್ ಪ್ರಮಾಣಪತ್ರಗಳ ಪಟ್ಟಿಯನ್ನು ಪ್ರದರ್ಶಿಸುತ್ತದೆ.</string>
+    <string name="logs_will_be_automatically_deleted_after_30_days">ಲಾಗ್ಗಳನ್ನು 30 ದಿನಗಳ ನಂತರ ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಅಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಅದನ್ನು ಹಂಚಿಕೊಂಡಾಗ ಮಾತ್ರ Krotri Vault ನಿಮ್ಮ ಲಾಗ್ ಡೇಟಾವನ್ನು ಪ್ರವೇಶಿಸಲು ಸಾಧ್ಯವಾಗುತ್ತದೆ.</string>
+    <string name="for_details_on_what_is_and_isnt_logged">ಏನು ಲಾಗ್ ಮಾಡಲಾಗಿದೆ ಮತ್ತು ಲಾಗ್ ಮಾಡಲಾಗಿಲ್ಲ ಎಂಬುದರ ವಿವರಗಳಿಗಾಗಿ,\n<annotation link="helpCenter">Krotri Vault ಸಹಾಯ ಕೇಂದ್ರಕ್ಕೆ</annotation> ಭೇಟಿ ನೀಡಿ.</string>
+    <string name="this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden">ಈ ಖಾತೆಯನ್ನು ಶೀಘ್ರದಲ್ಲೇ ಅಳಿಸಲಾಗುತ್ತದೆ. Krotri Vault ಬಳಸುವುದನ್ನು ಮುಂದುವರಿಸಲು %1$s ನಲ್ಲಿ ಲಾಗಿನ್ ಮಾಡಿ.</string>
+    <string name="dynamic_colors_may_not_adhere_to_accessibility_guidelines">ಈ ಬಣ್ಣ ಯೋಜನೆಯು ನಿಮ್ಮ ಪ್ರಸ್ತುತ ವಾಲ್ಪೇಪರ್ ಆಧಾರಿತವಾಗಿ ಸಿಸ್ಟಮ್ ಬಣ್ಣಗಳನ್ನು Krotri Vault ಗೆ ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಅನ್ವಯಿಸುತ್ತದೆ. ಈ ಬಣ್ಣಗಳು ಎಲ್ಲಾ ಪ್ರವೇಶಿಸುವಿಕೆ ಮಾರ್ಗಸೂಚಿಗಳನ್ನು ಪೂರೈಸದಿರಬಹುದು.</string>
+    <string name="trusted_by_you_learn_more">ಇವು Krotri Vault ಡೀಫಾಲ್ಟ್ ಆಗಿ ವಿಶ್ವಾಸಿಸದ ಆದರೆ ಪಾಸ್ಕೀ ಕಾರ್ಯಾಚರಣೆಗಳನ್ನು ನಿರ್ವಹಿಸಲು ನೀವು ವಿಶ್ವಾಸಿಸುವ ಅಪ್ಲಿಕೇಶನ್ಗಳು ಅಥವಾ ಬ್ರೌಸರ್ಗಳಾಗಿವೆ.</string>
+    <string name="trusted_by_community_learn_more">ಇವು Google Play Store ನಲ್ಲಿ ಸೇರಿಸದ ಅಪ್ಲಿಕೇಶನ್ಗಳು, ಆದರೆ ಸಮುದಾಯದ ಸದಸ್ಯರು ಬಳಸಿ ಸುರಕ್ಷಿತವೆಂದು ವರದಿ ಮಾಡಿದ ನಂತರ Krotri Vault ಪಾಸ್ಕೀ ಕಾರ್ಯಾಚರಣೆಗಳನ್ನು ನಿರ್ವಹಿಸಲು ವಿಶ್ವಾಸಿಸುತ್ತದೆ.</string>
+    <string name="privileged_apps_description">ಫಿಶಿಂಗ್ ಪ್ರಯತ್ನಗಳಿಂದ ಬಳಕೆದಾರರನ್ನು ರಕ್ಷಿಸಲು, ಡೀಫಾಲ್ಟ್ ಆಗಿ, Krotri Vault Google ಅಥವಾ Krotri Vault ಸಮುದಾಯದಿಂದ ವಿಶ್ವಾಸಾರ್ಹವಾದ ಅಪ್ಲಿಕೇಶನ್ಗಳು ಅಥವಾ ವೆಬ್ ಬ್ರೌಸರ್ಗಳ ಮೂಲಕ ಮಾತ್ರ ಪಾಸ್ಕೀ ಕಾರ್ಯಾಚರಣೆಗಳನ್ನು ಪೂರ್ಣಗೊಳಿಸುತ್ತದೆ.</string>
+    <string name="secure_your_accounts_with_bitwarden_authenticator">Authenticator ನೊಂದಿಗೆ ನಿಮ್ಮ ಖಾತೆಗಳನ್ನು ಸುರಕ್ಷಿತಗೊಳಿಸಿ</string>
+    <string name="learn_more_about_how_to_use_bitwarden_authenticator_on_the_help_center">ಸಹಾಯ ಕೇಂದ್ರದಲ್ಲಿ Authenticator ಅನ್ನು ಹೇಗೆ ಬಳಸುವುದು ಎಂಬುದರ ಬಗ್ಗೆ ಇನ್ನಷ್ಟು ತಿಳಿಯಿರಿ.</string>
+    <string name="data_backup_message">Authenticator ಡೇಟಾವನ್ನು ಬ್ಯಾಕಪ್ ಮಾಡಲಾಗಿದೆ ಮತ್ತು ನಿಮ್ಮ ನಿಯಮಿತವಾಗಿ ನಿಗದಿಪಡಿಸಿದ ಸಾಧನ ಬ್ಯಾಕಪ್ಗಳೊಂದಿಗೆ ಮರುಸ್ಥಾಪಿಸಬಹುದು.</string>
+    <string name="import_bitwarden_unsupported_format">Krotri Vault CSV ಫೈಲ್ಗಳನ್ನು ಆಮದು ಮಾಡುವುದು ಬೆಂಬಲಿತವಾಗಿಲ್ಲ. ರಫ್ತು ಮಾಡಿದ JSON ಫೈಲ್ನೊಂದಿಗೆ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+    <string name="download_bitwarden_card_title">Krotri Vault ಅಪ್ಲಿಕೇಶನ್ ಡೌನ್ಲೋಡ್ ಮಾಡಿ</string>
+    <string name="sync_with_bitwarden_app">Krotri Vault ಅಪ್ಲಿಕೇಶನ್ನೊಂದಿಗೆ ಸಿಂಕ್ ಮಾಡಿ</string>
+    <string name="shared_codes_error">Krotri Vault ಅಪ್ಲಿಕೇಶನ್ನಿಂದ ಕೋಡ್ಗಳನ್ನು ಸಿಂಕ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗುತ್ತಿಲ್ಲ. ಎರಡೂ ಅಪ್ಲಿಕೇಶನ್ಗಳು ನವೀಕೃತವಾಗಿವೆಯೆಂದು ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ. ನೀವು ಇನ್ನೂ Krotri Vault ಅಪ್ಲಿಕೇಶನ್ನಲ್ಲಿ ನಿಮ್ಮ ಅಸ್ತಿತ್ವದಲ್ಲಿರುವ ಕೋಡ್ಗಳನ್ನು ಪ್ರವೇಶಿಸಬಹುದು.</string>
+    <string name="sync_with_the_bitwarden_app">Krotri Vault ಅಪ್ಲಿಕೇಶನ್ನೊಂದಿಗೆ ಸಿಂಕ್ ಮಾಡಿ</string>
+    <string name="copy_to_bitwarden_vault">Krotri Vault ವಾಲ್ಟ್ಗೆ ನಕಲಿಸಿ</string>
+    <string name="save_to_bitwarden">Krotri Vault ಗೆ ಉಳಿಸು</string>
+    <string name="choose_save_location_message">ಈ ಅಧಿಕೃತ ಕೀಲಿಯನ್ನು ಇಲ್ಲಿ ಉಳಿಸಿ, ಅಥವಾ ಅದನ್ನು ನಿಮ್ಮ Krotri Vault ಅಪ್ಲಿಕೇಶನ್ನಲ್ಲಿನ ಲಾಗಿನ್ಗೆ ಸೇರಿಸಿ.</string>
+    <string name="account_synced_from_bitwarden_app">Krotri Vault ಅಪ್ಲಿಕೇಶನ್ನಿಂದ ಸಿಂಕ್ ಮಾಡಿದ ಖಾತೆ</string>
+    <string name="required_information_missing_message">ಅಗತ್ಯ ಮಾಹಿತಿ ಕಾಣೆಯಾಗಿದೆ (ಉದಾ, ‘services’ ಅಥವಾ ‘secret’). ನಿಮ್ಮ ಫೈಲ್ ಅನ್ನು ಪರಿಶೀಲಿಸಿ ಮತ್ತು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ. ಬೆಂಬಲಕ್ಕಾಗಿ krotri.com ಗೆ ಭೇಟಿ ನೀಡಿ</string>
+    <string name="file_could_not_be_processed_message">ಫೈಲ್ ಅನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಇದು ಮಾನ್ಯ JSON ಆಗಿದೆಯೆಂದು ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ ಮತ್ತು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ. ಸಹಾಯ ಬೇಕೇ? krotri.com ಗೆ ಭೇಟಿ ನೀಡಿ</string>
+    <string name="bitwarden_could_not_decrypt_this_vault_item_description_long">Krotri Vault ಈ ವಾಲ್ಟ್ ಐಟಂ ಅನ್ನು ಡೀಕ್ರಿಪ್ಟ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಹೆಚ್ಚುವರಿ ಡೇಟಾ ನಷ್ಟವನ್ನು ತಪ್ಪಿಸಲು ಈ ದೋಷ ವರದಿಯನ್ನು ನಕಲಿಸಿ ಮತ್ತು ಗ್ರಾಹಕ ಯಶಸ್ಸಿನೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಿ.</string>
+    <plurals name="bitwarden_could_not_decrypt_x_vault_item_copy_and_share_description_long">
+        <item quantity="one">Krotri Vault %1$d ವಾಲ್ಟ್ ಐಟಂ ಅನ್ನು ಡೀಕ್ರಿಪ್ಟ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಹೆಚ್ಚುವರಿ ಡೇಟಾ ನಷ್ಟವನ್ನು ತಪ್ಪಿಸಲು ಈ ದೋಷ ವರದಿಯನ್ನು ನಕಲಿಸಿ ಮತ್ತು ಗ್ರಾಹಕ ಯಶಸ್ಸಿನೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಿ.</item>
+        <item quantity="other">Krotri Vault %1$d ವಾಲ್ಟ್ ಐಟಂಗಳನ್ನು ಡೀಕ್ರಿಪ್ಟ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಹೆಚ್ಚುವರಿ ಡೇಟಾ ನಷ್ಟವನ್ನು ತಪ್ಪಿಸಲು ಈ ದೋಷ ವರದಿಯನ್ನು ನಕಲಿಸಿ ಮತ್ತು ಗ್ರಾಹಕ ಯಶಸ್ಸಿನೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಿ.</item>
+    </plurals>
+    <string name="default_uri_match_detection_description_advanced_options_incorrectly">URI ಹೊಂದಾಣಿಕೆ ಪತ್ತೆಯು Krotri Vault ಸ್ವಯಂ ಭರ್ತಿ ಸಲಹೆಗಳನ್ನು ಹೇಗೆ ಗುರುತಿಸುತ್ತದೆ ಎಂಬುದನ್ನು ನಿಯಂತ್ರಿಸುತ್ತದೆ.\n<annotation emphasis="bold">ಎಚ್ಚರಿಕೆ:</annotation> “ನಿಯಮಿತ ಅಭಿವ್ಯಕ್ತಿ” ಎಂಬುದು ತಪ್ಪಾಗಿ ಬಳಸಿದಲ್ಲಿ ರುಜುವಾತುಗಳನ್ನು ಬಹಿರಂಗಪಡಿಸುವ ಹೆಚ್ಚಿನ ಅಪಾಯವನ್ನು ಹೊಂದಿರುವ ಮುಂದುವರಿದ ಆಯ್ಕೆಯಾಗಿದೆ.</string>
+    <string name="default_uri_match_detection_description_advanced_options">URI ಹೊಂದಾಣಿಕೆ ಪತ್ತೆಯು Krotri Vault ಸ್ವಯಂ ಭರ್ತಿ ಸಲಹೆಗಳನ್ನು ಹೇಗೆ ಗುರುತಿಸುತ್ತದೆ ಎಂಬುದನ್ನು ನಿಯಂತ್ರಿಸುತ್ತದೆ.\n<annotation emphasis="bold">ಎಚ್ಚರಿಕೆ:</annotation> “ಇವುಗಳೊಂದಿಗೆ ಪ್ರಾರಂಭವಾಗುತ್ತದೆ” ಎಂಬುದು ರುಜುವಾತುಗಳನ್ನು ಬಹಿರಂಗಪಡಿಸುವ ಹೆಚ್ಚಿನ ಅಪಾಯವನ್ನು ಹೊಂದಿರುವ ಮುಂದುವರಿದ ಆಯ್ಕೆಯಾಗಿದೆ.</string>
+    <string name="your_browser_recently_updated_how_autofill_works_singular">ನಿಮ್ಮ ಬ್ರೌಸರ್ ಇತ್ತೀಚೆಗೆ ನವೀಕರಿಸಲಾಗಿದೆ, ಇದು Krotri Vault ಸ್ವಯಂ ಭರ್ತಿಯನ್ನು ನಿಷ್ಕ್ರಿಯಗೊಳಿಸಿದೆ. Krotri Vault ನೊಂದಿಗೆ ನಿಮ್ಮ ಪಾಸ್ವರ್ಡ್ಗಳನ್ನು ಭರ್ತಿ ಮಾಡುವುದನ್ನು ಮುಂದುವರಿಸಲು, ಸ್ವಯಂ ಭರ್ತಿ ಸೆಟ್ಟಿಂಗ್ಗಳಲ್ಲಿ ಬ್ರೌಸರ್ ಸ್ವಯಂ ಭರ್ತಿಯನ್ನು ಸಕ್ರಿಯಗೊಳಿಸಿ.</string>
+    <string name="import_from_bitwarden">Krotri Vault ನಿಂದ ಆಮದು ಮಾಡಿ</string>
+    <string name="you_dont_have_any_accounts_you_can_import_from">ನೀವು ಆಮದು ಮಾಡಬಹುದಾದ ಯಾವುದೇ ಖಾತೆಗಳನ್ನು ಹೊಂದಿಲ್ಲ. ನಿಮ್ಮ ಸಂಸ್ಥೆಯ ಸುರಕ್ಷತಾ ನೀತಿಯು Krotri Vault ನಿಂದ ಇನ್ನೊಂದು ಅಪ್ಲಿಕೇಶನ್ಗೆ ಐಟಂಗಳನ್ನು ಆಮದು ಮಾಡುವುದನ್ನು ನಿರ್ಬಂಧಿಸಬಹುದು.</string>
+    <string name="import_passwords_passkeys_and_other_item_types_from_your_vault">ನಿಮ್ಮ Krotri Vault ವಾಲ್ಟ್ನಿಂದ ಪಾಸ್ವರ್ಡ್ಗಳು, ಪಾಸ್ಕೀಗಳು ಮತ್ತು ಇತರ ಐಟಂ ಪ್ರಕಾರಗಳನ್ನು ಆಮದು ಮಾಡಿ.</string>
+    <string name="sync_with_browser_description">%1$s ಗೆ ಸಂಪರ್ಕಿಸಲು, ನಿಮ್ಮ ಡೀಫಾಲ್ಟ್ ಬ್ರೌಸರ್ ಅನ್ನು Krotri Vault ಮೊಬೈಲ್ ಅಪ್ಲಿಕೇಶನ್ನೊಂದಿಗೆ ಸಿಂಕ್ ಮಾಡಿ. ನಿಮ್ಮ ಬ್ರೌಸರ್ ತೆರೆದಾಗ, ಕೇಳಿದರೆ ಸೈನ್-ಇನ್ ಪೂರ್ಣಗೊಳಿಸಿ.\nಸಿಂಕ್ ಪೂರ್ಣಗೊಂಡ ನಂತರ, ನಿಮ್ಮನ್ನು ಈ ಅಪ್ಲಿಕೇಶನ್ಗೆ ಹಿಂತಿರುಗಿಸಲಾಗುತ್ತದೆ.</string>
+    <string name="bitwarden_could_not_decrypt_this_file_so_the_preview_cannot_be_displayed">Krotri Vault ಈ ಫೈಲ್ ಅನ್ನು ಡೀಕ್ರಿಪ್ಟ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ, ಆದ್ದರಿಂದ ಮುನ್ನೋಟವನ್ನು ಪ್ರದರ್ಶಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.</string>
+    <string name="manage_your_subscription_plan_in_the_bitwarden_web_app">Krotri Vault ವೆಬ್ ಅಪ್ಲಿಕೇಶನ್ನಲ್ಲಿ ನಿಮ್ಮ ಚಂದಾದಾರಿಕೆ ಯೋಜನೆಯನ್ನು ನಿರ್ವಹಿಸಿ.</string>
+    <string name="bitwarden_needs_local_network_access_to_sync_with_your_server">ನಿಮ್ಮ ಸರ್ವರ್ನೊಂದಿಗೆ ಸಿಂಕ್ ಮಾಡಲು Krotri Vault ಗೆ ಸ್ಥಳೀಯ ನೆಟ್ವರ್ಕ್ ಪ್ರವೇಶದ ಅಗತ್ಯವಿದೆ. ಈ ಅನುಮತಿಯಿಲ್ಲದೆ, ಅಪ್ಲಿಕೇಶನ್ ಸಂಪರ್ಕಿಸಲು ಸಾಧ್ಯವಾಗುವುದಿಲ್ಲ.</string>
+    <string name="without_this_permission_bitwarden_wont_be_able_to_sync_with_your_server">ಈ ಅನುಮತಿಯಿಲ್ಲದೆ, Krotri Vault ನಿಮ್ಮ ಸರ್ವರ್ನೊಂದಿಗೆ ಸಂಪರ್ಕಿಸಲು ಮತ್ತು ಸಿಂಕ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗುವುದಿಲ್ಲ. ನೀವು ಇದನ್ನು ನಿಮ್ಮ ಸಾಧನ ಸೆಟ್ಟಿಂಗ್ಗಳಲ್ಲಿ ಸಕ್ರಿಯಗೊಳಿಸಬಹುದು.</string>
+    <string name="weve_made_a_security_update">We’ve made a security update. Confirm your biometrics again to keep using them to unlock Krotri Vault.</string>
+</resources>

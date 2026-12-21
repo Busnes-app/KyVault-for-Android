@@ -145,8 +145,13 @@ class SelectAccountScreenTest : BitwardenComposeTest() {
             .onNodeWithText("No accounts available")
             .assertIsDisplayed()
 
+        val brandName = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault"
+        } else {
+            "Bitwarden"
+        }
         val text = "You don’t have any accounts you can import from. Your organization’s " +
-            "security policy may restrict importing items from Bitwarden to another app."
+            "security policy may restrict importing items from $brandName to another app."
         composeTestRule
             .onNodeWithText(text = text)
             .assertIsDisplayed()

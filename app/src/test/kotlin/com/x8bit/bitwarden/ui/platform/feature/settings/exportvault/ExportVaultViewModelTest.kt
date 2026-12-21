@@ -645,7 +645,7 @@ class ExportVaultViewModelTest : BaseViewModelTest() {
 
                 assertEquals(
                     ExportVaultEvent.NavigateToSelectExportDataLocation(
-                        fileName = "bitwarden_export_20231027120000.json",
+                        fileName = "${com.x8bit.bitwarden.ky.branding.KyBrandConfig.exportFilePrefix()}_20231027120000.json",
                     ),
                     awaitItem(),
                 )

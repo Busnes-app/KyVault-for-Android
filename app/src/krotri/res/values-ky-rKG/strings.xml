@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_bitwarden_as_passkey_manager_description">Түзмөк орнотууларында Krotri Vaultди өтүү ачкыч провайдери катары коюңуз.</string>
+    <string name="bitwarden_autofill_service">Krotri Vault Автолуктоо Кызматы</string>
+    <string name="login_to_bitwarden">Krotri Vaultге кирүү</string>
+    <string name="web_vault">Krotri Vault веб купчу</string>
+    <string name="bitwarden_autofill_service_alert2">Купчулуңузга жаңы кирүүлөрдү кошуунун эң оңой жолу - Krotri Vault Автолуктоо Кызматы аркылуу. Krotri Vault Автолуктоо Кызматын колдонуу жөнүндө көбүрөөк билүү үчүн “Орнотуулар” бетине өтүңүз.</string>
+    <string name="self_hosted_environment_footer">Өзүңүздүн ички сервериңизде жайгашкан Krotri Vault орнотмосунун базалык URL дарегин көрсөтүңүз.</string>
+    <string name="autofill_service_description">Krotri Vault автолуктоо кызматы түзмөгүңүздөгү башка колдонмолорго кирүү маалыматтарын толтурууга жардам берүү үчүн Android Автолуктоо рамкасын колдонот.</string>
+    <string name="set_pin_description">PIN кеминде 4 белгиден турушу керек. Эгерде сиз Krotri Vault колдонмосунан кол менен чыксаңыз, PIN орнотууларыңыз кайра орнотулат.</string>
+    <string name="default_uri_match_detection_description">URI дал келүүсүн аныктоо Krotri Vaultдин автолуктоо сунуштарын кантип аныкташын көзөмөлдөйт.</string>
+    <string name="autofill_tile_accessibility_required">Автолуктоо плиткасын колдонуу үчүн Krotri Vault Орнотууларынан “Автолуктоо Жеткиликтүүлүк Кызматын” күйгүзүңүз.</string>
+    <string name="accessibility_disclosure_text">Krotri Vault колдонмолордон жана веб-сайттардан кирүү талааларын издөө үчүн Жеткиликтүүлүк Кызматын колдонот, андан кийин колдонмо же сайт үчүн дал келүү табылганда колдонуучу аты жана сырсөз киргизүү үчүн тийиштүү талаа IDлерин аныктайт. Биз кызмат тарабынан бизге берилген эч кандай маалыматты сактабайбыз, ошондой эле маалыматтардын тексттик киргизүүсүнөн тышкары экрандагы эч кандай элементтерди көзөмөлдөөгө аракет кылбайбыз.</string>
+    <string name="accessibility_disclosure_start_up_text_1">Krotri Vault жеткиликтүүлүккө негизделген автолуктоону сунуштай электе бул эскертүү талап кылынат.</string>
+    <string name="accessibility_disclosure_start_up_text_2">Krotri Vault кирүү талааларын аныктоо үчүн Androidдин Жеткиликтүүлүк Кызматын колдонгон милдеттүү эмес автолуктоо ыкмасын сунуштайт. Эгерде сиз аны иштетсеңиз, Krotri Vault тийиштүү талааларды аныктап, дал келүү табылганда маалыматтарыңызды толтурат.</string>
+    <string name="new_to_bitwarden">Krotri Vault жаңыбы?</string>
+    <string name="approve_this_request_in_your_bitwarden_account_on_another_unlocked_device_or_in_the_web_app">Approve this request in your Krotri Vault account on another unlocked device or in the web app. Account access requests must be turned on in Settings.</string>
+    <string name="bitwarden_help_center">Krotri Vault жардам борбору</string>
+    <string name="passkey_management_explanation_long">Жаңы өтүү ачкычтарын сактоо жана купчулуңузда сакталган өтүү ачкычтары менен кирүү үчүн Krotri Vaultди колдонуңуз.</string>
+    <string name="autofill_services_explanation_long">Krotri Vaultге түзмөгүңүздөгү башка колдонмолорго кирүү үчүн сакталган кирүү маалыматтарыңызды колдонууга уруксат бериңиз.</string>
+    <string name="two_step_login_description_long">Krotri Vault веб колдонмосунда эки кадамдуу кирүүнү орнотуу менен аккаунтуңузду коопсуз кылыңыз.</string>
+    <string name="change_master_password_description_long">Сиз башкы сырсөзүңүздү Krotri Vault веб колдонмосунда өзгөртө аласыз.</string>
+    <string name="learn_more_about_how_to_use_bitwarden_on_the_help_center">Krotri Vaultди кантип колдонуу жөнүндө Жардам борборунан көбүрөөк билүү.</string>
+    <string name="privacy_policy_description_long">krotri.com сайтындагы купуялык саясатыбыз менен таанышыңыз.</string>
+    <string name="explore_more_features_of_your_bitwarden_account_on_the_web_app">Krotri Vault аккаунтуңуздун дагы көп функцияларын веб колдонмодо изилдеңиз.</string>
+    <string name="learn_about_organizations_description_long">Krotri Vault уюмду колдонуу менен купчул элементтериңизди башкалар менен бөлүшүүгө мүмкүнчүлүк берет. krotri.com веб-сайтында көбүрөөк билип алыңыз.</string>
+    <string name="your_passkey_will_be_saved_to_your_bitwarden_vault_for_x">Сиздин өтүү ачкычыңыз %1$s үчүн Krotri Vault купчулуңузга сакталат</string>
+    <string name="your_password_will_be_saved_to_your_bitwarden_vault_for_x">Сиздин сырсөзүңүз %1$s үчүн Krotri Vault купчулуңузга сакталат</string>
+    <string name="get_emails_from_bitwarden_for_announcements_advices_and_research_opportunities_unsubscribe_any_time">Krotri Vaultден жарыялар, кеңештер жана изилдөө мүмкүнчүлүктөрү үчүн электрондук каттарды алыңыз. Каалаган убакта <annotation link="unsubscribe">Жазылуудан баш тартуу</annotation>.</string>
+    <string name="welcome_message_1">Кирүүлөрдү, карталарды жана иденттүүлүктөрдү коопсуз купчулуңузга сактаңыз. Krotri Vault сиз үчүн маанилүү нерселерди коргоо үчүн нөлдүк билимди, учтан-учка шифрлөөнү колдонот.</string>
+    <string name="welcome_message_4">Krotri Vault мобилдик, браузер жана иш такта колдонмолору менен чектөөсүз түзмөктөрдө чектөөсүз сырсөздөрдү сактаңыз.</string>
+    <string name="bitwarden_cannot_recover_a_lost_or_forgotten_master_password">Krotri Vault жоготулган же унутулган башкы сырсөздү калыбына келтире албайт.</string>
+    <string name="bitwarden_cannot_reset_a_lost_or_forgotten_master_password">Krotri Vault жоготулган же унутулган башкы сырсөздү кайра орното албайт.</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_singular">Сиз Krotri Vaultдин сырсөздөрүңүздү автолуктоосу үчүн атайын уруксаттарды талап кылган браузерди колдонуп жатасыз.</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_plural">Сиз Krotri Vaultдин сырсөздөрүңүздү автолуктоосу үчүн атайын уруксаттарды талап кылган браузерлерди колдонуп жатасыз.</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_singular">Сиз Krotri Vaultдин сырсөздөрүңүздү автолуктоосу үчүн атайын уруксаттарды талап кылган браузерди колдонуп жатасыз. Төмөндө каалаган автолуктоо интеграцияңызды иштетиңиз.</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_plural">Сиз Krotri Vaultдин сырсөздөрүңүздү автолуктоосу үчүн атайын уруксаттарды талап кылган браузерлерди колдонуп жатасыз. Улантуу үчүн бардык орнотулган браузерлериңиз үчүн автолуктоону иштетиңиз.</string>
+    <string name="what_bitwarden_has_to_offer">Эми сиз Krotri Vault сунуш кылган бардык нерсени изилдей аласыз жана сырсөздөрүңүздү коопсуз башкара баштай аласыз.</string>
+    <string name="from_your_computer_follow_these_instructions_to_export_saved_passwords">Компьютериңизден, браузериңизден же башка сырсөз башкаруучудан сакталган сырсөздөрдү экспорттоо үчүн бул нускамаларды аткарыңыз. Андан кийин, аларды Krotri Vaultге коопсуз импорттоңуз.</string>
+    <string name="log_in_to_the_bitwarden_web_app">Krotri Vault веб колдонмосуна кириңиз.</string>
+    <string name="log_in_to_bitwarden">Krotri Vaultге кирүү</string>
+    <string name="import_logins_to_bitwarden">Кирүүлөрдү Krotri Vaultге импорттоо</string>
+    <string name="in_the_bitwarden_navigation_find_the_tools_option_and_select_import_data">Krotri Vault навигациясында, <annotation emphasis="bold">Куралдар параметрин табыңыз</annotation> жана <annotation emphasis="bold">Маалыматтарды импорттоону тандаңыз.</annotation></string>
+    <string name="this_is_not_a_recognized_bitwarden_server_you_may_need_to_check_with_your_provider_or_update_your_server">Бул таанылган Krotri Vault сервери эмес. Провайдериңизден текшеришиңиз же сервериңизди жаңыртышыңыз керек болушу мүмкүн.</string>
+    <string name="go_to_bitwarden_com_download_to_integrate_bitwarden_into_browser">Үзгүлтүксүз тажрыйба үчүн Krotri Vaultди сүйүктүү браузериңизге интеграциялоо үчүн krotri.com дарегине өтүңүз.</string>
+    <string name="log_in_at_bitwarden_com_to_easily_manage_your_account">Аккаунтуңузду оңой башкаруу жана орнотууларды жаңыртуу үчүн krotri.com сайтына кириңиз.</string>
+    <string name="manage_your_logins_from_anywhere_with_bitwarden_tools">Веб жана иш такта үчүн Krotri Vault куралдары менен кирүүлөрүңүздү каалаган жерден башкарыңыз.</string>
+    <string name="bitwarden_tools">Krotri Vault Куралдары</string>
+    <string name="bitwarden_can_notify_you_each_time_you_receive_a_new_login_request_from_another_device">Krotri Vault башка түзмөктөн жаңы кирүү сурамын алган сайын сизге билдире алат.</string>
+    <string name="we_couldnt_verify_the_servers_certificate">Биз сервердин сертификатын текшере албайбыз. Сертификат чынжыры же түзмөгүңүздөгү прокси орнотуулары же Krotri Vault сервериңиз туура орнотулбаган болушу мүмкүн.</string>
+    <string name="after_you_save_your_new_password_to_bitwarden_don_t_forget_to_update_it_on_your_account_website">Жаңы сырсөзүңүздү Krotri Vaultге сактагандан кийин, аны эсебиңиздин веб-сайтында жаңыртууну унутпаңыз.</string>
+    <string name="system_certificates_are_not_as_secure_as_importing_certificates_to_bitwarden">Система сертификатын колдонуу сертификатты Krotri Vault менен сактоого караганда коопсуз эмес. Улантуу, эгерде бирөө мурун эле орнотулган болсо, жеткиликтүү системалык сертификаттардын тизмесин көрсөтөт.</string>
+    <string name="logs_will_be_automatically_deleted_after_30_days">Журналдар 30 күндөн кийин автоматтык түрдө өчүрүлөт. Krotri Vault сиздин журнал маалыматтарыңызга аны бөлүшкөнүңүздө гана кире алат.</string>
+    <string name="for_details_on_what_is_and_isnt_logged">Эмне жазылып, эмне жазылбаганы тууралуу маалымат алуу үчүн\n<annotation link="helpCenter">Krotri Vault жардам борборуна</annotation> кириңиз.</string>
+    <string name="this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden">Бул аккаунт жакында өчүрүлөт. Krotri Vaultди колдонууну улантуу үчүн %1$s дарегине кириңиз.</string>
+    <string name="dynamic_colors_may_not_adhere_to_accessibility_guidelines">Бул түс схемасы учурдагы обоиңузга жараша Krotri Vaultге система түстөрүн автоматтык түрдө колдонот. Бул түстөр бардык жеткиликтүүлүк эрежелерине жооп бере бербеши мүмкүн.</string>
+    <string name="trusted_by_you_learn_more">Булар Krotri Vault дөөлөтү боюнча ишенбеген, бирок сиз өтмө ачкыч операцияларын аткарууга ишенген тиркемелер же браузерлер.</string>
+    <string name="trusted_by_community_learn_more">Булар Google Play Storeго кирбеген, бирок Krotri Vault коомчулук мүчөлөрү аларды колдонуп, коопсуз деп билдиргенден кийин өтмө ачкыч операцияларын аткарууга ишенген тиркемелер.</string>
+    <string name="privileged_apps_description">Колдонуучуларды фишинг аракеттеринен коргоо үчүн, Krotri Vault дөөлөтү боюнча өтмө ачкыч операцияларын Google же Krotri Vault коомчулугу ишенген тиркемелер же веб-браузерлер аркылуу гана аткарат.</string>
+    <string name="secure_your_accounts_with_bitwarden_authenticator">Authenticator менен каттоо эсептериңизди коргоңуз</string>
+    <string name="learn_more_about_how_to_use_bitwarden_authenticator_on_the_help_center">Krotri Vault Authenticatorду кантип колдонуу керектиги жөнүндө Жардам борборунда көбүрөөк билүү.</string>
+    <string name="data_backup_message">Authenticator маалыматтарынын көчүрмөсү алынып, аны түзмөгүңүздүн үзгүлтүксүз пландаштырылган көчүрмөлөрү менен калыбына келтирсеңиз болот.</string>
+    <string name="import_bitwarden_unsupported_format">Krotri Vault CSV файлдарын импорттоо колдоого алынбайт. Экспорттолгон JSON файлы менен кайра аракет кылыңыз.</string>
+    <string name="download_bitwarden_card_title">Krotri Vault колдонмосун жүктөп алыңыз</string>
+    <string name="sync_with_bitwarden_app">Krotri Vault колдонмосу менен синхрондоштуруу</string>
+    <string name="shared_codes_error">Krotri Vault колдонмосунан коддорду синхрондоштуруу мүмкүн эмес. Эки колдонмо тең акыркы версияга жаңыртылганын текшериңиз. Сиз дагы эле учурдагы коддорго Krotri Vault колдонмосунда кире аласыз.</string>
+    <string name="sync_with_the_bitwarden_app">Krotri Vault колдонмосу менен синхрондоштуруу</string>
+    <string name="copy_to_bitwarden_vault">Krotri Vault сейфине көчүрүү</string>
+    <string name="save_to_bitwarden">Krotri Vaultге сактоо</string>
+    <string name="choose_save_location_message">Бул аутентификатор ачкычын ушул жерге сактаңыз же Krotri Vault колдонмосуңуздагы кирүү маалыматына кошуңуз.</string>
+    <string name="account_synced_from_bitwarden_app">Krotri Vault колдонмосунан синхрондоштурулган каттоо эсеби</string>
+    <string name="required_information_missing_message">Талап кылынган маалымат жок (мисалы, ‘services’ же ‘secret’). Файлыңызды текшерип, кайра аракет кылыңыз. Жардам алуу үчүн krotri.com сайтына кириңиз</string>
+    <string name="file_could_not_be_processed_message">Файлды иштетүү мүмкүн болбой калды. Ал туура JSON экенине ынанып, кайра аракет кылыңыз. Жардам керекпи? krotri.com сайтына кириңиз</string>
+    <string name="bitwarden_could_not_decrypt_this_vault_item_description_long">Krotri Vault бул купчул элементин чече албай калды. Кошумча маалымат жоготууну болтурбоо үчүн бул ката отчетун көчүрүп, кардарларды тейлөө бөлүмү менен бөлүшүңүз.</string>
+    <plurals name="bitwarden_could_not_decrypt_x_vault_item_copy_and_share_description_long">
+        <item quantity="one">Krotri Vault %1$d сейф буюмун чечүү мүмкүн болбой калды. Кошумча маалымат жоготууга жол бербөө үчүн бул ката билдирүүсүн көчүрүп, кардарларды колдоо кызматына бөлүшүңүз.</item>
+        <item quantity="other">Krotri Vault %1$d сейф буюмун чечүү мүмкүн болбой калды. Кошумча маалымат жоготууга жол бербөө үчүн бул ката билдирүүсүн көчүрүп, кардарларды колдоо кызматына бөлүшүңүз.</item>
+    </plurals>
+    <string name="default_uri_match_detection_description_advanced_options_incorrectly">URI дал келүүсүн аныктоо Krotri Vaultдин автотолтуруу сунуштарын кантип аныкташын көзөмөлдөйт.\n<annotation emphasis="bold">Эскертүү:</annotation> “Кадимки туюнтма” туура эмес колдонулганда кыйгам укук маалыматтарын ачыкка чыгаруу коркунучу жогору болгон кеңейтилген параметр.</string>
+    <string name="default_uri_match_detection_description_advanced_options">URI дал келүүсүн аныктоо Krotri Vaultдин автотолтуруу сунуштарын кантип аныкташын көзөмөлдөйт.\n<annotation emphasis="bold">Эскертүү:</annotation> “Башталат” кыйгам укук маалыматтарын ачыкка чыгаруу коркунучу жогору болгон кеңейтилген параметр.</string>
+    <string name="your_browser_recently_updated_how_autofill_works_singular">Сиздин браузериңиз жакында жаңыртылды, бул Krotri Vault автотолтуруусун өчүрүп койду. Krotri Vault менен сырсөздөрүңүздү толтурууну улантуу үчүн, автотолтуруу жөндөөлөрүндө браузердин автотолтуруусун күйгүзүңүз.</string>
+    <string name="import_from_bitwarden">Krotri Vaultден импорттоо</string>
+    <string name="you_dont_have_any_accounts_you_can_import_from">Импорттоого боло турган каттоо эсептериңиз жок. Уюмуңуздун коопсуздук саясаты буюмдарды Krotri Vaultден башка колдонмого импорттоону чектеши мүмкүн.</string>
+    <string name="import_passwords_passkeys_and_other_item_types_from_your_vault">Krotri Vault сейфиңизден сырсөздөрдү, өтмө ачкычтарды жана башка буюм түрлөрүн импорттоо.</string>
+    <string name="sync_with_browser_description">%1$s туташуу үчүн, дөөлөттүү браузериңизди Krotri Vault мобилдик колдонмосу менен синхрондоштуруңуз. Браузериңиз ачылганда, суралса кирүүнү аяктаңыз.\nСинхрондоштуруу аяктагандан кийин, сиз ушул колдонмого кайтарыласыз.</string>
+    <string name="bitwarden_could_not_decrypt_this_file_so_the_preview_cannot_be_displayed">Krotri Vault бул файлды чечүү мүмкүн болбой калды, ошондуктан алдын ала көрүүнү көрсөтүү мүмкүн эмес.</string>
+    <string name="manage_your_subscription_plan_in_the_bitwarden_web_app">Жазылуу планыңызды Krotri Vault веб-колдонмосунда башкарыңыз.</string>
+    <string name="bitwarden_needs_local_network_access_to_sync_with_your_server">Krotri Vault сервериңиз менен синхрондоштуруу үчүн жергиликтүү тармакка кирүүнү талап кылат. Бул уруксатсыз колдонмо туташа албайт.</string>
+    <string name="without_this_permission_bitwarden_wont_be_able_to_sync_with_your_server">Бул уруксатсыз Krotri Vault сервериңизге туташа жана синхрондошо албайт. Сиз муну түзмөк жөндөөлөрүңүздө күйгүзө аласыз.</string>
+    <string name="weve_made_a_security_update">We’ve made a security update. Confirm your biometrics again to keep using them to unlock Krotri Vault.</string>
+</resources>

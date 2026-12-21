@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_bitwarden_as_passkey_manager_description">Setează Krotri Vault ca furnizor de cheie de acces în setările dispozitivului.</string>
+    <string name="bitwarden_autofill_service">Serviciul de completare automată Krotri Vault</string>
+    <string name="login_to_bitwarden">Autentifică-te în Krotri Vault</string>
+    <string name="web_vault">Seif web Krotri Vault</string>
+    <string name="bitwarden_autofill_service_alert2">Cel mai simplu mod de a adăuga noi autentificări în seiful tău este prin Serviciul de Completare Automată Krotri Vault. Află mai multe despre utilizarea Serviciului de Completare Automată Krotri Vault navigând la ecranul „Setări”.</string>
+    <string name="self_hosted_environment_footer">Specificați URL-ul de bază al instalării Krotri Vault.</string>
+    <string name="autofill_service_description">Serviciul de autocompletare Krotri Vault folosește Android Autofill Framework pentru a ajuta la completarea informațiilor de autentificare în alte aplicații de pe dispozitivul dumneavoastră.</string>
+    <string name="set_pin_description">Stabiliți codul PIN de deblocare Krotri Vault. Setările codului PIN vor fi reinițializate dacă vă deconectați vreodată din aplicație.</string>
+    <string name="default_uri_match_detection_description">Detectarea potrivirii URI controlează modul în care Krotri Vault identifică sugestiile de completare automată.</string>
+    <string name="autofill_tile_accessibility_required">Te rugăm să activezi „Serviciul de Accesibilitate pentru Completare Automată” din Setările Krotri Vault pentru a utiliza butonul de Completare Automată.</string>
+    <string name="accessibility_disclosure_text">Krotri Vault utilizează Serviciul de accesibilitate pentru a căuta câmpuri de autentificare în aplicații și site-uri web, apoi stabilește ID-urile de câmp corespunzătoare pentru a introduce un nume de utilizator și o parolă atunci când se găsește o potrivire pentru aplicație sau site. Nu stocăm niciuna dintre informațiile care ne sunt prezentate de către serviciu și nici nu încercăm să controlăm vreun element de pe ecran, dincolo de introducerea textului de identificare.</string>
+    <string name="accessibility_disclosure_start_up_text_1">Această notificare este necesară înainte ca Krotri Vault să poată oferi completare automată bazată pe accesibilitate.</string>
+    <string name="accessibility_disclosure_start_up_text_2">Krotri Vault oferă o metodă opțională de completare automată care utilizează Serviciul de Accesibilitate Android pentru a detecta câmpurile de autentificare. Dacă îl activezi, Krotri Vault va identifica câmpurile corespunzătoare și va completa acreditările atunci când găsește o potrivire.</string>
+    <string name="new_to_bitwarden">Nou în Krotri Vault?</string>
+    <string name="approve_this_request_in_your_bitwarden_account_on_another_unlocked_device_or_in_the_web_app">Approve this request in your Krotri Vault account on another unlocked device or in the web app. Account access requests must be turned on in Settings.</string>
+    <string name="bitwarden_help_center">Krotri Vault Help Center</string>
+    <string name="passkey_management_explanation_long">Utilizează Krotri Vault pentru a salva parolele noi și pentru autentificare cu parolele stocate în seif.</string>
+    <string name="two_step_login_description_long">Fă contul mai sigur prin configurarea unei autentificări în doi pași în aplicația web Krotri Vault.</string>
+    <string name="change_master_password_description_long">Poți schimba parola principală în aplicația web Krotri Vault.</string>
+    <string name="learn_more_about_how_to_use_bitwarden_on_the_help_center">Află mai multe despre cum să utilizezi Krotri Vault în centrul de ajutor.</string>
+    <string name="privacy_policy_description_long">Consultați politica noastră de confidențialitate pe krotri.com.</string>
+    <string name="explore_more_features_of_your_bitwarden_account_on_the_web_app">Explorați mai multe caracteristici ale contului dvs. Krotri Vault pe aplicația web.</string>
+    <string name="learn_about_organizations_description_long">Krotri Vault vă permite să partajați elementele din seif cu alte persoane utilizând o organizație. Aflați mai multe pe site-ul krotri.com.</string>
+    <string name="your_passkey_will_be_saved_to_your_bitwarden_vault_for_x">Cheia de acces va fi salvată în seiful Krotri Vault pentru %1$s</string>
+    <string name="your_password_will_be_saved_to_your_bitwarden_vault_for_x">Parola ta va fi salvată în seiful Krotri Vault pentru %1$s</string>
+    <string name="get_emails_from_bitwarden_for_announcements_advices_and_research_opportunities_unsubscribe_any_time">Primește e-mailuri de la Krotri Vault pentru anunțuri, sfaturi și oportunități de cercetare. <annotation link="unsubscribe">Dezabonează-te</annotation> în orice moment.</string>
+    <string name="welcome_message_1">Salvează autentificări, carduri și identități în seiful tău securizat. Krotri Vault utilizează criptare end-to-end cu cunoștințe zero pentru a proteja ceea ce este important pentru tine.</string>
+    <string name="welcome_message_4">Salvează parole nelimitate pe dispozitive nelimitate cu aplicațiile Krotri Vault pentru mobil, browser și desktop.</string>
+    <string name="bitwarden_cannot_recover_a_lost_or_forgotten_master_password">Krotri Vault nu poate recupera o parolă master pierdută sau uitată.</string>
+    <string name="bitwarden_cannot_reset_a_lost_or_forgotten_master_password">Krotri Vault nu poate reseta o parolă master pierdută sau uitată.</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_singular">Folosești un browser care necesită permisiuni speciale pentru ca Krotri Vault să completeze automat parolele.</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_plural">Folosești browsere care necesită permisiuni speciale pentru ca Krotri Vault să completeze automat parolele.</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_singular">Folosești un browser care necesită permisiuni speciale pentru ca Krotri Vault să completeze automat parolele. Activează mai jos integrarea preferată de completare automată.</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_plural">Folosești browsere care necesită permisiuni speciale pentru ca Krotri Vault să completeze automat parolele. Activează completarea automată pentru toate browserele instalate pentru a continua.</string>
+    <string name="what_bitwarden_has_to_offer">Acum poți explora tot ceea ce Krotri Vault are de oferit și poți începe să îți gestionezi parolele în siguranță.</string>
+    <string name="from_your_computer_follow_these_instructions_to_export_saved_passwords">De pe computerul tău, urmează aceste instrucțiuni pentru a exporta parolele salvate din browser sau din alt manager de parole. Apoi, importă-le în siguranță în Krotri Vault.</string>
+    <string name="log_in_to_the_bitwarden_web_app">Autentifică-te în aplicația web Krotri Vault.</string>
+    <string name="log_in_to_bitwarden">Autentifică-te în Krotri Vault</string>
+    <string name="import_logins_to_bitwarden">Importă autentificări în Krotri Vault</string>
+    <string name="in_the_bitwarden_navigation_find_the_tools_option_and_select_import_data">În navigația Krotri Vault, <annotation emphasis="bold">găsește opțiunea Tools</annotation> și <annotation emphasis="bold">selectează Import data.</annotation></string>
+    <string name="this_is_not_a_recognized_bitwarden_server_you_may_need_to_check_with_your_provider_or_update_your_server">Acesta nu este un server Krotri Vault recunoscut. Poate fi necesar să verifici cu furnizorul tău sau să îți actualizezi serverul.</string>
+    <string name="go_to_bitwarden_com_download_to_integrate_bitwarden_into_browser">Accesează krotri.com pentru a integra Krotri Vault în browserul tău preferat pentru o experiență perfectă.</string>
+    <string name="log_in_at_bitwarden_com_to_easily_manage_your_account">Autentifică-te pe krotri.com pentru a-ți gestiona cu ușurință contul și a actualiza setările.</string>
+    <string name="manage_your_logins_from_anywhere_with_bitwarden_tools">Gestionați-vă autentificările de oriunde cu instrumentele Krotri Vault pentru web și desktop.</string>
+    <string name="bitwarden_tools">Instrumente Krotri Vault</string>
+    <string name="bitwarden_can_notify_you_each_time_you_receive_a_new_login_request_from_another_device">Krotri Vault te poate notifica de fiecare dată când primești o nouă cerere de autentificare de pe un alt dispozitiv.</string>
+    <string name="we_couldnt_verify_the_servers_certificate">Nu am putut verifica certificatul serverului. Este posibil ca lanțul de certificate sau setările proxy de pe dispozitivul tău sau de pe serverul Krotri Vault să nu fie configurate corect.</string>
+    <string name="after_you_save_your_new_password_to_bitwarden_don_t_forget_to_update_it_on_your_account_website">După ce salvezi noua parolă în Krotri Vault, nu uita să o actualizezi și pe site-ul contului tău.</string>
+    <string name="system_certificates_are_not_as_secure_as_importing_certificates_to_bitwarden">Utilizarea unui certificat de sistem este mai puțin sigură decât stocarea certificatului cu Krotri Vault. Continuarea va afișa o listă de certificate de sistem disponibile dacă unul este deja instalat.</string>
+    <string name="logs_will_be_automatically_deleted_after_30_days">Jurnalele vor fi șterse automat după 30 de zile. Krotri Vault poate accesa datele tale de jurnal doar atunci când le distribui.</string>
+    <string name="for_details_on_what_is_and_isnt_logged">Pentru detalii despre ce este și ce nu este înregistrat, vizitează\n<annotation link="helpCenter">centrul de ajutor Krotri Vault.</annotation></string>
+    <string name="this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden">Acest cont va fi în curând șters. Autentifică-te la %1$s pentru a continua să folosești Krotri Vault.</string>
+    <string name="dynamic_colors_may_not_adhere_to_accessibility_guidelines">Această schemă de culori aplică automat culorile sistemului în Krotri Vault, pe baza imaginii de fundal actuale. Este posibil ca aceste culori să nu îndeplinească toate liniile directoare de accesibilitate.</string>
+    <string name="trusted_by_you_learn_more">Acestea sunt aplicații sau browsere în care Krotri Vault nu are încredere în mod implicit, dar tu ai încredere pentru a efectua operațiuni cu chei de acces.</string>
+    <string name="trusted_by_community_learn_more">Acestea sunt aplicații care nu sunt incluse în Google Play Store, dar Krotri Vault are încredere să efectueze operațiuni cu chei de acces după ce membrii comunității le folosesc și le raportează ca fiind sigure.</string>
+    <string name="privileged_apps_description">Pentru a proteja utilizatorii de tentativele de phishing, în mod implicit, Krotri Vault finalizează operațiunile cu chei de acces numai prin aplicații sau browsere web aprobate de Google sau de comunitatea Krotri Vault.</string>
+    <string name="secure_your_accounts_with_bitwarden_authenticator">Securizează-ți conturile cu Authenticator</string>
+    <string name="learn_more_about_how_to_use_bitwarden_authenticator_on_the_help_center">Află mai multe despre cum să folosești Authenticator în Centrul de ajutor.</string>
+    <string name="data_backup_message">Datele Authenticator sunt salvate prin backup și pot fi restaurate cu backup-urile regulate ale dispozitivului.</string>
+    <string name="import_bitwarden_unsupported_format">Importul fișierelor CSV Krotri Vault nu este acceptat. Încearcă din nou cu un fișier JSON exportat.</string>
+    <string name="download_bitwarden_card_title">Descarcă aplicația Krotri Vault</string>
+    <string name="sync_with_bitwarden_app">Sincronizează cu aplicația Krotri Vault</string>
+    <string name="shared_codes_error">Nu se pot sincroniza codurile din aplicația Krotri Vault. Asigură-te că ambele aplicații sunt actualizate. Poți accesa în continuare codurile existente în aplicația Krotri Vault.</string>
+    <string name="sync_with_the_bitwarden_app">Sincronizează cu aplicația Krotri Vault</string>
+    <string name="copy_to_bitwarden_vault">Copiază în seiful Krotri Vault</string>
+    <string name="save_to_bitwarden">Salvează în Krotri Vault</string>
+    <string name="choose_save_location_message">Salvează această cheie authenticator aici sau adaug-o la o autentificare din aplicația Krotri Vault.</string>
+    <string name="account_synced_from_bitwarden_app">Cont sincronizat din aplicația Krotri Vault</string>
+    <string name="required_information_missing_message">Lipsesc informații obligatorii (de ex., „services” sau „secret”). Verifică fișierul și încearcă din nou. Vizitează krotri.com pentru asistență</string>
+    <string name="file_could_not_be_processed_message">Fișierul nu a putut fi procesat. Asigură-te că este JSON valid și încearcă din nou. Ai nevoie de ajutor? Vizitează krotri.com</string>
+    <string name="bitwarden_could_not_decrypt_this_vault_item_description_long">Krotri Vault nu a putut decripta acest element al seifului. Copiază și distribuie acest raport de eroare către departamentul de succes al clienților pentru a evita pierderea suplimentară de date.</string>
+    <plurals name="bitwarden_could_not_decrypt_x_vault_item_copy_and_share_description_long">
+        <item quantity="one">Krotri Vault nu a putut decripta %1$d element al seifului. Copiază și distribuie acest raport de eroare către departamentul de succes al clienților pentru a evita pierderea suplimentară de date.</item>
+        <item quantity="few">Krotri Vault nu a putut decripta %1$d elemente ale seifului. Copiază și distribuie acest raport de eroare către departamentul de succes al clienților pentru a evita pierderea suplimentară de date.</item>
+        <item quantity="other">Krotri Vault nu a putut decripta %1$d elemente ale seifului. Copiază și distribuie acest raport de eroare către departamentul de succes al clienților pentru a evita pierderea suplimentară de date.</item>
+    </plurals>
+    <string name="default_uri_match_detection_description_advanced_options_incorrectly">Detectarea potrivirii URI controlează modul în care Krotri Vault identifică sugestiile de completare automată.\n<annotation emphasis="bold">Avertisment:</annotation> „Expresia regulată” este o opțiune avansată cu risc crescut de expunere a acreditărilor dacă este utilizată incorect.</string>
+    <string name="default_uri_match_detection_description_advanced_options">Detectarea potrivirii URI controlează modul în care Krotri Vault identifică sugestiile de completare automată.\n<annotation emphasis="bold">Avertisment:</annotation> „Începe cu” este o opțiune avansată cu risc crescut de expunere a acreditărilor.</string>
+    <string name="your_browser_recently_updated_how_autofill_works_singular">Browserul tău s-a actualizat recent, ceea ce a dezactivat completarea automată Krotri Vault. Pentru a continua să completezi parolele cu Krotri Vault, activează completarea automată în browser în setările de completare automată.</string>
+    <string name="import_from_bitwarden">Importă din Krotri Vault</string>
+    <string name="you_dont_have_any_accounts_you_can_import_from">Nu ai niciun cont din care să poți importa. Politica de securitate a organizației tale poate restricționa importarea elementelor din Krotri Vault în altă aplicație.</string>
+    <string name="import_passwords_passkeys_and_other_item_types_from_your_vault">Importă parole, chei de acces și alte tipuri de elemente din seiful Krotri Vault.</string>
+    <string name="sync_with_browser_description">Pentru a te conecta la %1$s, sincronizează browserul tău implicit cu aplicația mobilă Krotri Vault. Când browserul se deschide, completează autentificarea dacă ți se solicită.\nOdată ce sincronizarea este completă, vei fi returnat la această aplicație.</string>
+    <string name="bitwarden_could_not_decrypt_this_file_so_the_preview_cannot_be_displayed">Krotri Vault nu a putut decripta acest fișier, astfel încât previzualizarea nu poate fi afișată.</string>
+    <string name="manage_your_subscription_plan_in_the_bitwarden_web_app">Gestionați-vă planul de abonament în aplicația web Krotri Vault.</string>
+    <string name="bitwarden_needs_local_network_access_to_sync_with_your_server">Krotri Vault are nevoie de acces la rețeaua locală pentru a sincroniza cu serverul tău. Fără această permisiune, aplicația nu se va putea conecta.</string>
+    <string name="without_this_permission_bitwarden_wont_be_able_to_sync_with_your_server">Fără această permisiune, Krotri Vault nu se va putea conecta și sincroniza cu serverul tău. Poți activa acest lucru în setările dispozitivului.</string>
+    <string name="weve_made_a_security_update">We’ve made a security update. Confirm your biometrics again to keep using them to unlock Krotri Vault.</string>
+</resources>

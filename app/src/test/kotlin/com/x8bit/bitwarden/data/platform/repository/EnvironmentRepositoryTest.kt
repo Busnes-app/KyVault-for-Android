@@ -10,6 +10,7 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -48,7 +49,7 @@ class EnvironmentRepositoryTest {
     @Test
     fun `after initialize changes to the active user should update the environment if necessary`() {
         assertEquals(
-            Environment.Prod.Us,
+            KyBrandConfig.defaultEnvironment(),
             repository.environment,
         )
         assertEquals(
@@ -98,7 +99,7 @@ class EnvironmentRepositoryTest {
         // The repository exposes a non-null default value when the disk source is empty
         assertNull(fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
         assertEquals(
-            Environment.Prod.Us,
+            KyBrandConfig.defaultEnvironment(),
             repository.environment,
         )
 
@@ -112,7 +113,7 @@ class EnvironmentRepositoryTest {
         // Updating the disk source updates the repository
         fakeEnvironmentDiskSource.preAuthEnvironmentUrlData = null
         assertEquals(
-            Environment.Prod.Us,
+            KyBrandConfig.defaultEnvironment(),
             repository.environment,
         )
         fakeEnvironmentDiskSource.preAuthEnvironmentUrlData = environmentUrlDataJson
@@ -134,11 +135,11 @@ class EnvironmentRepositoryTest {
         repository.environmentStateFlow.test {
             // The initial values of the Flow and the property are in sync
             assertEquals(
-                Environment.Prod.Us,
+                KyBrandConfig.defaultEnvironment(),
                 repository.environment,
             )
             assertEquals(
-                Environment.Prod.Us,
+                KyBrandConfig.defaultEnvironment(),
                 awaitItem(),
             )
 

@@ -74,7 +74,7 @@ class LeaveOrganizationViewModelTest : BaseViewModelTest() {
             val event = awaitItem()
             assert(event is LeaveOrganizationEvent.LaunchUri)
             assertEquals(
-                "https://bitwarden.com/help/transfer-ownership/",
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig.helpUrl("https://bitwarden.com/help/transfer-ownership/"),
                 (event as LeaveOrganizationEvent.LaunchUri).uri,
             )
         }

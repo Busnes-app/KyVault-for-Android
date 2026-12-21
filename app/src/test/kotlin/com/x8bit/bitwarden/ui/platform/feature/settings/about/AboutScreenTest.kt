@@ -106,8 +106,13 @@ class AboutScreenTest : BitwardenComposeTest() {
     @Suppress("MaxLineLength")
     @Test
     fun `on bitwarden help center click should display confirmation dialog and confirm click should emit HelpCenterClick`() {
+        val label = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault help center"
+        } else {
+            "Bitwarden help center"
+        }
         composeTestRule.onNode(isDialog()).assertDoesNotExist()
-        composeTestRule.onNodeWithText("Bitwarden help center").performClick()
+        composeTestRule.onNodeWithText(label).performClick()
         composeTestRule.onNode(isDialog()).assertExists()
         composeTestRule
             .onAllNodesWithText("Continue")
@@ -138,8 +143,13 @@ class AboutScreenTest : BitwardenComposeTest() {
     @Suppress("MaxLineLength")
     @Test
     fun `on bitwarden web vault click should display confirmation dialog and confirm click should emit WebVaultClick`() {
+        val label = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault web app"
+        } else {
+            "Bitwarden web vault"
+        }
         composeTestRule.onNode(isDialog()).assertDoesNotExist()
-        composeTestRule.onNodeWithText("Bitwarden web vault").performClick()
+        composeTestRule.onNodeWithText(label).performClick()
         composeTestRule.onNode(isDialog()).assertExists()
         composeTestRule
             .onAllNodesWithText("Continue")
@@ -192,7 +202,11 @@ class AboutScreenTest : BitwardenComposeTest() {
     fun `on NavigateToFlightRecorderHelp should call launchUri on IntentManager`() {
         mutableEventFlow.tryEmit(AboutEvent.NavigateToFlightRecorderHelp)
         verify(exactly = 1) {
-            intentManager.launchUri("https://bitwarden.com/help/flight-recorder".toUri())
+            intentManager.launchUri(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/flight-recorder")
+                    .toUri(),
+            )
         }
     }
 
@@ -200,7 +214,11 @@ class AboutScreenTest : BitwardenComposeTest() {
     fun `on NavigateToHelpCenter should call launchUri on IntentManager`() {
         mutableEventFlow.tryEmit(AboutEvent.NavigateToHelpCenter)
         verify {
-            intentManager.launchUri("https://bitwarden.com/help".toUri())
+            intentManager.launchUri(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help")
+                    .toUri(),
+            )
         }
     }
 
@@ -208,7 +226,11 @@ class AboutScreenTest : BitwardenComposeTest() {
     fun `on NavigateToPrivacyPolicy should call launchUri on IntentManager`() {
         mutableEventFlow.tryEmit(AboutEvent.NavigateToPrivacyPolicy)
         verify {
-            intentManager.launchUri("https://bitwarden.com/privacy".toUri())
+            intentManager.launchUri(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .privacyPolicyUrl("https://bitwarden.com/privacy")
+                    .toUri(),
+            )
         }
     }
 
@@ -216,7 +238,21 @@ class AboutScreenTest : BitwardenComposeTest() {
     fun `on NavigateToLearnAboutOrganizations should call launchUri on IntentManager`() {
         mutableEventFlow.tryEmit(AboutEvent.NavigateToLearnAboutOrganizations)
         verify {
-            intentManager.launchUri("https://bitwarden.com/help/about-organizations".toUri())
+            intentManager.launchUri(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/about-organizations")
+                    .toUri(),
+            )
+        }
+    }
+
+    @Test
+    fun `on NavigateToSourceCode should call launchUri on IntentManager`() {
+        mutableEventFlow.tryEmit(AboutEvent.NavigateToSourceCode)
+        verify {
+            intentManager.launchUri(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig.SOURCE_CODE_URL.toUri(),
+            )
         }
     }
 

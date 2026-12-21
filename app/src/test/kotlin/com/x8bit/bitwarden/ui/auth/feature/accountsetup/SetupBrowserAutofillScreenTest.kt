@@ -75,7 +75,9 @@ class SetupBrowserAutofillScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(SetupBrowserAutofillEvent.NavigateToBrowserIntegrationsInfo)
         verify(exactly = 1) {
             intentManager.launchUri(
-                uri = "https://bitwarden.com/help/auto-fill-android/#browser-integrations/".toUri(),
+                uri = com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/auto-fill-android/#browser-integrations/")
+                    .toUri(),
             )
         }
     }

@@ -68,7 +68,7 @@ class SettingsLogManagerTest {
     fun `data should report every setting as disabled when nothing is enabled`() {
         assertEquals(
             """
-            === Bitwarden Settings ===
+            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Disabled
               Unlock with PIN: Disabled
@@ -134,7 +134,7 @@ class SettingsLogManagerTest {
 
         assertEquals(
             """
-            === Bitwarden Settings ===
+            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Enabled
               Unlock with PIN: Enabled
@@ -181,7 +181,7 @@ class SettingsLogManagerTest {
 
         assertEquals(
             """
-            === Bitwarden Settings ===
+            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Disabled
               Unlock with PIN: Enabled
@@ -221,7 +221,7 @@ class SettingsLogManagerTest {
 
         assertEquals(
             """
-            === Bitwarden Settings ===
+            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Disabled
               Unlock with PIN: Disabled
@@ -261,7 +261,7 @@ class SettingsLogManagerTest {
 
         assertEquals(
             """
-            === Bitwarden Settings ===
+            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Disabled
               Unlock with PIN: Disabled
@@ -314,7 +314,7 @@ class SettingsLogManagerTest {
 
         assertEquals(
             """
-            === Bitwarden Settings ===
+            ${com.x8bit.bitwarden.ky.branding.KyBrandConfig.settingsLogHeader()}
             Account Security:
               Unlock with Biometrics: Disabled
               Unlock with PIN: Disabled

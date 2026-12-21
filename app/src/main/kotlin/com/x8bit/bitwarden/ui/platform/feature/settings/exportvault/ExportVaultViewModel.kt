@@ -350,7 +350,7 @@ class ExportVaultViewModel @Inject constructor(
                     clock = clock,
                 )
                 val extension = state.exportFormat.fileExtension
-                val fileName = "bitwarden_export_$date.$extension"
+                val fileName = "${com.x8bit.bitwarden.ky.branding.KyBrandConfig.exportFilePrefix()}_$date.$extension"
 
                 mutableStateFlow.update {
                     it.copy(

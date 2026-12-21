@@ -151,7 +151,11 @@ class SendScreenTest : BitwardenComposeTest() {
     fun `on NavigateToAboutSend should call launchUri on intentManager`() {
         mutableEventFlow.tryEmit(SendEvent.NavigateToAboutSend)
         verify {
-            intentManager.launchUri("https://bitwarden.com/products/send".toUri())
+            intentManager.launchUri(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/products/send")
+                    .toUri(),
+            )
         }
     }
 

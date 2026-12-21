@@ -23,6 +23,7 @@ import com.x8bit.bitwarden.data.platform.datasource.disk.model.MutualTlsKeyHost
 import com.x8bit.bitwarden.data.platform.manager.CertificateManager
 import com.x8bit.bitwarden.data.platform.manager.model.ImportPrivateKeyResult
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.manager.keychain.model.PrivateKeyAliasSelectionResult
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -54,7 +55,11 @@ class EnvironmentViewModel @Inject constructor(
     initialState = savedStateHandle[KEY_STATE] ?: run {
         val environmentUrlData = when (val environment = environmentRepository.environment) {
             is Environment.Prod -> EnvironmentUrlDataJson(base = "")
-            is Environment.SelfHosted -> environment.environmentUrlData
+            is Environment.SelfHosted -> if (KyBrandConfig.isDefaultHostedEnvironment(environment)) {
+                EnvironmentUrlDataJson(base = "")
+            } else {
+                environment.environmentUrlData
+            }
         }
         val keyUri = environmentUrlData.keyUri?.toUri()
         val keyAlias = keyUri?.path?.trim('/').orEmpty()
@@ -460,7 +465,7 @@ data class EnvironmentState(
         get() = if (isRelease) {
             persistentListOf()
         } else {
-            Environment.DEFAULT_INTERNAL_ENVIRONMENTS.toImmutableList()
+            KyBrandConfig.debugAutocompleteEnvironments().toImmutableList()
         }
 
     val keyUri: String?

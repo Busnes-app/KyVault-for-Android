@@ -40,6 +40,7 @@ import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.x8bit.bitwarden.data.autofill.model.browser.BrowserPackage
 import com.x8bit.bitwarden.ui.platform.feature.settings.autofill.browser.BrowserAutofillSettingsCard
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.feature.settings.autofill.browser.model.BrowserAutofillSettingsOption
 import com.x8bit.bitwarden.ui.platform.manager.utils.startBrowserAutofillSettingsActivity
 import kotlinx.collections.immutable.persistentListOf
@@ -67,7 +68,9 @@ fun SetupBrowserAutofillScreen(
 
             SetupBrowserAutofillEvent.NavigateToBrowserIntegrationsInfo -> {
                 intentManager.launchUri(
-                    "https://bitwarden.com/help/auto-fill-android/#browser-integrations/".toUri(),
+                    KyBrandConfig
+                        .helpUrl("https://bitwarden.com/help/auto-fill-android/#browser-integrations/")
+                        .toUri(),
                 )
             }
         }

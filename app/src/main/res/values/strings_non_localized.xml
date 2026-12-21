@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Krotri Vault</string>
+    <string name="app_name" translatable="false">Ky Vault</string>
+    <string name="authenticator_bridge_permission_label" translatable="false">Bitwarden Bridge</string>
+    <string name="open_source_licenses_and_source_code" translatable="false">Open-source licenses &amp; source code</string>
+    <string name="open_source_licenses" translatable="false">Open-source licenses</string>
+    <string name="open_source_licenses_description_long" translatable="false">Based on Bitwarden\'s open-source Android app (GPL-3.0-only). View the source code and license notices on GitHub.</string>
 </resources>

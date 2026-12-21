@@ -251,7 +251,7 @@ class MigrateToMyItemsViewModelTest : BaseViewModelTest() {
         viewModel.eventFlow.test {
             viewModel.trySendAction(MigrateToMyItemsAction.HelpLinkClicked)
             assertEquals(
-                MigrateToMyItemsEvent.LaunchUri("https://bitwarden.com/help/transfer-ownership/"),
+                MigrateToMyItemsEvent.LaunchUri(com.x8bit.bitwarden.ky.branding.KyBrandConfig.helpUrl("https://bitwarden.com/help/transfer-ownership/")),
                 awaitItem(),
             )
         }

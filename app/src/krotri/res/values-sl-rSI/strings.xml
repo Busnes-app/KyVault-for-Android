@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_bitwarden_as_passkey_manager_description">V nastavitvah naprave nastavite Krotri Vault kot ponudnika varnostnih ključev.</string>
+    <string name="bitwarden_autofill_service">Krotri Vault storitev samodejnega izpolnjevanja obrazcev</string>
+    <string name="login_to_bitwarden">Prijava v Krotri Vault</string>
+    <string name="web_vault">Spletni trezor Krotri Vault</string>
+    <string name="bitwarden_autofill_service_alert2">Najlažji način za dodajanje novih prijav v vaš trezor je prek storitve Krotri Vault za samodejno izpolnjevanje. Več o uporabi storitve Krotri Vault za samodejno izpolnjevanje izveste tako, da odprete zaslon »Nastavitve«.</string>
+    <string name="self_hosted_environment_footer">Določite osnovni URL vaše namestitve Krotri Vault, ki gostuje na vaših lastnih strežnikih.</string>
+    <string name="autofill_service_description">Storitev Krotri Vault za samodejno izpolnjevanje uporablja Android Autofill Framework za pomoč pri izpolnjevanju prijavnih podatkov v drugih aplikacijah v vaši napravi.</string>
+    <string name="set_pin_description">Vaša PIN koda mora biti dolga vsaj 4 znake. Vaše nastavitve PIN kode bodo ponastavljene, če se ročno odjavite iz aplikacije Krotri Vault.</string>
+    <string name="default_uri_match_detection_description">Zaznavanje ujemanja URI-ja nadzoruje, kako Krotri Vault prepozna predloge za samodejno izpolnjevanje.</string>
+    <string name="autofill_tile_accessibility_required">Za uporabo ploščice za samodejno izpolnjevanje vklopite »Storitev dostopnosti za samodejno izpolnjevanje« v nastavitvah Krotri Vault.</string>
+    <string name="accessibility_disclosure_text">Krotri Vault uporablja storitev dostopnosti za iskanje prijavnih polj v aplikacijah in na spletnih straneh ter nato določi ustrezne ID-je polj za vnos uporabniškega imena in gesla, ko najde ujemanje za aplikacijo ali stran. Ne shranjujemo nobenih informacij, ki nam jih posreduje storitev, prav tako ne poskušamo nadzorovati nobenih elementov na zaslonu razen vnosa poverilnic v besedilna polja.</string>
+    <string name="accessibility_disclosure_start_up_text_1">To obvestilo je potrebno, preden Krotri Vault lahko ponudi samodejno izpolnjevanje na podlagi dostopnosti.</string>
+    <string name="accessibility_disclosure_start_up_text_2">Krotri Vault ponuja izbirno metodo samodejnega izpolnjevanja, ki uporablja Androidovo storitev dostopnosti za zaznavanje prijavnih polj. Če jo omogočite, bo Krotri Vault prepoznal ustrezna polja in izpolnil vaše poverilnice, ko najde ujemanje.</string>
+    <string name="new_to_bitwarden">Ste novi v Krotri Vault?</string>
+    <string name="approve_this_request_in_your_bitwarden_account_on_another_unlocked_device_or_in_the_web_app">Approve this request in your Krotri Vault account on another unlocked device or in the web app. Account access requests must be turned on in Settings.</string>
+    <string name="bitwarden_help_center">Krotri Vault Help Center</string>
+    <string name="passkey_management_explanation_long">Uporabite Krotri Vault za shranjevanje novih varnostnih ključev in prijavo z varnostnimi ključi, shranjenimi v vašem trezorju.</string>
+    <string name="autofill_services_explanation_long">Dovolite Krotri Vault, da uporabi vaše shranjene prijavne podatke za prijavo v druge aplikacije v vaši napravi.</string>
+    <string name="two_step_login_description_long">Naredite svoj račun varnejši z nastavitvijo dvostopenjske prijave v spletni aplikaciji Krotri Vault.</string>
+    <string name="change_master_password_description_long">Glavno geslo lahko spremenite v spletni aplikaciji Krotri Vault.</string>
+    <string name="learn_more_about_how_to_use_bitwarden_on_the_help_center">Več o uporabi Krotri Vault izveste v Centru za pomoč.</string>
+    <string name="privacy_policy_description_long">Oglejte si naš pravilnik o zasebnosti na krotri.com.</string>
+    <string name="explore_more_features_of_your_bitwarden_account_on_the_web_app">Raziščite več funkcij svojega računa Krotri Vault v spletni aplikaciji.</string>
+    <string name="learn_about_organizations_description_long">Krotri Vault vam omogoča, da predmete iz trezorja delite z drugimi prek organizacije. Več izveste na spletni strani krotri.com.</string>
+    <string name="your_passkey_will_be_saved_to_your_bitwarden_vault_for_x">Vaš varnostni ključ bo shranjen v vaš Krotri Vault trezor za %1$s</string>
+    <string name="your_password_will_be_saved_to_your_bitwarden_vault_for_x">Vaše geslo bo shranjeno v vaš Krotri Vault trezor za %1$s</string>
+    <string name="get_emails_from_bitwarden_for_announcements_advices_and_research_opportunities_unsubscribe_any_time">Prejemajte e-pošto od Krotri Vault z obvestili, nasveti in raziskovalnimi priložnostmi. Kadar koli se lahko <annotation link="unsubscribe">odjavite</annotation>.</string>
+    <string name="welcome_message_1">Shranjujte prijave, kartice in identitete v svoj varni trezor. Krotri Vault uporablja šifriranje z ničelnim znanjem in od konca do konca, da zaščiti tisto, kar vam je pomembno.</string>
+    <string name="welcome_message_4">Shranjujte neomejeno gesel na neomejenem številu naprav z mobilnimi, brskalniškimi in namiznimi aplikacijami Krotri Vault.</string>
+    <string name="bitwarden_cannot_recover_a_lost_or_forgotten_master_password">Krotri Vault ne more obnoviti izgubljenega ali pozabljenega glavnega gesla.</string>
+    <string name="bitwarden_cannot_reset_a_lost_or_forgotten_master_password">Krotri Vault ne more ponastaviti izgubljenega ali pozabljenega glavnega gesla.</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_singular">Uporabljate brskalnik, ki zahteva posebna dovoljenja, da Krotri Vault samodejno izpolni vaša gesla.</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_plural">Uporabljate brskalnike, ki zahtevajo posebna dovoljenja, da Krotri Vault samodejno izpolni vaša gesla.</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_singular">Uporabljate brskalnik, ki zahteva posebna dovoljenja, da Krotri Vault samodejno izpolni vaša gesla. Spodaj omogočite želeno integracijo samodejnega izpolnjevanja.</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_plural">Uporabljate brskalnike, ki zahtevajo posebna dovoljenja, da Krotri Vault samodejno izpolni vaša gesla. Za nadaljevanje omogočite samodejno izpolnjevanje za vse nameščene brskalnike.</string>
+    <string name="what_bitwarden_has_to_offer">Zdaj lahko raziščete vse, kar ponuja Krotri Vault, in začnete varno upravljati svoja gesla.</string>
+    <string name="from_your_computer_follow_these_instructions_to_export_saved_passwords">V računalniku sledite tem navodilom za izvoz shranjenih gesel iz brskalnika ali drugega upravitelja gesel. Nato jih varno uvozite v Krotri Vault.</string>
+    <string name="log_in_to_the_bitwarden_web_app">Prijavite se v spletno aplikacijo Krotri Vault.</string>
+    <string name="log_in_to_bitwarden">Prijava v Krotri Vault</string>
+    <string name="import_logins_to_bitwarden">Uvozi prijave v Krotri Vault</string>
+    <string name="in_the_bitwarden_navigation_find_the_tools_option_and_select_import_data">V navigaciji Krotri Vault <annotation emphasis="bold">poiščite možnost Orodja</annotation> in <annotation emphasis="bold">izberite Uvozi podatke.</annotation></string>
+    <string name="this_is_not_a_recognized_bitwarden_server_you_may_need_to_check_with_your_provider_or_update_your_server">To ni prepoznan strežnik Krotri Vault. Morda boste morali preveriti pri svojem ponudniku ali posodobiti strežnik.</string>
+    <string name="go_to_bitwarden_com_download_to_integrate_bitwarden_into_browser">Obiščite krotri.com, da vključite Krotri Vault v svoj najljubši brskalnik za brezhibno izkušnjo.</string>
+    <string name="log_in_at_bitwarden_com_to_easily_manage_your_account">Prijavite se na krotri.com za enostavno upravljanje računa in posodabljanje nastavitev.</string>
+    <string name="manage_your_logins_from_anywhere_with_bitwarden_tools">Upravljajte svoje prijave od koder koli z orodji Krotri Vault za splet in namizje.</string>
+    <string name="bitwarden_tools">Orodja Krotri Vault</string>
+    <string name="bitwarden_can_notify_you_each_time_you_receive_a_new_login_request_from_another_device">Krotri Vault vas lahko obvesti vsakič, ko prejmete novo zahtevo za prijavo z druge naprave.</string>
+    <string name="we_couldnt_verify_the_servers_certificate">Ni bilo mogoče preveriti potrdila strežnika. Veriga potrdil ali nastavitve posrednika na vaši napravi ali strežniku Krotri Vault morda niso pravilno nastavljene.</string>
+    <string name="after_you_save_your_new_password_to_bitwarden_don_t_forget_to_update_it_on_your_account_website">Ko shranite novo geslo v Krotri Vault, ne pozabite posodobiti tudi na spletni strani vašega računa.</string>
+    <string name="system_certificates_are_not_as_secure_as_importing_certificates_to_bitwarden">Uporaba sistemskega potrdila je manj varna kot shranjevanje potrdila z Krotri Vault. Če nadaljujete, se prikaže seznam razpoložljivih sistemskih potrdil, če je katero že nameščeno.</string>
+    <string name="logs_will_be_automatically_deleted_after_30_days">Dnevniki bodo samodejno izbrisani po 30 dneh. Krotri Vault lahko dostopa do vaših dnevniških podatkov samo, ko jih delite.</string>
+    <string name="for_details_on_what_is_and_isnt_logged">Za podrobnosti o tem, kaj se beleži in kaj ne, obiščite\n<annotation link="helpCenter">Krotri Vault center za pomoč.</annotation></string>
+    <string name="this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden">Ta račun bo kmalu izbrisan. Prijavite se na %1$s, če želite še naprej uporabljati Krotri Vault.</string>
+    <string name="dynamic_colors_may_not_adhere_to_accessibility_guidelines">Ta barvna shema samodejno uporabi sistemske barve za Krotri Vault na podlagi vaše trenutne ozadja. Te barve morda ne izpolnjujejo vseh smernic dostopnosti.</string>
+    <string name="trusted_by_you_learn_more">To so aplikacije ali brskalniki, ki jim Krotri Vault privzeto ne zaupa, vi pa jim zaupate za izvajanje operacij z varnostnimi ključi.</string>
+    <string name="trusted_by_community_learn_more">To so aplikacije, ki niso vključene v Google Play Store, vendar jim Krotri Vault zaupa za izvajanje operacij z varnostnimi ključi, potem ko so jih člani skupnosti uporabili in poročali, da so varne.</string>
+    <string name="privileged_apps_description">Za zaščito uporabnikov pred poskusi lažnega predstavljanja Krotri Vault privzeto izvaja operacije z varnostnimi ključi samo prek aplikacij ali spletnih brskalnikov, ki jim zaupata Google ali skupnost Krotri Vault.</string>
+    <string name="secure_your_accounts_with_bitwarden_authenticator">Zavarujte svoje račune z Authenticator</string>
+    <string name="learn_more_about_how_to_use_bitwarden_authenticator_on_the_help_center">Več o uporabi Authenticator izveste v Centru za pomoč.</string>
+    <string name="data_backup_message">Podatki Authenticator so varnostno kopirani in jih je mogoče obnoviti z rednimi varnostnimi kopijami naprave.</string>
+    <string name="import_bitwarden_unsupported_format">Uvoz datotek CSV Krotri Vault ni podprt. Poskusite znova z izvoženo datoteko JSON.</string>
+    <string name="download_bitwarden_card_title">Prenesite aplikacijo Krotri Vault</string>
+    <string name="sync_with_bitwarden_app">Sinhroniziraj z aplikacijo Krotri Vault</string>
+    <string name="shared_codes_error">Kod iz aplikacije Krotri Vault ni mogoče sinhronizirati. Prepričajte se, da sta obe aplikaciji posodobljeni. Do obstoječih kod lahko še vedno dostopate v aplikaciji Krotri Vault.</string>
+    <string name="sync_with_the_bitwarden_app">Sinhroniziraj z aplikacijo Krotri Vault</string>
+    <string name="copy_to_bitwarden_vault">Kopiraj v Krotri Vault trezor</string>
+    <string name="save_to_bitwarden">Shrani v Krotri Vault</string>
+    <string name="choose_save_location_message">Shranite ta ključ overovitelja tukaj ali ga dodajte prijavi v svoji aplikaciji Krotri Vault.</string>
+    <string name="account_synced_from_bitwarden_app">Račun sinhroniziran iz aplikacije Krotri Vault</string>
+    <string name="required_information_missing_message">Manjkajo obvezne informacije (npr. »services« ali »secret«). Preverite svojo datoteko in poskusite znova. Za podporo obiščite krotri.com</string>
+    <string name="file_could_not_be_processed_message">Datoteke ni bilo mogoče obdelati. Prepričajte se, da je veljaven JSON, in poskusite znova. Potrebujete pomoč? Obiščite krotri.com</string>
+    <string name="bitwarden_could_not_decrypt_this_vault_item_description_long">Krotri Vault ni mogel dešifrirati tega predmeta v trezorju. Kopirajte in delite to poročilo o napaki s podporo za stranke, da preprečite dodatno izgubo podatkov.</string>
+    <plurals name="bitwarden_could_not_decrypt_x_vault_item_copy_and_share_description_long">
+        <item quantity="one">Krotri Vault ni mogel dešifrirati %1$d predmeta v trezorju. Kopirajte in delite to poročilo o napaki s podporo za stranke, da preprečite dodatno izgubo podatkov.</item>
+        <item quantity="two">Krotri Vault ni mogel dešifrirati %1$d predmetov v trezorju. Kopirajte in delite to poročilo o napaki s podporo za stranke, da preprečite dodatno izgubo podatkov.</item>
+        <item quantity="few">Krotri Vault ni mogel dešifrirati %1$d predmetov v trezorju. Kopirajte in delite to poročilo o napaki s podporo za stranke, da preprečite dodatno izgubo podatkov.</item>
+        <item quantity="other">Krotri Vault ni mogel dešifrirati %1$d predmetov v trezorju. Kopirajte in delite to poročilo o napaki s podporo za stranke, da preprečite dodatno izgubo podatkov.</item>
+    </plurals>
+    <string name="default_uri_match_detection_description_advanced_options_incorrectly">Zaznavanje ujemanja URI-ja nadzoruje, kako Krotri Vault prepozna predloge za samodejno izpolnjevanje.\n<annotation emphasis="bold">Opozorilo:</annotation> »Regularni izraz« je napredna možnost s povečanim tveganjem razkritja poverilnic, če se uporablja nepravilno.</string>
+    <string name="default_uri_match_detection_description_advanced_options">Zaznavanje ujemanja URI-ja nadzoruje, kako Krotri Vault prepozna predloge za samodejno izpolnjevanje.\n<annotation emphasis="bold">Opozorilo:</annotation> »Se začne z« je napredna možnost s povečanim tveganjem razkritja poverilnic.</string>
+    <string name="your_browser_recently_updated_how_autofill_works_singular">Vaš brskalnik je bil nedavno posodobljen, kar je onemogočilo samodejno izpolnjevanje Krotri Vault. Če želite še naprej izpolnjevati gesla z Krotri Vault, omogočite samodejno izpolnjevanje v brskalniku v nastavitvah samodejnega izpolnjevanja.</string>
+    <string name="import_from_bitwarden">Uvozi iz Krotri Vault</string>
+    <string name="you_dont_have_any_accounts_you_can_import_from">Nimate nobenih računov, iz katerih bi lahko uvozili. Varnostni pravilnik vaše organizacije lahko omejuje uvoz predmetov iz Krotri Vault v drugo aplikacijo.</string>
+    <string name="import_passwords_passkeys_and_other_item_types_from_your_vault">Uvozite gesla, varnostne ključe in druge vrste predmetov iz svojega Krotri Vault trezorja.</string>
+    <string name="sync_with_browser_description">Za povezavo z %1$s sinhronizirajte svoj privzeti brskalnik z mobilno aplikacijo Krotri Vault. Ko se brskalnik odpre, dokončajte prijavo, če ste pozvani.\nKo je sinhronizacija končana, se boste vrnili v to aplikacijo.</string>
+    <string name="bitwarden_could_not_decrypt_this_file_so_the_preview_cannot_be_displayed">Krotri Vault te datoteke ni mogel dešifrirati, zato predogleda ni mogoče prikazati.</string>
+    <string name="manage_your_subscription_plan_in_the_bitwarden_web_app">Upravljajte svoj naročniški paket v spletni aplikaciji Krotri Vault.</string>
+    <string name="bitwarden_needs_local_network_access_to_sync_with_your_server">Krotri Vault potrebuje dostop do lokalnega omrežja za sinhronizacijo s strežnikom. Brez tega dovoljenja se aplikacija ne bo mogla povezati.</string>
+    <string name="without_this_permission_bitwarden_wont_be_able_to_sync_with_your_server">Brez tega dovoljenja se Krotri Vault ne bo mogel povezati in sinhronizirati s strežnikom. To lahko omogočite v nastavitvah naprave.</string>
+    <string name="weve_made_a_security_update">Izvedli smo varnostno posodobitev. Ponovno potrdi svoje biometrične podatke, da jih boš lahko še naprej uporabljal/a za odklepanje Krotri Vault.</string>
+</resources>

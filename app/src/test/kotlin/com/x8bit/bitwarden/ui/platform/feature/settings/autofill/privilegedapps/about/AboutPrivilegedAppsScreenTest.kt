@@ -33,11 +33,14 @@ class AboutPrivilegedAppsScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `content is displayed correctly`() {
+        val isKrotri = com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand
+        val brandName = if (isKrotri) "Krotri Vault" else "Bitwarden"
+        val communityName = if (isKrotri) "Krotri community" else "Bitwarden community"
         composeTestRule
             .onNodeWithText(
-                "To protect users from phishing attempts, by default, Bitwarden only completes " +
+                "To protect users from phishing attempts, by default, $brandName only completes " +
                     "passkey operations through applications or web browsers trusted by Google " +
-                    "or the Bitwarden community.",
+                    "or the $communityName.",
             )
             .assertIsDisplayed()
 
@@ -47,7 +50,7 @@ class AboutPrivilegedAppsScreenTest : BitwardenComposeTest() {
 
         composeTestRule
             .onNodeWithText(
-                "These are applications or browsers that Bitwarden does not trust by default, " +
+                "These are applications or browsers that $brandName does not trust by default, " +
                     "but you trust to perform passkey operations.",
             )
             .assertIsDisplayed()
@@ -58,7 +61,7 @@ class AboutPrivilegedAppsScreenTest : BitwardenComposeTest() {
 
         composeTestRule
             .onNodeWithText(
-                "These are applications not included in the Google Play Store, but Bitwarden " +
+                "These are applications not included in the Google Play Store, but $brandName " +
                     "trusts to perform passkey operations after community members use and report " +
                     "them as safe.",
             )

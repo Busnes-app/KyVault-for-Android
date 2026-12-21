@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_bitwarden_as_passkey_manager_description">於裝置設定將 Krotri Vault 設為您的密鑰提供者</string>
+    <string name="bitwarden_autofill_service">Krotri Vault 自動填入服務</string>
+    <string name="login_to_bitwarden">登入 Krotri Vault</string>
+    <string name="web_vault">Krotri Vault 網頁版密碼庫</string>
+    <string name="bitwarden_autofill_service_alert2">Krotri Vault 自動填入服務是新增登入資料的最簡單方法。請至「設定」頁面深入了解使用 Krotri Vault 自動填入服務的方法 。</string>
+    <string name="self_hosted_environment_footer">指定您內部部署的 Krotri Vault 安裝之基礎 URL。</string>
+    <string name="autofill_service_description">Krotri Vault 自動填入服務使用 Android 自動填入框架來協助您將登入資訊填入至您裝置上的其他應用程式中。</string>
+    <string name="set_pin_description">設定您用來解鎖 Krotri Vault 的 PIN 碼。您的 PIN 設定將在您完全結束本應用程式時被重設。</string>
+    <string name="default_uri_match_detection_description">URI 匹配偵測控制是 Krotri Vault 用來識別自動填入建議的方式。</string>
+    <string name="autofill_tile_accessibility_required">請到 Krotri Vault 設定中開啟「自動填入無障礙服務」以使用自動填入功能。</string>
+    <string name="accessibility_disclosure_text">Krotri Vault 使用無障礙服務搜寻應用程式和網站中的登入欄位，然後建立適當的欄位 ID，以便在找到應用程式或網站的匹配項目時輸入用戶名和密碼。 我們不會存儲此服務提供給我們的任何資訊，也不會試圖控制憑證文字輸入以外的任何荧幕元素。</string>
+    <string name="accessibility_disclosure_start_up_text_1">在 Krotri Vault 提供以無障礙功能為基礎的自動填入前，必須先顯示此通知。</string>
+    <string name="accessibility_disclosure_start_up_text_2">Krotri Vault 提供一種選用的自動填入方式，透過 Android 的無障礙服務偵測登入欄位。啟用後，Krotri Vault 會辨識適當的欄位，並在找到相符項目時填入您的登入資料。</string>
+    <string name="new_to_bitwarden">第一次使用 Krotri Vault？</string>
+    <string name="approve_this_request_in_your_bitwarden_account_on_another_unlocked_device_or_in_the_web_app">Approve this request in your Krotri Vault account on another unlocked device or in the web app. Account access requests must be turned on in Settings.</string>
+    <string name="bitwarden_help_center">Krotri Vault 幫助中心</string>
+    <string name="passkey_management_explanation_long">使用 Krotri Vault 來在您的密碼庫中儲存新的密碼金鑰或使用密碼金鑰來登入。</string>
+    <string name="two_step_login_description_long">在 Krotri Vault Web 應用程式中設定兩步驟登入，讓您的帳戶更加安全。</string>
+    <string name="change_master_password_description_long">您可以在 Krotri Vault Web 應用程式上變更主密碼。</string>
+    <string name="learn_more_about_how_to_use_bitwarden_on_the_help_center">在幫助中心了解有關如何使用 Krotri Vault 的更多資訊。</string>
+    <string name="privacy_policy_description_long">在 krotri.com 上查看我們的隱私權政策。</string>
+    <string name="explore_more_features_of_your_bitwarden_account_on_the_web_app">在 Web 應用程式上探索 Krotri Vault 帳戶的更多功能。</string>
+    <string name="learn_about_organizations_description_long">Krotri Vault 可讓您透過組織與其他人共用您的密碼庫項目。請造訪 krotri.com 網站以了解更多資訊。</string>
+    <string name="your_passkey_will_be_saved_to_your_bitwarden_vault_for_x">您的密碼金鑰已經儲存在您的 %1$s Krotri Vault 密碼庫</string>
+    <string name="your_password_will_be_saved_to_your_bitwarden_vault_for_x">您的密碼已經儲存在您的 %1$s Krotri Vault 密碼庫</string>
+    <string name="get_emails_from_bitwarden_for_announcements_advices_and_research_opportunities_unsubscribe_any_time">獲得來自 Krotri Vault 的公告、建議及研究資訊電子郵件。可以在任何時間<annotation link="unsubscribe">取消訂閱</annotation>。</string>
+    <string name="welcome_message_1">儲存登入資訊、信用卡和數位身分到您的安全密碼庫。Krotri Vault 使用零知識、端對端的加密來保護您的重要資訊。</string>
+    <string name="welcome_message_4">使用 Krotri Vault 行動應用程式、瀏覽器及桌面應用程式在無限制的裝置來儲存無上限的密碼。</string>
+    <string name="bitwarden_cannot_recover_a_lost_or_forgotten_master_password">Krotri Vault 無法為您恢復遺失或忘記的主密碼。</string>
+    <string name="bitwarden_cannot_reset_a_lost_or_forgotten_master_password">Krotri Vault 無法重設遺失或忘記的主密碼。</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_plural">您正在使用的瀏覽器需要授予 Krotri Vault 特殊權限，才能自動填入您的密碼。</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_singular">您正在使用的瀏覽器需要授予 Krotri Vault 特殊權限，才能自動填入您的密碼。請在下方啟用您偏好的自動填入整合功能。</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_plural">您正在使用的瀏覽器需要授予 Krotri Vault 特殊權限，才能自動填入您的密碼。請啟用所有已安裝瀏覽器的自動填入功能以繼續。</string>
+    <string name="what_bitwarden_has_to_offer">您現在可以瀏覽所有 Krotri Vault 所提供的功能並開始安全管理您的密碼。</string>
+    <string name="from_your_computer_follow_these_instructions_to_export_saved_passwords">使用您的電腦，依照下面的步驟來從您的瀏覽器或其它密碼管理器匯出已儲存的密碼。然後，安全的匯入到 Krotri Vault。</string>
+    <string name="log_in_to_the_bitwarden_web_app">登入到 Krotri Vault 網頁應用程式。</string>
+    <string name="log_in_to_bitwarden">登入 Krotri Vault</string>
+    <string name="import_logins_to_bitwarden">匯入登入資訊到 Krotri Vault</string>
+    <string name="in_the_bitwarden_navigation_find_the_tools_option_and_select_import_data">在 Krotri Vault 選單中，<annotation emphasis="bold">找到工具選項</annotation>並<annotation emphasis="bold">選擇匯入資料</annotation>。</string>
+    <string name="this_is_not_a_recognized_bitwarden_server_you_may_need_to_check_with_your_provider_or_update_your_server">這不是一個 Krotri Vault 伺服器。您可能需要聯繫您的提供商或更新您的伺服器。</string>
+    <string name="go_to_bitwarden_com_download_to_integrate_bitwarden_into_browser">瀏覽到 krotri.com 來結合 Krotri Vault 到您最愛的瀏覽器提供最好的體驗。</string>
+    <string name="log_in_at_bitwarden_com_to_easily_manage_your_account">登入到 krotri.com 來輕易管理您的帳號及更新偏好設定。</string>
+    <string name="manage_your_logins_from_anywhere_with_bitwarden_tools">在任何地方使用 Krotri Vault 網頁或桌面應用程式來管理您的登入資訊。</string>
+    <string name="bitwarden_tools">Krotri Vault 工具</string>
+    <string name="bitwarden_can_notify_you_each_time_you_receive_a_new_login_request_from_another_device">Krotri Vault 可以在您透過其它裝置收到新登入要求時通知您。</string>
+    <string name="we_couldnt_verify_the_servers_certificate">我們無法驗證伺服器的數位憑證。您裝置上的憑證鍊或代理伺服器設定或您的 Krotri Vault 伺服器可能未正確設定。</string>
+    <string name="after_you_save_your_new_password_to_bitwarden_don_t_forget_to_update_it_on_your_account_website">將新密碼儲存到 Krotri Vault 後，別忘了在您的帳號網站上更新它。</string>
+    <string name="system_certificates_are_not_as_secure_as_importing_certificates_to_bitwarden">使用系統憑證的安全性低於將憑證儲存在 Krotri Vault 中。繼續操作將顯示可用的系統憑證清單（若已安裝憑證）。</string>
+    <string name="logs_will_be_automatically_deleted_after_30_days">日誌會在 30 天後自動刪除。Krotri Vault 只有在您分享時才能存取您的日誌資料。</string>
+    <string name="for_details_on_what_is_and_isnt_logged">如需了解哪些內容會被記錄、哪些不會，請前往\n<annotation link="helpCenter">Krotri Vault 說明中心。</annotation></string>
+    <string name="this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden">此帳號即將被刪除。請前往 %1$s 登入以繼續使用 Krotri Vault。</string>
+    <string name="dynamic_colors_may_not_adhere_to_accessibility_guidelines">此配色方案會依據您目前的桌布，自動將系統色彩套用至 Krotri Vault。這些色彩可能不符合所有無障礙準則。</string>
+    <string name="trusted_by_you_learn_more">這些是 Krotri Vault 預設不信任、但您信任可執行通行金鑰操作的應用程式或瀏覽器。</string>
+    <string name="trusted_by_community_learn_more">這些是未收錄於 Google Play 商店的應用程式，但在社群成員使用並回報為安全後，Krotri Vault 會信任其執行通行金鑰操作。</string>
+    <string name="privileged_apps_description">為了保護使用者免於釣魚攻擊，Krotri Vault 預設僅透過 Google 或 Krotri Vault 社群信任的應用程式或網頁瀏覽器執行通行金鑰操作。</string>
+    <string name="secure_your_accounts_with_bitwarden_authenticator">使用 Krotri Vault 驗證器保護您的帳戶</string>
+    <string name="learn_more_about_how_to_use_bitwarden_authenticator_on_the_help_center">在說明中心了解有關如何使用 Krotri Vault Authenticato的更多資訊。</string>
+    <string name="data_backup_message">Krotri Vault 驗證器資料已備份，可透過您定期排程的裝置備份進行還原。</string>
+    <string name="import_bitwarden_unsupported_format">不支援匯入 Krotri Vault 的 CSV 檔案。請改用匯出的 JSON 檔案再試一次。</string>
+    <string name="download_bitwarden_card_title">下載 Krotri Vault 應用程式</string>
+    <string name="sync_with_bitwarden_app">與 Krotri Vault 應用程式同步</string>
+    <string name="shared_codes_error">無法從 Krotri Vault 應用程式同步驗證碼。請確保兩個應用程式皆為最新版本。您仍可在 Krotri Vault 應用程式中存取現有的驗證碼。</string>
+    <string name="sync_with_the_bitwarden_app">與 Krotri Vault 應用程式同步</string>
+    <string name="copy_to_bitwarden_vault">複製到 Krotri Vault 密碼庫</string>
+    <string name="save_to_bitwarden">已儲存至 Krotri Vault</string>
+    <string name="choose_save_location_message">將此驗證器金鑰儲存在此，或將其新增至您 Krotri Vault 應用程式中的登入項目。</string>
+    <string name="account_synced_from_bitwarden_app">從 Krotri Vault 應用程式同步的帳戶</string>
+    <string name="required_information_missing_message">缺少必要資訊（例如「服務」或「密鑰」）。請檢查您的檔案後再試一次。如需支援，請造訪 krotri.com</string>
+    <string name="file_could_not_be_processed_message">無法處理檔案。請確認其為有效的 JSON 後再試一次。需要協助？請造訪 krotri.com</string>
+    <string name="bitwarden_could_not_decrypt_this_vault_item_description_long">Krotri Vault 無法解密此保險庫項目。請複製並將此錯誤報告提供給客服團隊，以避免進一步的資料遺失。</string>
+    <plurals name="bitwarden_could_not_decrypt_x_vault_item_copy_and_share_description_long">
+        <item quantity="other">Krotri Vault 無法解密 %1$d 個保險庫項目。請複製並將此錯誤報告提供給客服團隊，以避免進一步的資料遺失。</item>
+    </plurals>
+    <string name="default_uri_match_detection_description_advanced_options_incorrectly">URI 比對偵測可控制 Krotri Vault 如何識別自動填入建議。\n<annotation emphasis="bold">警告：</annotation>「正規表示式」為進階選項，若使用不當，可能增加憑證外洩的風險。</string>
+    <string name="default_uri_match_detection_description_advanced_options">URI 比對偵測可控制 Krotri Vault 如何識別自動填入建議。\n<annotation emphasis="bold">警告：</annotation>「開頭符合」為進階選項，可能增加憑證外洩的風險。</string>
+    <string name="your_browser_recently_updated_how_autofill_works_singular">您的瀏覽器最近更新，已停用 Krotri Vault 的自動填入功能。若要繼續使用 Krotri Vault 自動填入密碼，請在自動填入設定中啟用瀏覽器自動填入。</string>
+    <string name="import_from_bitwarden">從 Krotri Vault 匯入</string>
+    <string name="you_dont_have_any_accounts_you_can_import_from">您沒有可供匯入的帳戶。您組織的安全性政策可能限制從 Krotri Vault 匯入項目至其他應用程式。</string>
+    <string name="import_passwords_passkeys_and_other_item_types_from_your_vault">從您的 Krotri Vault 密碼庫匯入密碼、通行金鑰及其他項目類型。</string>
+    <string name="sync_with_browser_description">若要連線至 %1$s，請將您的預設瀏覽器與 Krotri Vault 行動應用程式同步。瀏覽器開啟後，如有提示請完成登入。\n同步完成後，您將返回此應用程式。</string>
+    <string name="bitwarden_could_not_decrypt_this_file_so_the_preview_cannot_be_displayed">Krotri Vault 無法解密此檔案，因此無法顯示預覽。</string>
+    <string name="manage_your_subscription_plan_in_the_bitwarden_web_app">請在 Krotri Vault 網頁版中管理您的訂閱方案。</string>
+    <string name="bitwarden_needs_local_network_access_to_sync_with_your_server">Krotri Vault 需要本機網路存取權限才能與您的伺服器同步。若未授予此權限，應用程式將無法連線。</string>
+    <string name="without_this_permission_bitwarden_wont_be_able_to_sync_with_your_server">若未授予此權限，Krotri Vault 將無法連線並與您的伺服器同步。您可以在裝置設定中啟用此權限。</string>
+    <string name="weve_made_a_security_update">我們已進行安全性更新。請再次確認您的生物辨識，以繼續用它解鎖 Krotri Vault。</string>
+</resources>

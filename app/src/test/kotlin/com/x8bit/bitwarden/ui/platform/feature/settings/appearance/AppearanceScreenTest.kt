@@ -196,7 +196,11 @@ class AppearanceScreenTest : BitwardenComposeTest() {
     fun `on NavigateToWebsiteIconsHelp should call launchUri`() {
         mutableEventFlow.tryEmit(AppearanceEvent.NavigateToWebsiteIconsHelp)
         verify {
-            intentManager.launchUri("https://bitwarden.com/help/website-icons/".toUri())
+            intentManager.launchUri(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/website-icons/")
+                    .toUri(),
+            )
         }
     }
 

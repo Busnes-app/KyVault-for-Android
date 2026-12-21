@@ -3,9 +3,9 @@ package com.x8bit.bitwarden.data.platform.repository
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.toEnvironmentUrls
-import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.EnvironmentDiskSource
+import com.x8bit.bitwarden.ky.branding.toAppEnvironmentOrDefault
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,14 +30,14 @@ class EnvironmentRepositoryImpl(
     override var environment: Environment
         get() = environmentDiskSource
             .preAuthEnvironmentUrlData
-            .toEnvironmentUrlsOrDefault()
+            .toAppEnvironmentOrDefault()
         set(value) {
             environmentDiskSource.preAuthEnvironmentUrlData = value.environmentUrlData
         }
 
     override val environmentStateFlow: StateFlow<Environment> = environmentDiskSource
         .preAuthEnvironmentUrlDataFlow
-        .map { it.toEnvironmentUrlsOrDefault() }
+        .map { it.toAppEnvironmentOrDefault() }
         .onEach { Timber.d("Current environment: ${it.type}") }
         .stateIn(
             scope = scope,

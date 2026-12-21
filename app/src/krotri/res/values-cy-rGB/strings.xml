@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_bitwarden_as_passkey_manager_description">Gosod Krotri Vault fel darparwr passkey yn gosodiadau dyfais.</string>
+    <string name="bitwarden_autofill_service">Gwasanaeth llenwi awtomatig Krotri Vault</string>
+    <string name="login_to_bitwarden">Mewngofnodi i Krotri Vault</string>
+    <string name="web_vault">Cell we Krotri Vault</string>
+    <string name="bitwarden_autofill_service_alert2">Y ffordd hawsaf i ychwanegu mewngofnodiadau newydd i\'ch cwpwrdd yw o Wasanaeth Llenwi Awtomatig Krotri Vault. Dysgwch fwy am ddefnyddio Gwasanaeth Llenwi Awtomatig Krotri Vault trwy lywio i\'r sgrin “Settings”.</string>
+    <string name="self_hosted_environment_footer">Nodwch URL sylfaenol eich gosodiad Krotri Vault a gynhelir ar eich safle.</string>
+    <string name="autofill_service_description">Mae gwasanaeth llenwi awtomatig Krotri Vault yn defnyddio Fframwaith Llenwi Awtomatig Android i gynorthwyo i lenwi gwybodaeth mewngofnodi i apiau eraill ar eich dyfais.</string>
+    <string name="set_pin_description">Rhaid i\'ch PIN fod o leiaf 4 nod. Bydd eich gosodiadau PIN yn cael eu hailosod os byddwch yn allgofnodi â llaw o ap Krotri Vault.</string>
+    <string name="default_uri_match_detection_description">Mae canfod cyfateb URI yn rheoli sut mae Krotri Vault yn nodi awgrymiadau llenwi awtomatig.</string>
+    <string name="autofill_tile_accessibility_required">Trowch “Gwasanaeth Hygyrchedd Llenwi Awtomatig” ymlaen o Gosodiadau Krotri Vault i ddefnyddio teils Llenwi Awtomatig.</string>
+    <string name="accessibility_disclosure_text">Mae Krotri Vault yn defnyddio\'r Gwasanaeth Hygyrchedd i chwilio am feysydd mewngofnodi mewn apiau a gwefannau, yna sefydlu\'r IDau maes priodol ar gyfer rhoi enw defnyddiwr a chyfrinair pan ddarganfyddir cyfatebiaeth i\'r ap neu\'r safle. Nid ydym yn storio unrhyw un o\'r wybodaeth a gyflwynir inni gan y gwasanaeth, ac nid ydym yn gwneud unrhyw ymgais i reoli unrhyw elfennau ar y sgrin y tu hwnt i fewnbynnu tystlythyrau.</string>
+    <string name="accessibility_disclosure_start_up_text_1">Mae\'r hysbysiad hwn yn ofynnol cyn y gall Krotri Vault gynnig llenwi awtomatig sy\'n seiliedig ar hygyrchedd.</string>
+    <string name="accessibility_disclosure_start_up_text_2">Mae Krotri Vault yn cynnig dull llenwi awtomatig dewisol sy\'n defnyddio Gwasanaeth Hygyrchedd Android i ganfod meysydd mewngofnodi. Os byddwch yn ei alluogi, bydd Krotri Vault yn nodi\'r meysydd priodol ac yn llenwi\'ch tystlythyrau pan ganfyddir cyfatebiaeth.</string>
+    <string name="new_to_bitwarden">Newydd i Krotri Vault?</string>
+    <string name="approve_this_request_in_your_bitwarden_account_on_another_unlocked_device_or_in_the_web_app">Approve this request in your Krotri Vault account on another unlocked device or in the web app. Account access requests must be turned on in Settings.</string>
+    <string name="bitwarden_help_center">Krotri Vault Help Center</string>
+    <string name="passkey_management_explanation_long">Defnyddiwch Krotri Vault i gadw passkeys newydd a mewngofnodi gyda passkeys sydd wedi\'u storio yn eich cwpwrdd.</string>
+    <string name="autofill_services_explanation_long">Caniatáu i Krotri Vault ddefnyddio\'ch gwybodaeth mewngofnodi wedi\'i chadw i fewngofnodi i apiau eraill ar eich dyfais.</string>
+    <string name="two_step_login_description_long">Gallwch wneud eich cyfrif yn fwy diogel drwy alluogi mewngofnodi dau gam yn ap gwe Krotri Vault.</string>
+    <string name="change_master_password_description_long">Gallwch newid eich cyfrinair meistr ar ap gwe Krotri Vault.</string>
+    <string name="learn_more_about_how_to_use_bitwarden_on_the_help_center">Dysgwch fwy am sut i ddefnyddio Krotri Vault ar y Ganolfan Gymorth.</string>
+    <string name="privacy_policy_description_long">Edrychwch ar ein polisi preifatrwydd ar krotri.com.</string>
+    <string name="explore_more_features_of_your_bitwarden_account_on_the_web_app">Archwiliwch fwy o nodweddion eich cyfrif Krotri Vault ar y cymhwysiad gwe.</string>
+    <string name="learn_about_organizations_description_long">Mae Krotri Vault yn caniatáu i chi rannu eich eitemau cwpwrdd ag eraill trwy ddefnyddio sefydliad. Dysgwch fwy ar wefan krotri.com.</string>
+    <string name="your_passkey_will_be_saved_to_your_bitwarden_vault_for_x">Bydd eich passkey yn cael ei gadw i\'ch cwpwrdd Krotri Vault ar gyfer %1$s</string>
+    <string name="your_password_will_be_saved_to_your_bitwarden_vault_for_x">Bydd eich cyfrinair yn cael ei gadw i\'ch cwpwrdd Krotri Vault ar gyfer %1$s</string>
+    <string name="get_emails_from_bitwarden_for_announcements_advices_and_research_opportunities_unsubscribe_any_time">Cewch e-byst gan Krotri Vault am gyhoeddiadau, cyngor, a chyfleoedd ymchwil. <annotation link="unsubscribe">Dadgofrestru</annotation> unrhyw bryd.</string>
+    <string name="welcome_message_1">Cadwch fewngofnodiadau, cardiau, a hunaniaethau i\'ch cwpwrdd diogel. Mae Krotri Vault yn defnyddio amgryptio di-gwybodaeth, pen-i-ben i ddiogelu\'r hyn sy\'n bwysig i chi.</string>
+    <string name="welcome_message_4">Cadwch gyfrineiriau diderfyn ar draws dyfeisiau diderfyn gyda Krotri Vault symudol, porwr, ac apiau bwrdd gwaith.</string>
+    <string name="bitwarden_cannot_recover_a_lost_or_forgotten_master_password">Ni all Krotri Vault adfer prif gyfrinair sydd ar goll neu wedi\'i anghofio.</string>
+    <string name="bitwarden_cannot_reset_a_lost_or_forgotten_master_password">Ni all Krotri Vault ailosod cyfrinair meistr coll neu anghofiedig.</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_singular">Rydych chi\'n defnyddio porwr sy\'n gofyn am ganiatadau arbennig i Krotri Vault lenwi\'ch cyfrineiriau yn awtomatig.</string>
+    <string name="browser_requires_special_permissions_for_bitwarden_plural">Rydych chi\'n defnyddio porwyr sy\'n gofyn am ganiatadau arbennig i Krotri Vault lenwi\'ch cyfrineiriau yn awtomatig.</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_singular">Rydych chi\'n defnyddio porwr sy\'n gofyn am ganiatadau arbennig i Krotri Vault lenwi\'ch cyfrineiriau yn awtomatig. Galluogwch eich integreiddio llenwi awtomatig dewisol isod.</string>
+    <string name="youre_using_a_browser_that_requires_special_permissions_plural">Rydych chi\'n defnyddio porwyr sy\'n gofyn am ganiatadau arbennig i Krotri Vault lenwi\'ch cyfrineiriau yn awtomatig. Galluogwch lenwi awtomatig ar gyfer eich holl borwyr sydd wedi\'u gosod i barhau.</string>
+    <string name="what_bitwarden_has_to_offer">Gallwch nawr archwilio popeth sydd gan Krotri Vault i\'w gynnig a dechrau rheoli\'ch cyfrineiriau yn ddiogel.</string>
+    <string name="from_your_computer_follow_these_instructions_to_export_saved_passwords">O\'ch cyfrifiadur, dilynwch y cyfarwyddiadau hyn i allforio cyfrineiriau wedi\'u cadw o\'ch porwr neu reolwr cyfrineiriau arall. Yna, mewnforiwch nhw\'n ddiogel i Krotri Vault.</string>
+    <string name="log_in_to_the_bitwarden_web_app">Mewngofnodwch i ap gwe Krotri Vault.</string>
+    <string name="log_in_to_bitwarden">Mewngofnodi i Krotri Vault</string>
+    <string name="import_logins_to_bitwarden">Mewnforio mewngofnodiadau i Krotri Vault</string>
+    <string name="in_the_bitwarden_navigation_find_the_tools_option_and_select_import_data">Yn llywio Krotri Vault, <annotation emphasis="bold">dewch o hyd i\'r opsiwn Offer</annotation> a <annotation emphasis="bold">dewiswch Mewnforio data.</annotation></string>
+    <string name="this_is_not_a_recognized_bitwarden_server_you_may_need_to_check_with_your_provider_or_update_your_server">Nid yw hwn yn weinydd Krotri Vault adnabyddus. Efallai y bydd angen i chi wirio gyda\'ch darparwr neu ddiweddaru\'ch gweinydd.</string>
+    <string name="go_to_bitwarden_com_download_to_integrate_bitwarden_into_browser">Ewch i krotri.com i integreiddio Krotri Vault i\'ch porwr ffafriol am brofiad di-dor.</string>
+    <string name="log_in_at_bitwarden_com_to_easily_manage_your_account">Mewngofnodwch yn krotri.com i reoli\'ch cyfrif yn hawdd a diweddaru gosodiadau.</string>
+    <string name="manage_your_logins_from_anywhere_with_bitwarden_tools">Rheolwch eich mewngofnodiadau o unrhyw le gydag offer Krotri Vault ar gyfer gwe a bwrdd gwaith.</string>
+    <string name="bitwarden_tools">Offer Krotri Vault</string>
+    <string name="bitwarden_can_notify_you_each_time_you_receive_a_new_login_request_from_another_device">Gall Krotri Vault hysbysu chi bob tro y byddwch yn derbyn cais mewngofnodi newydd o ddyfais arall.</string>
+    <string name="we_couldnt_verify_the_servers_certificate">Ni allem wirio tystysgrif y gweinydd. Efallai nad yw cadwyn y dystysgrif neu osodiadau dirprwy ar eich dyfais neu eich gweinydd Krotri Vault wedi\'u gosod yn gywir.</string>
+    <string name="after_you_save_your_new_password_to_bitwarden_don_t_forget_to_update_it_on_your_account_website">Ar ôl i chi gadw eich cyfrinair newydd i Krotri Vault, peidiwch ag anghofio ei ddiweddaru ar wefan eich cyfrif.</string>
+    <string name="system_certificates_are_not_as_secure_as_importing_certificates_to_bitwarden">Mae defnyddio tystysgrif system yn llai diogel na storio\'r dystysgrif gyda Krotri Vault. Bydd parhau yn dangos rhestr o dystysgrifau system sydd ar gael os yw un eisoes wedi\'i gosod.</string>
+    <string name="logs_will_be_automatically_deleted_after_30_days">Bydd logiau\'n cael eu dileu\'n awtomatig ar ôl 30 diwrnod. Dim ond pan fyddwch yn ei rannu y gall Krotri Vault gael mynediad at eich data log.</string>
+    <string name="for_details_on_what_is_and_isnt_logged">Am fanylion am yr hyn sy\'n cael ei logio a\'r hyn nad yw\'n cael ei logio, ewch i\n<annotation link="helpCenter">ganolfan gymorth Krotri Vault.</annotation></string>
+    <string name="this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden">Bydd y cyfrif hwn yn cael ei ddileu yn fuan. Mewngofnodwch yn %1$s i barhau i ddefnyddio Krotri Vault.</string>
+    <string name="dynamic_colors_may_not_adhere_to_accessibility_guidelines">Mae\'r cynllun lliw hwn yn cymhwyso lliwiau system yn awtomatig i Krotri Vault yn seiliedig ar eich papur wal presennol. Efallai na fydd y lliwiau hyn yn bodloni\'r holl ganllawiau hygyrchedd.</string>
+    <string name="trusted_by_you_learn_more">Mae\'r rhain yn gymwysiadau neu borwyr nad yw Krotri Vault yn ymddiried ynddynt yn ddiofyn, ond rydych chi\'n ymddiried ynddynt i gyflawni gweithrediadau passkey.</string>
+    <string name="trusted_by_community_learn_more">Mae\'r rhain yn gymwysiadau nad ydynt wedi\'u cynnwys yn y Google Play Store, ond mae Krotri Vault yn ymddiried ynddynt i gyflawni gweithrediadau passkey ar ôl i aelodau\'r gymuned eu defnyddio a\'u hadrodd yn ddiogel.</string>
+    <string name="privileged_apps_description">Er mwyn amddiffyn defnyddwyr rhag ymdrechion gwe-rwydo, yn ddiofyn, dim ond trwy gymwysiadau neu borwyr gwe sy\'n cael eu hymddiried gan Google neu gymuned Krotri Vault y mae Krotri Vault yn cwblhau gweithrediadau passkey.</string>
+    <string name="secure_your_accounts_with_bitwarden_authenticator">Diogelwch eich cyfrifon gyda Authenticator</string>
+    <string name="learn_more_about_how_to_use_bitwarden_authenticator_on_the_help_center">Dysgwch fwy am sut i ddefnyddio Authenticator ar y Ganolfan Gymorth.</string>
+    <string name="data_backup_message">Mae data Authenticator wedi\'i wneud yn gopi wrth gefn a gellir ei adfer gyda\'ch copïau wrth gefn dyfais sydd wedi\'u trefnu\'n rheolaidd.</string>
+    <string name="import_bitwarden_unsupported_format">Nid yw mewnforio ffeiliau CSV Krotri Vault yn cael ei gefnogi. Ceisiwch eto gyda ffeil JSON wedi\'i hallforio.</string>
+    <string name="download_bitwarden_card_title">Lawrlwythwch ap Krotri Vault</string>
+    <string name="sync_with_bitwarden_app">Cydamseru gydag ap Krotri Vault</string>
+    <string name="shared_codes_error">Methu cydamseru codau o ap Krotri Vault. Sicrhewch fod y ddau ap yn gyfredol. Gallwch barhau i gael mynediad at eich codau presennol yn ap Krotri Vault.</string>
+    <string name="sync_with_the_bitwarden_app">Cydamseru gydag ap Krotri Vault</string>
+    <string name="copy_to_bitwarden_vault">Copïo i gwpwrdd Krotri Vault</string>
+    <string name="save_to_bitwarden">Cadw i Krotri Vault</string>
+    <string name="choose_save_location_message">Cadwch yr allwedd dilysydd hon yma, neu ychwanegwch hi at fewngofnodiad yn eich ap Krotri Vault.</string>
+    <string name="account_synced_from_bitwarden_app">Cyfrif wedi\'i gydamseru o ap Krotri Vault</string>
+    <string name="required_information_missing_message">Mae gwybodaeth ofynnol ar goll (e.e., \'services\' neu \'secret\'). Gwiriwch eich ffeil a cheisiwch eto. Ewch i krotri.com am gymorth</string>
+    <string name="file_could_not_be_processed_message">Ni ellid prosesu\'r ffeil. Sicrhewch ei bod yn JSON dilys a cheisiwch eto. Angen cymorth? Ewch i krotri.com</string>
+    <string name="bitwarden_could_not_decrypt_this_vault_item_description_long">Ni allai Krotri Vault ddadgryptio\'r eitem cwpwrdd hon. Copïwch a rhannwch yr adroddiad gwall hwn gyda llwyddiant cwsmeriaid i osgoi colli data ychwanegol.</string>
+    <plurals name="bitwarden_could_not_decrypt_x_vault_item_copy_and_share_description_long">
+        <item quantity="zero">Ni allai Krotri Vault ddadgryptio %1$d o eitemau cwpwrdd. Copïwch a rhannwch yr adroddiad gwall hwn gyda llwyddiant cwsmeriaid i osgoi colli data ychwanegol.</item>
+        <item quantity="one">Ni allai Krotri Vault ddadgryptio %1$d eitem cwpwrdd. Copïwch a rhannwch yr adroddiad gwall hwn gyda llwyddiant cwsmeriaid i osgoi colli data ychwanegol.</item>
+        <item quantity="two">Ni allai Krotri Vault ddadgryptio %1$d o eitemau cwpwrdd. Copïwch a rhannwch yr adroddiad gwall hwn gyda llwyddiant cwsmeriaid i osgoi colli data ychwanegol.</item>
+        <item quantity="few">Ni allai Krotri Vault ddadgryptio %1$d o eitemau cwpwrdd. Copïwch a rhannwch yr adroddiad gwall hwn gyda llwyddiant cwsmeriaid i osgoi colli data ychwanegol.</item>
+        <item quantity="many">Ni allai Krotri Vault ddadgryptio %1$d o eitemau cwpwrdd. Copïwch a rhannwch yr adroddiad gwall hwn gyda llwyddiant cwsmeriaid i osgoi colli data ychwanegol.</item>
+        <item quantity="other">Ni allai Krotri Vault ddadgryptio %1$d o eitemau cwpwrdd. Copïwch a rhannwch yr adroddiad gwall hwn gyda llwyddiant cwsmeriaid i osgoi colli data ychwanegol.</item>
+    </plurals>
+    <string name="default_uri_match_detection_description_advanced_options_incorrectly">Mae canfod cyfateb URI yn rheoli sut mae Krotri Vault yn nodi awgrymiadau llenwi awtomatig.\n<annotation emphasis="bold">Rhybudd:</annotation> Mae “Mynegiad rheolaidd” yn opsiwn uwch gyda risg uwch o ddangos tystlythyrau os caiff ei ddefnyddio\'n anghywir.</string>
+    <string name="default_uri_match_detection_description_advanced_options">Mae canfod cyfateb URI yn rheoli sut mae Krotri Vault yn nodi awgrymiadau llenwi awtomatig.\n<annotation emphasis="bold">Rhybudd:</annotation> Mae “Yn dechrau gyda” yn opsiwn uwch gyda risg uwch o ddangos tystlythyrau.</string>
+    <string name="your_browser_recently_updated_how_autofill_works_singular">Mae eich porwr wedi diweddaru\'n ddiweddar, sydd wedi analluogi llenwi awtomatig Krotri Vault. I barhau i lenwi\'ch cyfrineiriau gyda Krotri Vault, galluogwch lenwi awtomatig porwr yn y gosodiadau llenwi awtomatig.</string>
+    <string name="import_from_bitwarden">Mewnforio o Krotri Vault</string>
+    <string name="you_dont_have_any_accounts_you_can_import_from">Nid oes gennych unrhyw gyfrifon y gallwch fewnforio ohonynt. Gall polisi diogelwch eich sefydliad gyfyngu ar fewnforio eitemau o Krotri Vault i ap arall.</string>
+    <string name="import_passwords_passkeys_and_other_item_types_from_your_vault">Mewnforio cyfrineiriau, passkeys, a mathau eraill o eitemau o\'ch cwpwrdd Krotri Vault.</string>
+    <string name="sync_with_browser_description">I gysylltu â %1$s, cydamserwch eich porwr diofyn gydag ap symudol Krotri Vault. Pan fydd eich porwr yn agor, cwblhewch fewngofnodi os gofynnir.\nAr ôl i\'r cydamseru ddod i ben, cewch eich dychwelyd i\'r ap hwn.</string>
+    <string name="bitwarden_could_not_decrypt_this_file_so_the_preview_cannot_be_displayed">Ni allai Krotri Vault ddadgryptio\'r ffeil hon, felly ni ellir dangos y rhagolwg.</string>
+    <string name="manage_your_subscription_plan_in_the_bitwarden_web_app">Rheolwch eich cynllun tanysgrifiad yn ap gwe Krotri Vault.</string>
+    <string name="bitwarden_needs_local_network_access_to_sync_with_your_server">Mae angen mynediad rhwydwaith lleol ar Krotri Vault i gydamseru â\'ch gweinydd. Heb y caniatâd hwn, ni fydd yr ap yn gallu cysylltu.</string>
+    <string name="without_this_permission_bitwarden_wont_be_able_to_sync_with_your_server">Heb y caniatâd hwn, ni fydd Krotri Vault yn gallu cysylltu a chydamseru â\'ch gweinydd. Gallwch alluogi hyn yn eich gosodiadau dyfais.</string>
+    <string name="weve_made_a_security_update">We’ve made a security update. Confirm your biometrics again to keep using them to unlock Krotri Vault.</string>
+</resources>

@@ -18,9 +18,11 @@ import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.RegisterResult
 import com.x8bit.bitwarden.data.auth.repository.model.SendVerificationEmailResult
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -45,7 +47,7 @@ class StartRegistrationViewModel @Inject constructor(
     private val environmentRepository: EnvironmentRepository,
 ) : BaseViewModel<StartRegistrationState, StartRegistrationEvent, StartRegistrationAction>(
     initialState = savedStateHandle[KEY_STATE] ?: run {
-        val environmentType = environmentRepository.environment.type
+        val environmentType = KyBrandConfig.selectorTypeFor(environmentRepository.environment)
         StartRegistrationState(
             emailInput = "",
             nameInput = "",
@@ -130,7 +132,7 @@ class StartRegistrationViewModel @Inject constructor(
 
     private fun handleEnvironmentTypeSelect(action: StartRegistrationAction.EnvironmentTypeSelect) {
         val environment = when (action.environmentType) {
-            Environment.Type.US -> Environment.Prod.Us
+            Environment.Type.US -> KyBrandConfig.defaultEnvironment()
             Environment.Type.EU -> Environment.Prod.Eu
             Environment.Type.SELF_HOSTED -> {
                 // Launch the self-hosted screen and select the full environment details there.
@@ -160,7 +162,7 @@ class StartRegistrationViewModel @Inject constructor(
     ) {
         mutableStateFlow.update {
             it.copy(
-                selectedEnvironmentType = action.environment.type,
+                selectedEnvironmentType = KyBrandConfig.selectorTypeFor(action.environment),
             )
         }
     }
@@ -332,10 +334,17 @@ data class StartRegistrationState(
      * The selectable environments.
      */
     val environmentTypeOptions: ImmutableList<Environment.Type>
-        get() = Environment.Type
-            .entries
-            .filterNot { it == Environment.Type.FED_RAMP }
-            .toImmutableList()
+        get() = if (KyBrandConfig.isKrotriBrand) {
+            persistentListOf(
+                Environment.Type.US,
+                Environment.Type.SELF_HOSTED,
+            )
+        } else {
+            Environment.Type
+                .entries
+                .filterNot { it == Environment.Type.FED_RAMP }
+                .toImmutableList()
+        }
 }
 
 /**

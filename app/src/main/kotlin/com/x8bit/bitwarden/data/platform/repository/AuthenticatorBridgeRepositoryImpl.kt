@@ -7,7 +7,7 @@ import com.bitwarden.core.InitUserCryptoRequest
 import com.bitwarden.core.data.repository.error.MissingPropertyException
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.core.data.util.flatMap
-import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
+import com.x8bit.bitwarden.ky.branding.toAppEnvironmentOrDefault
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.repository.util.toSdkParams
@@ -123,7 +123,7 @@ class AuthenticatorBridgeRepositoryImpl(
                     environmentLabel = account
                         .settings
                         .environmentUrlData
-                        .toEnvironmentUrlsOrDefault()
+                        .toAppEnvironmentOrDefault()
                         .label,
                     cipherData = cipherData,
                 )

@@ -3,6 +3,7 @@ package com.x8bit.bitwarden.ui.platform.util
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.util.asText
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
@@ -10,7 +11,7 @@ class EnvironmentExtensionsTest {
     @Test
     fun `displayLabel for US type should return the correct value`() {
         assertEquals(
-            "bitwarden.com".asText(),
+            KyBrandConfig.defaultRegionLabel().asText(),
             Environment.Type.US.displayLabel,
         )
     }

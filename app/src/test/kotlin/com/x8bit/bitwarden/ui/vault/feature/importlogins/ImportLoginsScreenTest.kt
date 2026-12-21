@@ -190,7 +190,11 @@ class ImportLoginsScreenTest : BitwardenComposeTest() {
     fun `OpenHelpLink event is used to open URI with intent manager`() {
         mutableImportLoginsEventFlow.tryEmit(ImportLoginsEvent.OpenHelpLink)
         verify {
-            intentManager.startCustomTabsActivity("https://bitwarden.com/help/import-data/".toUri())
+            intentManager.startCustomTabsActivity(
+                com.x8bit.bitwarden.ky.branding.KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/import-data/")
+                    .toUri(),
+            )
         }
     }
 

@@ -991,9 +991,14 @@ class PlanScreenTest : BitwardenComposeTest() {
             .onAllNodesWithText("Continue to web app?")
             .filterToOne(hasAnyAncestor(isDialog()))
             .assertExists()
+        val brandName = if (com.x8bit.bitwarden.ky.branding.KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault"
+        } else {
+            "Bitwarden"
+        }
         composeTestRule
             .onAllNodesWithText(
-                "Manage your subscription plan in the Bitwarden web app.",
+                "Manage your subscription plan in the $brandName web app.",
             )
             .filterToOne(hasAnyAncestor(isDialog()))
             .assertExists()
