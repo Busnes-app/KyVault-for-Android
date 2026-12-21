@@ -20,6 +20,7 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSou
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -73,6 +74,7 @@ class UserLogoutManagerTest {
     private val userNotificationPolicyManager: UserNotificationPolicyManager = mockk {
         every { shouldClearOnSoftLogout(userId = any()) } returns true
     }
+    private val vaultKeyringFlowManager: VaultKeyringFlowManager = mockk(relaxed = true)
 
     private val userLogoutManager: UserLogoutManager =
         UserLogoutManagerImpl(
@@ -87,6 +89,7 @@ class UserLogoutManagerTest {
             dispatcherManager = FakeDispatcherManager(),
             credentialExchangeRegistryManager = credentialExchangeRegistryManager,
             userNotificationPolicyManager = userNotificationPolicyManager,
+            vaultKeyringFlowManager = vaultKeyringFlowManager,
         )
 
     @Suppress("MaxLineLength")
@@ -410,6 +413,24 @@ class UserLogoutManagerTest {
         verify(exactly = 0) {
             settingsDiskSource.getShouldShowPlanBadge(userId = any())
             settingsDiskSource.storeShouldShowPlanBadge(userId = any(), shouldShow = any())
+        }
+    }
+
+    @Test
+    fun `softLogout and wipeTokensAndKeyringForTier2 pass target userId to keyring flow manager`() {
+        setupSoftLogoutStubs(userId = USER_ID_2)
+        every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_2) } returns false
+        every { authDiskSource.storeAccountTokens(userId = USER_ID_1, accountTokens = null) } just runs
+
+        userLogoutManager.softLogout(userId = USER_ID_2, reason = LogoutReason.Timeout)
+        userLogoutManager.wipeTokensAndKeyringForTier2(
+            userId = USER_ID_1,
+            reason = LogoutReason.RefreshForbidden,
+        )
+
+        verify(exactly = 1) {
+            vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
+            vaultKeyringFlowManager.wipeForTier2(USER_ID_1)
         }
     }
 

@@ -77,7 +77,7 @@ internal class UserLogoutManagerImpl(
 
     override fun wipeTokensAndKeyringForTier2(userId: String, reason: LogoutReason) {
         Timber.d("wipeTokensAndKeyringForTier2 reason=$reason")
-        vaultKeyringFlowManager?.wipeForTier2()
+        vaultKeyringFlowManager?.wipeForTier2(userId)
         vaultSdkSource.clearCrypto(userId = userId)
         authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
@@ -106,7 +106,7 @@ internal class UserLogoutManagerImpl(
             .getVaultPolicyBannerDismissedDate(userId = userId)
         val shouldShowPlanBadge = settingsDiskSource.getShouldShowPlanBadge(userId = userId)
 
-        vaultKeyringFlowManager?.wipeForTier2()
+        vaultKeyringFlowManager?.wipeForTier2(userId)
         clearData(userId = userId)
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
 

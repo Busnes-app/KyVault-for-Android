@@ -16,10 +16,12 @@ import com.bitwarden.network.model.UserDecryptionOptionsJson
 import com.bitwarden.ui.util.asText
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -31,6 +33,10 @@ import java.net.InetSocketAddress
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -447,6 +453,192 @@ class VaultKeyringFlowIntegrationTest {
         assertTrue(installReq is VaultBrowserSelection.InstallRequired)
         val urls = (installReq as VaultBrowserSelection.InstallRequired).candidates.map { it.installUrl }
         assertTrue(urls.none { it.contains("play.google.com") })
+    }
+
+    @Test
+    fun `deliverCallback runs nativeExchange on ioDispatcher off caller thread and respects cancellation`() = runBlocking {
+        val captured = mutableMapOf<String, String>()
+        val exchangeEntered = CountDownLatch(1)
+        val allowExchangeFinish = CountDownLatch(1)
+        val exchangeThreadName = AtomicReference<String>()
+        var blockSecondExchange = false
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val origin = "http://127.0.0.1:${server.address.port}"
+        val issuer = origin
+        val redirectUri = "$origin/auth/android/callback"
+        server.createContext("/identity/connect/native/start") { ex ->
+            val req = VaultKeyringApiClient.defaultJson().decodeFromString(
+                VaultKeyringApiClient.NativeStartRequest.serializer(),
+                ex.requestBody.readBytes().toString(StandardCharsets.UTF_8),
+            )
+            captured["state"] = req.state
+            val authUrl = "$issuer/api/oauth/authorize?" +
+                "client_id=kyvault" +
+                "&redirect_uri=${enc(redirectUri)}" +
+                "&state=${enc(req.state)}" +
+                "&code_challenge=${enc(req.codeChallenge)}" +
+                "&code_challenge_method=S256" +
+                "&keyring_pk=${enc(req.keyringPk)}"
+            sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
+        }
+        server.createContext("/identity/connect/native/exchange") { ex ->
+            if (blockSecondExchange) {
+                exchangeEntered.countDown()
+                allowExchangeFinish.await(5, TimeUnit.SECONDS)
+            }
+            sendJson(ex, 200, """{"code":"vault-code-io","state":"${captured["state"]}"}""")
+        }
+        server.start()
+
+        val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "test-keyring-io") }
+        val ioDispatcher = executor.asCoroutineDispatcher()
+        try {
+            val callerThreadName = Thread.currentThread().name
+            val trackingHttpClient = VaultKeyringApiClient.defaultHttpClient()
+                .newBuilder()
+                .addInterceptor { chain ->
+                    if (chain.request().url.encodedPath.endsWith("/native/exchange")) {
+                        exchangeThreadName.set(Thread.currentThread().name)
+                    }
+                    chain.proceed(chain.request())
+                }
+                .build()
+            val flowManager = VaultKeyringFlowManager(
+                apiClient = VaultKeyringApiClient(httpClient = trackingHttpClient),
+                accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
+                userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
+                isHostedBrand = true,
+                hostedVaultOrigin = origin,
+                hostedVaultHost = "127.0.0.1",
+                hostedIssuerOrigin = issuer,
+                expectedClientId = "kyvault",
+                ioDispatcher = ioDispatcher,
+            )
+
+            flowManager.startNativeFlow(allowLoopbackHttp = true)
+            val verdict = flowManager.deliverCallback(
+                rawUri = "$redirectUri?code=idp-code&state=${captured["state"]}",
+                allowLoopbackHttp = true,
+            ).await()
+            assertTrue(verdict)
+            assertTrue(
+                exchangeThreadName.get().orEmpty().startsWith("test-keyring-io"),
+                "Expected exchange on ioDispatcher, got ${exchangeThreadName.get()}",
+            )
+            assertNotEquals(callerThreadName, exchangeThreadName.get())
+
+            // Cancel while nativeExchange is in flight: must not clobber Idle state or emit Ready.
+            blockSecondExchange = true
+            flowManager.startNativeFlow(allowLoopbackHttp = true)
+            val cancelledDeferred = flowManager.deliverCallback(
+                rawUri = "$redirectUri?code=idp-code-2&state=${captured["state"]}",
+                allowLoopbackHttp = true,
+            )
+            assertTrue(exchangeEntered.await(5, TimeUnit.SECONDS))
+            flowManager.cancelPendingFlow()
+            allowExchangeFinish.countDown()
+
+            assertFalse(cancelledDeferred.await(), "Cancelled exchange must resolve to false")
+            assertEquals(VaultKeyringFlowManager.FlowEvent.Idle, flowManager.events.value)
+        } finally {
+            executor.shutdownNow()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `wipeForTier1 and wipeForTier2 ignore non-keyring accounts without touching keyring cache or pending flow`() = runBlocking {
+        val captured = mutableMapOf<String, String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val origin = "http://127.0.0.1:${server.address.port}"
+        val issuer = origin
+        val redirectUri = "$origin/auth/android/callback"
+        server.createContext("/identity/connect/native/start") { ex ->
+            val req = VaultKeyringApiClient.defaultJson().decodeFromString(
+                VaultKeyringApiClient.NativeStartRequest.serializer(),
+                ex.requestBody.readBytes().toString(StandardCharsets.UTF_8),
+            )
+            captured["state"] = req.state
+            val authUrl = "$issuer/api/oauth/authorize?" +
+                "client_id=kyvault" +
+                "&redirect_uri=${enc(redirectUri)}" +
+                "&state=${enc(req.state)}" +
+                "&code_challenge=${enc(req.codeChallenge)}" +
+                "&code_challenge_method=S256" +
+                "&keyring_pk=${enc(req.keyringPk)}"
+            sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
+        }
+        server.createContext("/identity/connect/native/exchange") { ex ->
+            sendJson(ex, 200, """{"code":"vault-code-kept","state":"${captured["state"]}"}""")
+        }
+        server.start()
+        try {
+            val prefs = InMemorySharedPreferences()
+            val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+            val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
+            val metadata = VaultKeyringAccountStore.KeyringAccountMetadata(
+                vaultUserUuid = testVaultUserUuid,
+                issuer = issuer,
+                orgId = testOrgId,
+                kyUserId = testKyUserId,
+                keyVersion = 1,
+                hasMasterPassword = false,
+            )
+            accountStore.saveMetadata(metadata)
+            val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+            userKeyStore.commitSave(
+                authenticatedCipher = encReady.cipher,
+                userKey = ByteArray(64) { 0x42 },
+                scope = metadata.toRecordScope("org.kysecurity.vault"),
+            )
+            assertTrue(userKeyStore.hasCachedRecord())
+
+            val flowManager = VaultKeyringFlowManager(
+                apiClient = VaultKeyringApiClient(),
+                accountStore = accountStore,
+                userKeyStore = userKeyStore,
+                isHostedBrand = true,
+                hostedVaultOrigin = origin,
+                hostedVaultHost = "127.0.0.1",
+                hostedIssuerOrigin = issuer,
+                expectedClientId = "kyvault",
+            )
+            flowManager.startNativeFlow(allowLoopbackHttp = true)
+
+            // Non-keyring account logout/softLogout must not touch keyring user's cache or live flow.
+            val nonKeyringUserId = "99999999-9999-4999-8999-999999999999"
+            flowManager.wipeForTier2(nonKeyringUserId)
+            flowManager.wipeForTier1(nonKeyringUserId)
+
+            assertTrue(userKeyStore.hasCachedRecord(), "Non-keyring wipe must not delete keyring cached key")
+            assertTrue(accountStore.hasKeyringWrap(testVaultUserUuid))
+            assertTrue(
+                flowManager.deliverCallback(
+                    rawUri = "$redirectUri?code=idp-ok&state=${captured["state"]}",
+                    allowLoopbackHttp = true,
+                ).await(),
+                "Non-keyring wipe must not cancel active keyring flow",
+            )
+
+            // Tier 2 on the keyring user wipes cached key but keeps metadata.
+            flowManager.wipeForTier2(testVaultUserUuid)
+            assertFalse(userKeyStore.hasCachedRecord())
+            assertTrue(accountStore.hasKeyringWrap(testVaultUserUuid))
+
+            // Tier 1 on the keyring user wipes both cached key and metadata.
+            val encReady2 = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+            userKeyStore.commitSave(
+                authenticatedCipher = encReady2.cipher,
+                userKey = ByteArray(64) { 0x43 },
+                scope = metadata.toRecordScope("org.kysecurity.vault"),
+            )
+            flowManager.wipeForTier1(testVaultUserUuid)
+            assertFalse(userKeyStore.hasCachedRecord())
+            assertFalse(accountStore.hasKeyringWrap(testVaultUserUuid))
+        } finally {
+            server.stop(0)
+        }
     }
 
     private fun enc(v: String): String = URLEncoder.encode(v, StandardCharsets.UTF_8.name())

@@ -678,6 +678,7 @@ internal class AuthRepositoryImpl(
             .getAccountTokens(userId = userId)
             ?.refreshToken
             ?: return IllegalStateException("Must be logged in.").asFailure()
+        var refreshTierHandled = false
         return identityService
             .refreshTokenSynchronously(refreshToken)
             .flatMap { refreshTokenResponse ->
@@ -694,6 +695,7 @@ internal class AuthRepositoryImpl(
                 when (refreshTokenResponse) {
                     is RefreshTokenResponseJson.Error -> {
                         if (isKeyringAccount) {
+                            refreshTierHandled = true
                             val tier = VaultRefreshTierClassifier.classify(
                                 statusCode = 400,
                                 responseBody = buildString {
@@ -724,6 +726,7 @@ internal class AuthRepositoryImpl(
 
                     is RefreshTokenResponseJson.Forbidden -> {
                         if (isKeyringAccount) {
+                            refreshTierHandled = true
                             applyRefreshTier(
                                 userId = userId,
                                 tier = VaultRefreshTierClassifier.classify(
@@ -743,6 +746,7 @@ internal class AuthRepositoryImpl(
 
                     is RefreshTokenResponseJson.Unauthorized -> {
                         if (isKeyringAccount) {
+                            refreshTierHandled = true
                             applyRefreshTier(
                                 userId = userId,
                                 tier = VaultRefreshTierClassifier.classify(
@@ -762,6 +766,7 @@ internal class AuthRepositoryImpl(
 
                     is RefreshTokenResponseJson.HttpError -> {
                         if (isKeyringAccount) {
+                            refreshTierHandled = true
                             applyRefreshTier(
                                 userId = userId,
                                 tier = VaultRefreshTierClassifier.classify(
@@ -790,7 +795,7 @@ internal class AuthRepositoryImpl(
                 }
             }
             .onFailure { throwable ->
-                if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                if (!refreshTierHandled && vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
                     val bitwardenError = throwable.toBitwardenError()
                     if (bitwardenError is BitwardenError.Http) {
                         val tier = VaultRefreshTierClassifier.classify(

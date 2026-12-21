@@ -2,10 +2,15 @@ package com.x8bit.bitwarden.ky.keyring
 
 import com.x8bit.bitwarden.BuildConfig
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.util.Base64
 
 /**
@@ -29,6 +34,7 @@ class VaultKeyringFlowManager(
     private val hostedVaultHost: String = BuildConfig.HOSTED_VAULT_HOST,
     private val hostedIssuerOrigin: String = BuildConfig.HOSTED_ISSUER_ORIGIN,
     private val expectedClientId: String = "kyvault",
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     sealed class FlowEvent {
         data object Idle : FlowEvent()
@@ -67,6 +73,7 @@ class VaultKeyringFlowManager(
         }
     }
 
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val lock = Any()
     private var pendingFlow: PendingVaultNativeFlow? = null
     private var acceptedCallback: AcceptedCallback? = null
@@ -218,43 +225,72 @@ class VaultKeyringFlowManager(
                 return result
             }
             is VaultCallbackParseResult.Success -> {
-                try {
-                    val exchangeResp = apiClient.nativeExchange(
-                        origin = flowSnapshot.vaultOrigin,
-                        request = VaultKeyringApiClient.NativeExchangeRequest(
-                            code = parsed.code,
-                            state = parsed.state,
-                            codeVerifier = flowSnapshot.idpCodeVerifier,
-                            keyringPk = flowSnapshot.keyringPk,
-                        ),
-                    )
-                    synchronized(lock) {
-                        acceptedCallback?.wipe()
-                        acceptedCallback = AcceptedCallback(
-                            flow = flowSnapshot,
-                            fragment = parsed.fragment,
-                            epoch = currentEpoch,
+                // Execute blocking OkHttp nativeExchange off the caller/main thread.
+                scope.launch {
+                    var verdict = false
+                    var retainedFlow = false
+                    try {
+                        val exchangeResp = apiClient.nativeExchange(
+                            origin = flowSnapshot.vaultOrigin,
+                            request = VaultKeyringApiClient.NativeExchangeRequest(
+                                code = parsed.code,
+                                state = parsed.state,
+                                codeVerifier = flowSnapshot.idpCodeVerifier,
+                                keyringPk = flowSnapshot.keyringPk,
+                            ),
                         )
+                        retainedFlow = synchronized(lock) {
+                            if (flowEpoch != currentEpoch) {
+                                false
+                            } else {
+                                acceptedCallback?.wipe()
+                                acceptedCallback = AcceptedCallback(
+                                    flow = flowSnapshot,
+                                    fragment = parsed.fragment,
+                                    epoch = currentEpoch,
+                                )
+                                _events.value = FlowEvent.ReadyForTokenExchange(
+                                    vaultCode = exchangeResp.code,
+                                    vaultCodeVerifier = flowSnapshot.vaultCodeVerifier,
+                                    redirectUri = flowSnapshot.redirectUri,
+                                    flowEpoch = currentEpoch,
+                                )
+                                true
+                            }
+                        }
+                        verdict = retainedFlow
+                    } catch (e: VaultKeyringException) {
+                        verdict = synchronized(lock) {
+                            if (flowEpoch == currentEpoch) {
+                                _events.value = FlowEvent.Failed(
+                                    e.code,
+                                    e.message ?: "Native exchange failed.",
+                                )
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    } catch (e: Exception) {
+                        verdict = synchronized(lock) {
+                            if (flowEpoch == currentEpoch) {
+                                _events.value = FlowEvent.Failed(
+                                    VaultKeyringErrorCode.UNAVAILABLE,
+                                    e.message ?: "Native exchange failed.",
+                                )
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    } finally {
+                        if (!retainedFlow) {
+                            flowSnapshot.wipe()
+                            parsed.fragment?.wipe()
+                        }
+                        result.complete(verdict)
                     }
-                    _events.value = FlowEvent.ReadyForTokenExchange(
-                        vaultCode = exchangeResp.code,
-                        vaultCodeVerifier = flowSnapshot.vaultCodeVerifier,
-                        redirectUri = flowSnapshot.redirectUri,
-                        flowEpoch = currentEpoch,
-                    )
-                } catch (e: VaultKeyringException) {
-                    flowSnapshot.wipe()
-                    parsed.fragment?.wipe()
-                    _events.value = FlowEvent.Failed(e.code, e.message ?: "Native exchange failed.")
-                } catch (e: Exception) {
-                    flowSnapshot.wipe()
-                    parsed.fragment?.wipe()
-                    _events.value = FlowEvent.Failed(
-                        VaultKeyringErrorCode.UNAVAILABLE,
-                        e.message ?: "Native exchange failed.",
-                    )
                 }
-                result.complete(true)
                 return result
             }
         }
@@ -481,13 +517,15 @@ class VaultKeyringFlowManager(
 
     /** Wipes cached user key, account metadata, and any live flow on Tier 1 revocation/logout. */
     fun wipeForTier1(vaultUserUuid: String) {
+        if (!accountStore.hasKeyringWrap(vaultUserUuid)) return
         cancelPendingFlow()
         userKeyStore.wipe()
         accountStore.clearAccount(vaultUserUuid)
     }
 
     /** Wipes cached user key and live flow on Tier 2 unknown/refused refresh (keeps local DB). */
-    fun wipeForTier2() {
+    fun wipeForTier2(vaultUserUuid: String) {
+        if (!accountStore.hasKeyringWrap(vaultUserUuid)) return
         cancelPendingFlow()
         userKeyStore.wipe()
     }

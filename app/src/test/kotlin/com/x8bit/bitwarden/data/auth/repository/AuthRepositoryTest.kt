@@ -31,7 +31,9 @@ import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.datasource.disk.model.ServerConfig
 import com.bitwarden.data.datasource.disk.util.FakeConfigDiskSource
 import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.network.model.BitwardenError
 import com.bitwarden.network.model.ConfigResponseJson
+import com.bitwarden.network.model.toBitwardenError
 import com.bitwarden.network.model.CreateAccountKeysResponseJson
 import com.bitwarden.network.model.DeleteAccountResponseJson
 import com.bitwarden.network.model.DeviceResponseJson
@@ -146,6 +148,7 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -248,6 +251,7 @@ class AuthRepositoryTest {
     private val userLogoutManager: UserLogoutManager = mockk {
         every { logout(any(), any()) } just runs
         every { softLogout(any(), any()) } just runs
+        every { wipeTokensAndKeyringForTier2(any(), any()) } just runs
     }
 
     private val mutableLogoutFlow = bufferedMutableSharedFlow<NotificationLogoutData>()
@@ -753,6 +757,152 @@ class AuthRepositoryTest {
                     userId = USER_ID_1,
                     reason = LogoutReason.RefreshUnauthorized,
                 )
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `refreshAccessTokenSynchronously applies keyring refresh tier exactly once for classified Forbidden and Unauthorized errors`() =
+        runTest {
+            val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { hasKeyringWrap(USER_ID_1) } returns true
+            }
+            val keyringRepository = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = keyringAccountStore,
+            )
+            fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+            fakeAuthDiskSource.storeAccountTokens(
+                userId = USER_ID_1,
+                accountTokens = ACCOUNT_TOKENS_1,
+            )
+
+            val forbiddenError = Throwable("HTTP 403")
+            val unauthorizedError = Throwable("HTTP 401")
+            val unhandled404Error = Throwable("HTTP 404")
+            mockkStatic(Throwable::toBitwardenError)
+            try {
+                every { forbiddenError.toBitwardenError() } returns mockk<BitwardenError.Http> {
+                    every { code } returns 403
+                    every { responseBodyString } returns """{"error":"access_denied"}"""
+                }
+                every { unauthorizedError.toBitwardenError() } returns mockk<BitwardenError.Http> {
+                    every { code } returns 401
+                    every { responseBodyString } returns
+                        """{"error":"invalid_grant","ky_error":"revoked"}"""
+                }
+                every { unhandled404Error.toBitwardenError() } returns mockk<BitwardenError.Http> {
+                    every { code } returns 404
+                    every { responseBodyString } returns """{"error":"not_found"}"""
+                }
+
+                coEvery {
+                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                } returns RefreshTokenResponseJson.Forbidden(
+                    error = forbiddenError,
+                    rawBody = """{"error":"access_denied"}""",
+                ).asSuccess()
+
+                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+
+                verify(exactly = 1) {
+                    userLogoutManager.wipeTokensAndKeyringForTier2(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.RefreshForbidden,
+                    )
+                }
+                verify(exactly = 0) {
+                    userLogoutManager.wipeTokensAndKeyringForTier2(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.InvalidGrant,
+                    )
+                    userLogoutManager.logout(any(), any())
+                }
+
+                coEvery {
+                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                } returns RefreshTokenResponseJson.Unauthorized(
+                    error = unauthorizedError,
+                    rawBody = """{"error":"unauthorized"}""",
+                ).asSuccess()
+
+                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+
+                verify(exactly = 1) {
+                    userLogoutManager.wipeTokensAndKeyringForTier2(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.RefreshUnauthorized,
+                    )
+                }
+                verify(exactly = 0) {
+                    userLogoutManager.wipeTokensAndKeyringForTier2(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.InvalidGrant,
+                    )
+                    userLogoutManager.logout(any(), any())
+                }
+
+                // HTTP 400 device_revoked triggers Tier 1 full logout once.
+                coEvery {
+                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                } returns RefreshTokenResponseJson.Error(
+                    error = "invalid_grant",
+                    kyError = "device_revoked",
+                ).asSuccess()
+
+                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+
+                verify(exactly = 1) {
+                    userLogoutManager.logout(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.InvalidGrant,
+                    )
+                }
+
+                // Unclassified HTTP errors returned directly as Failure still trigger tier handling once.
+                coEvery {
+                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                } returns unhandled404Error.asFailure()
+
+                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+
+                verify(exactly = 1) {
+                    userLogoutManager.wipeTokensAndKeyringForTier2(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.InvalidGrant,
+                    )
+                }
+            } finally {
+                unmockkStatic(Throwable::toBitwardenError)
             }
         }
 
