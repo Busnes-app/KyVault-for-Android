@@ -1185,16 +1185,19 @@ class VaultKeyringFlowIntegrationTest {
             )
             assertTrue(pendingSeed.all { it == 0.toByte() }, "Expired pending seed must be zeroed")
 
-            // Scheduled expiry timer with short TTL zeroes both seed and #kh fragment in memory.
+            // Scheduled expiry timer with controllable monotonic clock zeroes both seed and #kh
+            // fragment in memory deterministically without racing slow CI hosts during setup.
+            var timerMonotonicMs = 1_000_000L
             val timerManager = VaultKeyringFlowManager(
                 apiClient = VaultKeyringApiClient(),
                 accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
                 userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
+                elapsedRealtimeMs = { timerMonotonicMs },
                 isHostedBrand = true,
                 hostedVaultOrigin = origin,
                 hostedVaultHost = "127.0.0.1",
                 hostedIssuerOrigin = issuer,
-                seedTtlMs = 120L,
+                seedTtlMs = 80L,
             )
             timerManager.startNativeFlow(allowLoopbackHttp = true)
             val khB64 = sealHandoffForTest(
@@ -1218,6 +1221,8 @@ class VaultKeyringFlowIntegrationTest {
             assertTrue(acceptedSeed!!.any { it != 0.toByte() })
             assertTrue(acceptedKh!!.any { it != 0.toByte() })
 
+            // Advance monotonic clock past TTL so the scheduled expiry job fires and zeroes buffers.
+            timerMonotonicMs += 80L
             val deadline = System.currentTimeMillis() + 3_000L
             while (timerManager.events.value is VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange &&
                 System.currentTimeMillis() < deadline
