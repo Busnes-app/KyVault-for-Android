@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Krotri heather-purple launcher icon background -->
+    <color name="ic_launcher_background">#FF5B4482</color>
+    <color name="ic_shortcut_background">@android:color/white</color>
+</resources>
