@@ -145,4 +145,90 @@ class VaultUserKeyStoreTest {
         assertTrue(backend.keys.isEmpty())
         assertEquals(VaultUserKeyStore.PrepareResult.NoDeviceLock, store.prepareSave())
     }
+
+    @Test
+    fun `cancelling re-save preserves existing biometric unlock and cleans up staging alias`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val firstKey = ByteArray(64) { (it + 1).toByte() }
+
+        val firstEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(firstEnc.cipher, firstKey, scope))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+
+        // Start a re-save: must stage under the alternate alias without touching the active alias.
+        val stagedEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+        assertTrue(stagedEnc.cipher != null)
+
+        // User cancels BiometricPrompt before commitSave().
+        store.cancelSave()
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+
+        // Existing biometric unlock must still work cleanly.
+        val decReady = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        val result = store.finishUnlock(decReady.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(firstKey, result.userKey)
+    }
+
+    @Test
+    fun `successful re-save swaps to new key and deletes old alias`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val firstKey = ByteArray(64) { (it + 10).toByte() }
+        val secondKey = ByteArray(64) { (it + 90).toByte() }
+        val secondScope = scope.copy(keyVersion = 2)
+
+        val firstEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(firstEnc.cipher, firstKey, scope))
+
+        val secondEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(secondEnc.cipher, secondKey, secondScope))
+        assertEquals(setOf(VaultUserKeyStore.ALT_KEYSTORE_ALIAS), backend.keys.keys)
+
+        val decReady = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        val result = store.finishUnlock(decReady.cipher, secondScope) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(secondKey, result.userKey)
+
+        // A third re-save flips cleanly back to the primary alias.
+        val thirdKey = ByteArray(64) { (it + 50).toByte() }
+        val thirdScope = scope.copy(keyVersion = 3)
+        val thirdEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(thirdEnc.cipher, thirdKey, thirdScope))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+
+        val decReady3 = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        val result3 = store.finishUnlock(decReady3.cipher, thirdScope) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(thirdKey, result3.userKey)
+    }
+
+    @Test
+    fun `process death between prepareSave and commitSave preserves old unlock and cleans up orphan alias`() {
+        val backend = FakeKeyStoreBackend()
+        val storeBeforeCrash = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val firstKey = ByteArray(64) { (it + 21).toByte() }
+
+        val firstEnc = storeBeforeCrash.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(storeBeforeCrash.commitSave(firstEnc.cipher, firstKey, scope))
+
+        // Begin re-save, then simulate abrupt process death (no cancelSave, no commitSave).
+        assertTrue(storeBeforeCrash.prepareSave() is VaultUserKeyStore.PrepareResult.Ready)
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+
+        // Fresh process recreates VaultUserKeyStore pointing at the same recordDir & Keystore.
+        val storeAfterRestart = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        assertTrue(storeAfterRestart.hasCachedRecord())
+
+        val decReady = storeAfterRestart.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        // Orphaned staging alias is cleaned up on unlock while the active alias stays intact.
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+        val result = storeAfterRestart.finishUnlock(decReady.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(firstKey, result.userKey)
+    }
 }
