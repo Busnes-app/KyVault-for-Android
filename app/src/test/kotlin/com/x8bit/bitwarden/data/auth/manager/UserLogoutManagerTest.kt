@@ -20,6 +20,7 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSou
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -417,8 +418,9 @@ class UserLogoutManagerTest {
     }
 
     @Test
-    fun `softLogout and wipeTokensAndKeyringForTier2 pass target userId to keyring flow manager`() {
+    fun `softLogout and wipeTokensAndKeyringForTier2 pass target userId to keyring flow manager and clear PIN material`() {
         setupSoftLogoutStubs(userId = USER_ID_2)
+        setupPinClearStubs(userId = USER_ID_1)
         every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_2) } returns false
         every { authDiskSource.storeAccountTokens(userId = USER_ID_1, accountTokens = null) } just runs
 
@@ -431,7 +433,81 @@ class UserLogoutManagerTest {
         verify(exactly = 1) {
             vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
             vaultKeyringFlowManager.wipeForTier2(USER_ID_1)
+            authDiskSource.storeEncryptedPin(userId = USER_ID_1, encryptedPin = null)
+            authDiskSource.storePinLength(userId = USER_ID_1, pinLength = null)
+            @Suppress("DEPRECATION")
+            authDiskSource.storePinProtectedUserKey(userId = USER_ID_1, pinProtectedUserKey = null)
+            authDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
+                userId = USER_ID_1,
+                pinProtectedUserKeyEnvelope = null,
+            )
+            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                userId = USER_ID_1,
+                pinProtectedUserKeyEnvelope = null,
+            )
         }
+    }
+
+    @Test
+    fun `softLogout does not restore PIN material for keyring accounts`() {
+        val keyringAccountStore: VaultKeyringAccountStore = mockk {
+            every { hasKeyringWrap(USER_ID_1) } returns true
+        }
+        val keyringLogoutManager = UserLogoutManagerImpl(
+            authDiskSource = authDiskSource,
+            generatorDiskSource = generatorDiskSource,
+            passwordHistoryDiskSource = passwordHistoryDiskSource,
+            pushDiskSource = pushDiskSource,
+            settingsDiskSource = settingsDiskSource,
+            toastManager = toastManager,
+            vaultDiskSource = vaultDiskSource,
+            vaultSdkSource = vaultSdkSource,
+            dispatcherManager = FakeDispatcherManager(),
+            credentialExchangeRegistryManager = credentialExchangeRegistryManager,
+            userNotificationPolicyManager = userNotificationPolicyManager,
+            vaultKeyringFlowManager = vaultKeyringFlowManager,
+            vaultKeyringAccountStore = keyringAccountStore,
+        )
+        setupSoftLogoutStubs(userId = USER_ID_1)
+        every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_1) } returns false
+
+        keyringLogoutManager.softLogout(userId = USER_ID_1, reason = LogoutReason.Timeout)
+
+        verify(exactly = 0) {
+            authDiskSource.storeEncryptedPin(userId = USER_ID_1, encryptedPin = any())
+            authDiskSource.storePinLength(userId = USER_ID_1, pinLength = any())
+            @Suppress("DEPRECATION")
+            authDiskSource.storePinProtectedUserKey(userId = USER_ID_1, pinProtectedUserKey = any())
+            authDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
+                userId = USER_ID_1,
+                pinProtectedUserKeyEnvelope = any(),
+            )
+            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                userId = USER_ID_1,
+                pinProtectedUserKeyEnvelope = any(),
+            )
+        }
+    }
+
+    private fun setupPinClearStubs(userId: String) {
+        every { authDiskSource.storeEncryptedPin(userId = userId, encryptedPin = null) } just runs
+        every { authDiskSource.storePinLength(userId = userId, pinLength = null) } just runs
+        every {
+            @Suppress("DEPRECATION")
+            authDiskSource.storePinProtectedUserKey(userId = userId, pinProtectedUserKey = null)
+        } just runs
+        every {
+            authDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
+                userId = userId,
+                pinProtectedUserKeyEnvelope = null,
+            )
+        } just runs
+        every {
+            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                userId = userId,
+                pinProtectedUserKeyEnvelope = null,
+            )
+        } just runs
     }
 
     private fun setupSoftLogoutStubs(userId: String) {

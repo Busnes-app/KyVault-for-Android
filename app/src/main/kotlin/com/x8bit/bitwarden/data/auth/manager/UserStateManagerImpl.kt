@@ -171,10 +171,15 @@ class UserStateManagerImpl(
 
     private fun getVaultUnlockType(
         userId: String,
-    ): VaultUnlockType = authDiskSource
-        .getPinProtectedUserKeyEnvelope(userId = userId)
-        ?.let { VaultUnlockType.PIN }
-        ?: VaultUnlockType.MASTER_PASSWORD
+    ): VaultUnlockType {
+        if (hasKeyringWrap(userId = userId)) {
+            return VaultUnlockType.MASTER_PASSWORD
+        }
+        return authDiskSource
+            .getPinProtectedUserKeyEnvelope(userId = userId)
+            ?.let { VaultUnlockType.PIN }
+            ?: VaultUnlockType.MASTER_PASSWORD
+    }
 
     private fun existingPolicies(
         userId: String,

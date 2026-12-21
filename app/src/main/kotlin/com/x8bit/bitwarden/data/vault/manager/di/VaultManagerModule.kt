@@ -50,6 +50,7 @@ import com.x8bit.bitwarden.data.vault.manager.VaultMigrationManagerImpl
 import com.x8bit.bitwarden.data.vault.manager.VaultSyncManager
 import com.x8bit.bitwarden.data.vault.manager.VaultSyncManagerImpl
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -209,10 +210,12 @@ object VaultManagerModule {
     fun providePinProtectedUserKeyManager(
         authDiskSource: AuthDiskSource,
         vaultSdkSource: VaultSdkSource,
+        vaultKeyringAccountStore: VaultKeyringAccountStore,
     ): PinProtectedUserKeyManager =
         PinProtectedUserKeyManagerImpl(
             authDiskSource = authDiskSource,
             vaultSdkSource = vaultSdkSource,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
         )
 
     @Provides

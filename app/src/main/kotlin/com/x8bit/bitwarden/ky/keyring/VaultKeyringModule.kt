@@ -1,6 +1,8 @@
 package com.x8bit.bitwarden.ky.keyring
 
 import android.content.Context
+import android.os.SystemClock
+import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -22,7 +24,11 @@ object VaultKeyringModule {
     @Singleton
     fun provideVaultKeyringAccountStore(
         @ApplicationContext context: Context,
-    ): VaultKeyringAccountStore = VaultKeyringAccountStore(context)
+        authDiskSource: AuthDiskSource,
+    ): VaultKeyringAccountStore = VaultKeyringAccountStore(
+        context = context,
+        authDiskSource = authDiskSource,
+    )
 
     @Provides
     @Singleton
@@ -34,9 +40,12 @@ object VaultKeyringModule {
         apiClient: VaultKeyringApiClient,
         accountStore: VaultKeyringAccountStore,
         userKeyStore: VaultUserKeyStore,
+        authDiskSource: AuthDiskSource,
     ): VaultKeyringFlowManager = VaultKeyringFlowManager(
         apiClient = apiClient,
         accountStore = accountStore,
         userKeyStore = userKeyStore,
+        elapsedRealtimeMs = SystemClock::elapsedRealtime,
+        authDiskSource = authDiskSource,
     )
 }

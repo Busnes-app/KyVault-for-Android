@@ -56,6 +56,7 @@ import com.bitwarden.network.service.OrganizationService
 import com.bitwarden.network.util.isSslHandShakeError
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.clearPinMaterial
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.ForcePasswordResetReason
@@ -1534,6 +1535,12 @@ internal class AuthRepositoryImpl(
             ?.activeAccount
             ?.profile
             ?: return ValidatePinResult.Error(error = NoActiveUserException())
+        if (vaultKeyringAccountStore?.hasKeyringWrap(activeAccount.userId) == true) {
+            authDiskSource.clearPinMaterial(userId = activeAccount.userId)
+            return ValidatePinResult.Error(
+                error = IllegalStateException("PIN unlock is disabled for keyring accounts."),
+            )
+        }
         val pinProtectedUserKeyEnvelope = authDiskSource
             .getPinProtectedUserKeyEnvelope(userId = activeAccount.userId)
             ?: return ValidatePinResult.Error(

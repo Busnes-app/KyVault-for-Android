@@ -11,6 +11,7 @@ import com.bitwarden.ui.platform.feature.settings.appearance.model.AppLanguage
 import com.bitwarden.ui.platform.feature.settings.appearance.model.AppTheme
 import com.x8bit.bitwarden.BuildConfig
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.clearPinMaterial
 import com.x8bit.bitwarden.data.auth.repository.model.PolicyInformation
 import com.x8bit.bitwarden.data.auth.repository.model.UserFingerprintResult
 import com.x8bit.bitwarden.data.auth.repository.util.policyInformation
@@ -26,6 +27,7 @@ import com.x8bit.bitwarden.data.platform.repository.model.VaultSection
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +62,7 @@ class SettingsRepositoryImpl(
     accessibilityEnabledManager: AccessibilityEnabledManager,
     policyManager: PolicyManager,
     dispatcherManager: DispatcherManager,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : SettingsRepository,
     FlightRecorderManager by flightRecorderManager {
     private val activeUserId: String? get() = authDiskSource.userState?.activeUserId
@@ -289,7 +292,10 @@ class SettingsRepositoryImpl(
 
     override val isUnlockWithPinEnabled: Boolean
         get() = activeUserId
-            ?.let { authDiskSource.getEncryptedPin(userId = it) != null }
+            ?.let { userId ->
+                vaultKeyringAccountStore?.hasKeyringWrap(userId) != true &&
+                    authDiskSource.getEncryptedPin(userId = userId) != null
+            }
             ?: false
 
     override val isUnlockWithPinEnabledFlow: Flow<Boolean>
@@ -299,10 +305,15 @@ class SettingsRepositoryImpl(
                     authDiskSource.getPinProtectedUserKeyFlow(userId = userId),
                     authDiskSource.getEphemeralPinProtectedUserKeyEnvelopeFlow(userId = userId),
                     authDiskSource.getPersistentPinProtectedUserKeyEnvelopeFlow(userId = userId),
-                ) { pinUserKey, ephemeralPinUserKeyEnvelope, persistentPinUserKeyEnvelope ->
-                    pinUserKey != null ||
-                        ephemeralPinUserKeyEnvelope != null ||
-                        persistentPinUserKeyEnvelope != null
+                    vaultKeyringAccountStore?.changesFlow ?: flowOf(0L),
+                ) { pinUserKey, ephemeralPinUserKeyEnvelope, persistentPinUserKeyEnvelope, _ ->
+                    if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                        false
+                    } else {
+                        pinUserKey != null ||
+                            ephemeralPinUserKeyEnvelope != null ||
+                            persistentPinUserKeyEnvelope != null
+                    }
                 }
             }
             ?: flowOf(false)
@@ -454,7 +465,8 @@ class SettingsRepositoryImpl(
             ?.userDecryptionOptions
             ?.hasMasterPassword != false
         val timeoutAction = settingsDiskSource.getVaultTimeoutAction(userId = userId)
-        val hasPin = authDiskSource.getPinProtectedUserKeyEnvelope(userId = userId) != null
+        val hasPin = vaultKeyringAccountStore?.hasKeyringWrap(userId) != true &&
+            authDiskSource.getPinProtectedUserKeyEnvelope(userId = userId) != null
         val hasBiometrics = authDiskSource.getUserBiometricUnlockKey(userId = userId) != null
         // The timeout action cannot be "lock" if you do not have master password, pin, or
         // biometrics unlock enabled.
@@ -649,6 +661,10 @@ class SettingsRepositoryImpl(
         shouldRequireMasterPasswordOnRestart: Boolean,
     ) {
         val userId = activeUserId ?: return
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            authDiskSource.clearPinMaterial(userId = userId)
+            return
+        }
         unconfinedScope.launch {
             vaultSdkSource
                 .enrollPin(
@@ -690,21 +706,7 @@ class SettingsRepositoryImpl(
 
     override fun clearUnlockPin() {
         val userId = activeUserId ?: return
-        authDiskSource.apply {
-            storeEncryptedPin(userId = userId, encryptedPin = null)
-            storeEphemeralPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = null,
-            )
-            storePersistentPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = null,
-            )
-            storePinProtectedUserKey(userId = userId, pinProtectedUserKey = null)
-            // The SDK only repopulates this on unlock when it is absent, so a stale value here
-            // would survive a later PIN change.
-            storePinLength(userId = userId, pinLength = null)
-        }
+        authDiskSource.clearPinMaterial(userId = userId)
     }
 
     override fun getUserHasLoggedInValue(userId: String): Boolean =

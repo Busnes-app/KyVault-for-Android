@@ -45,7 +45,7 @@ data class PendingVaultNativeFlow(
     val idpCodeChallenge: String,
     val vaultCodeVerifier: String,
     val vaultCodeChallenge: String,
-    val expiresAtMs: Long,
+    val expiresAtMonotonicMs: Long,
     val fresh: Boolean = false,
 ) {
     fun wipe() {

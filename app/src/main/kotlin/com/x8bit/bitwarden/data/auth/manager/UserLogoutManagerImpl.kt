@@ -6,6 +6,7 @@ import com.bitwarden.core.data.manager.toast.ToastManager
 import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.clearPinMaterial
 import com.x8bit.bitwarden.data.auth.manager.model.LogoutEvent
 import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
 import com.x8bit.bitwarden.data.platform.datasource.disk.PushDiskSource
@@ -16,6 +17,7 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSou
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,6 +43,7 @@ internal class UserLogoutManagerImpl(
     private val userNotificationPolicyManager: UserNotificationPolicyManager,
     dispatcherManager: DispatcherManager,
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : UserLogoutManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val mainScope = CoroutineScope(dispatcherManager.main)
@@ -80,6 +83,7 @@ internal class UserLogoutManagerImpl(
         vaultKeyringFlowManager?.wipeForTier2(userId)
         vaultSdkSource.clearCrypto(userId = userId)
         authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+        authDiskSource.clearPinMaterial(userId = userId)
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
     }
 
@@ -126,18 +130,20 @@ internal class UserLogoutManagerImpl(
                 )
             }
         }
-        authDiskSource.apply {
-            storeEncryptedPin(userId = userId, encryptedPin = encryptedPin)
-            storePinLength(userId = userId, pinLength = pinLength)
-            storePinProtectedUserKey(userId = userId, pinProtectedUserKey = pinProtectedUserKey)
-            storeEphemeralPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = ephemeralPinProtectedUserKeyEnvelope,
-            )
-            storePersistentPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = persistentPinProtectedUserKeyEnvelope,
-            )
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) != true) {
+            authDiskSource.apply {
+                storeEncryptedPin(userId = userId, encryptedPin = encryptedPin)
+                storePinLength(userId = userId, pinLength = pinLength)
+                storePinProtectedUserKey(userId = userId, pinProtectedUserKey = pinProtectedUserKey)
+                storeEphemeralPinProtectedUserKeyEnvelope(
+                    userId = userId,
+                    pinProtectedUserKeyEnvelope = ephemeralPinProtectedUserKeyEnvelope,
+                )
+                storePersistentPinProtectedUserKeyEnvelope(
+                    userId = userId,
+                    pinProtectedUserKeyEnvelope = persistentPinProtectedUserKeyEnvelope,
+                )
+            }
         }
     }
 

@@ -20,6 +20,7 @@ import com.bitwarden.vault.CipherType
 import com.bitwarden.vault.CipherView
 import com.bitwarden.vault.FolderView
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.clearPinMaterial
 import com.x8bit.bitwarden.data.auth.repository.util.toSdkParams
 import com.x8bit.bitwarden.data.autofill.util.login
 import com.x8bit.bitwarden.data.platform.error.NoActiveUserException
@@ -50,6 +51,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkFolder
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkAccount
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
 import com.x8bit.bitwarden.data.vault.repository.util.toVaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ui.vault.feature.vault.model.VaultFilterType
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toFilteredList
 import kotlinx.coroutines.CoroutineScope
@@ -89,6 +91,7 @@ internal class VaultRepositoryImpl(
     private val keyRotationManager: KeyRotationManager,
     private val featureFlagManager: FeatureFlagManager,
     dispatcherManager: DispatcherManager,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : VaultRepository,
     CipherManager by cipherManager,
     FolderManager by folderManager,
@@ -385,6 +388,12 @@ internal class VaultRepositoryImpl(
         val userId = activeUserId ?: return VaultUnlockResult.InvalidStateError(
             error = NoActiveUserException(),
         )
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            authDiskSource.clearPinMaterial(userId = userId)
+            return VaultUnlockResult.InvalidStateError(
+                error = IllegalStateException("PIN unlock is disabled for keyring accounts."),
+            )
+        }
 
         return authDiskSource
             .getPinProtectedUserKey(userId = userId)

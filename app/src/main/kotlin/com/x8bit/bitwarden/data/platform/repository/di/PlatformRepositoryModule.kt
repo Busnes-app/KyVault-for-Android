@@ -24,6 +24,7 @@ import com.x8bit.bitwarden.data.platform.repository.SettingsRepositoryImpl
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.ScopedVaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -75,6 +76,7 @@ object PlatformRepositoryModule {
         dispatcherManager: DispatcherManager,
         policyManager: PolicyManager,
         flightRecorderManager: FlightRecorderManager,
+        vaultKeyringAccountStore: VaultKeyringAccountStore,
     ): SettingsRepository =
         SettingsRepositoryImpl(
             autofillManager = autofillManager,
@@ -87,6 +89,7 @@ object PlatformRepositoryModule {
             dispatcherManager = dispatcherManager,
             policyManager = policyManager,
             flightRecorderManager = flightRecorderManager,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
         )
 
     @Provides

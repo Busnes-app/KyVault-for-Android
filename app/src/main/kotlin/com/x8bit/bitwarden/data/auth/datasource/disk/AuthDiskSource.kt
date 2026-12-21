@@ -461,3 +461,21 @@ interface AuthDiskSource : AppIdProvider {
         gracePeriodStart: Instant?,
     )
 }
+
+/**
+ * Clears all persisted and in-memory PIN unlock material for [userId].
+ */
+fun AuthDiskSource.clearPinMaterial(userId: String) {
+    storeEncryptedPin(userId = userId, encryptedPin = null)
+    storePinLength(userId = userId, pinLength = null)
+    @Suppress("DEPRECATION")
+    storePinProtectedUserKey(userId = userId, pinProtectedUserKey = null)
+    storeEphemeralPinProtectedUserKeyEnvelope(
+        userId = userId,
+        pinProtectedUserKeyEnvelope = null,
+    )
+    storePersistentPinProtectedUserKeyEnvelope(
+        userId = userId,
+        pinProtectedUserKeyEnvelope = null,
+    )
+}

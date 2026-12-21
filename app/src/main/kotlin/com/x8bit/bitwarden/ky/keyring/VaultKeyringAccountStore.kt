@@ -2,6 +2,8 @@ package com.x8bit.bitwarden.ky.keyring
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.clearPinMaterial
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,10 +20,15 @@ import kotlinx.coroutines.flow.update
 class VaultKeyringAccountStore(
     private val prefs: SharedPreferences,
     private val packageName: String,
+    private val authDiskSource: AuthDiskSource? = null,
 ) {
-    constructor(context: Context) : this(
+    constructor(
+        context: Context,
+        authDiskSource: AuthDiskSource? = null,
+    ) : this(
         prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
         packageName = context.packageName,
+        authDiskSource = authDiskSource,
     )
 
     data class KeyringAccountMetadata(
@@ -80,6 +87,7 @@ class VaultKeyringAccountStore(
             .putInt(key(metadata.vaultUserUuid, "key_version"), metadata.keyVersion)
             .putBoolean(key(metadata.vaultUserUuid, "has_mp"), metadata.hasMasterPassword)
             .apply()
+        authDiskSource?.clearPinMaterial(userId = metadata.vaultUserUuid)
         _changesFlow.update { it + 1L }
     }
 

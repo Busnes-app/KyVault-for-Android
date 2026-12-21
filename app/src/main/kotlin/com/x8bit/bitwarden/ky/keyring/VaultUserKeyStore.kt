@@ -58,6 +58,7 @@ class VaultUserKeyStore(
         fun deleteKey(alias: String)
         fun createEncryptCipher(key: SecretKey): Cipher
         fun createDecryptCipher(key: SecretKey, iv: ByteArray): Cipher
+        fun hasKey(alias: String): Boolean = runCatching { getKey(alias) != null }.getOrDefault(true)
     }
 
     sealed class PrepareResult {
@@ -295,6 +296,7 @@ class VaultUserKeyStore(
         }
         val file = recordFileFor(activeAlias)
         if (!file.isFile) {
+            wipeLocked()
             return@synchronized PrepareResult.Invalidated
         }
         if (expectedVaultUserUuid != null && pointer.vaultUserUuid != null) {
@@ -382,10 +384,13 @@ class VaultUserKeyStore(
      */
     fun wipeForAccount(vaultUserUuid: String, issuer: String? = null): Boolean = synchronized(lock) {
         val pointer = readPointerLocked()
-        val hasAnyRecord = recordFileFor(pointer.alias).isFile ||
+        val hasAnyFile = recordFileFor(pointer.alias).isFile ||
             primaryRecordFile.isFile ||
-            altRecordFile.isFile
-        if (!hasAnyRecord) {
+            altRecordFile.isFile ||
+            aliasPointerFile.isFile
+        val hasAnyKey = keyStoreBackend.hasKey(PRIMARY_KEYSTORE_ALIAS) ||
+            keyStoreBackend.hasKey(ALT_KEYSTORE_ALIAS)
+        if (!hasAnyFile && !hasAnyKey) {
             return@synchronized false
         }
         val ownerMatches = when {
@@ -458,6 +463,9 @@ class VaultUserKeyStore(
 
         override fun getKey(alias: String): SecretKey? =
             loadStore().getKey(alias, null) as? SecretKey
+
+        override fun hasKey(alias: String): Boolean =
+            runCatching { loadStore().containsAlias(alias) }.getOrDefault(true)
 
         override fun generateKey(alias: String): SecretKey {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)

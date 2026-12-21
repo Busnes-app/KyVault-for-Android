@@ -8,6 +8,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
@@ -49,8 +51,8 @@ class VaultKeyringApiClient(
 
     @Serializable
     data class NativeExchangeResponse(
-        @SerialName("code") val code: String,
-        @SerialName("state") val state: String,
+        @SerialName("code") val code: String = "",
+        @SerialName("state") val state: String? = null,
     )
 
     @Serializable
@@ -153,7 +155,20 @@ class VaultKeyringApiClient(
                     }
                     throw VaultKeyringException(code, "Native exchange failed with HTTP ${resp.code}.")
                 }
-                json.decodeFromString(NativeExchangeResponse.serializer(), raw)
+                val parsed = json.decodeFromString(NativeExchangeResponse.serializer(), raw)
+                val returnedState = parsed.state
+                val stateMatches = !returnedState.isNullOrBlank() &&
+                    MessageDigest.isEqual(
+                        returnedState.toByteArray(StandardCharsets.UTF_8),
+                        request.state.toByteArray(StandardCharsets.UTF_8),
+                    )
+                if (parsed.code.isBlank() || !stateMatches) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                        "Native exchange response state mismatch.",
+                    )
+                }
+                parsed
             }
         } catch (e: IOException) {
             throw VaultKeyringException(

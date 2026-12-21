@@ -334,4 +334,61 @@ class VaultUserKeyStoreTest {
         assertFalse(store.hasCachedRecord())
         assertTrue(backend.keys.isEmpty())
     }
+
+    @Test
+    fun `prepareUnlock cleans orphaned Keystore aliases and pointer when record file is missing`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val userKey = ByteArray(64) { (it + 41).toByte() }
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, userKey, scope))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+
+        // Delete the on-disk record file directly while leaving pointer and Keystore alias intact.
+        assertTrue(File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).delete())
+        assertTrue(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).isFile)
+
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.Invalidated,
+            store.prepareUnlock(expectedVaultUserUuid = scope.vaultUserUuid, expectedIssuer = scope.issuer),
+        )
+        assertTrue(backend.keys.isEmpty(), "Orphaned Keystore alias must be deleted on prepareUnlock")
+        assertFalse(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).exists())
+
+        // Also test orphaned alias with no pointer file at all (legacy/partially wiped state).
+        backend.generateKey(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS)
+        backend.generateKey(VaultUserKeyStore.ALT_KEYSTORE_ALIAS)
+        assertEquals(VaultUserKeyStore.PrepareResult.Invalidated, store.prepareUnlock())
+        assertTrue(backend.keys.isEmpty(), "All orphaned Keystore aliases must be deleted")
+    }
+
+    @Test
+    fun `wipeForAccount cleans orphaned Keystore aliases when record file is already gone`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val userKey = ByteArray(64) { (it + 51).toByte() }
+
+        // Case 1: Record file deleted, pointer still owned by scope, Keystore alias still present.
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, userKey, scope))
+        assertTrue(File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).delete())
+
+        // Unrelated account must not wipe pointer/alias explicitly owned by scope.
+        assertFalse(store.wipeForAccount(vaultUserUuid = "other-uuid", issuer = scope.issuer))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+
+        // Matching owner wipes both pointer and orphaned Keystore alias.
+        assertTrue(store.wipeForAccount(vaultUserUuid = scope.vaultUserUuid, issuer = scope.issuer))
+        assertTrue(backend.keys.isEmpty())
+        assertFalse(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).exists())
+
+        // Calling again when neither files nor keys exist returns false.
+        assertFalse(store.wipeForAccount(vaultUserUuid = scope.vaultUserUuid, issuer = scope.issuer))
+
+        // Case 2: Both record and pointer files gone, orphaned alt/primary Keystore alias remains.
+        backend.generateKey(VaultUserKeyStore.ALT_KEYSTORE_ALIAS)
+        assertTrue(store.wipeForAccount(vaultUserUuid = scope.vaultUserUuid, issuer = null))
+        assertTrue(backend.keys.isEmpty(), "Orphaned alt alias must be cleaned even without record or pointer")
+    }
 }

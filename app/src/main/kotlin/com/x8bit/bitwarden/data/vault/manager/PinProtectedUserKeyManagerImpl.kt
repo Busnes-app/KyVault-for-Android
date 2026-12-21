@@ -2,7 +2,9 @@ package com.x8bit.bitwarden.data.vault.manager
 
 import com.bitwarden.core.EnrollPinResponse
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.clearPinMaterial
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import timber.log.Timber
 
 /**
@@ -11,8 +13,13 @@ import timber.log.Timber
 internal class PinProtectedUserKeyManagerImpl(
     private val authDiskSource: AuthDiskSource,
     private val vaultSdkSource: VaultSdkSource,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : PinProtectedUserKeyManager {
     override suspend fun deriveTemporaryPinProtectedUserKeyIfNecessary(userId: String) {
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            authDiskSource.clearPinMaterial(userId = userId)
+            return
+        }
         val encryptedPin = authDiskSource.getEncryptedPin(userId = userId) ?: return
         if (authDiskSource.getPinProtectedUserKeyEnvelope(userId = userId) != null) return
 
@@ -28,6 +35,10 @@ internal class PinProtectedUserKeyManagerImpl(
     }
 
     override suspend fun migratePinProtectedUserKeyIfNeeded(userId: String) {
+        if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+            authDiskSource.clearPinMaterial(userId = userId)
+            return
+        }
         val encryptedPin = authDiskSource.getEncryptedPin(userId = userId) ?: return
         if (authDiskSource.getPinProtectedUserKeyEnvelope(userId = userId) != null) return
 
