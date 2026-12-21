@@ -18,7 +18,7 @@ import com.bitwarden.crypto.HashPurpose
 import com.bitwarden.crypto.Kdf
 import com.bitwarden.data.datasource.disk.ConfigDiskSource
 import com.bitwarden.data.repository.util.toEnvironmentUrls
-import com.x8bit.bitwarden.ky.branding.toAppEnvironmentOrDefault
+import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
 import com.bitwarden.network.model.AccountKeysJson
 import com.bitwarden.network.model.CreateAccountKeysResponseJson
 import com.bitwarden.network.model.DeleteAccountResponseJson
@@ -904,7 +904,7 @@ internal class AuthRepositoryImpl(
                 .activeAccount
                 .settings
                 .environmentUrlData
-                .toAppEnvironmentOrDefault()
+                .toEnvironmentUrlsOrDefault()
         }
 
         if (userId == previousActiveUserId) {

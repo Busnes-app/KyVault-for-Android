@@ -1,12 +1,17 @@
 package com.x8bit.bitwarden.data.platform.manager.provider
 
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.baseApiUrl
 import com.bitwarden.data.repository.util.baseEventsUrl
 import com.bitwarden.data.repository.util.baseIdentityUrl
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
+import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
 import com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -14,8 +19,10 @@ import org.junit.jupiter.api.Test
 class BaseUrlsProviderTest {
 
     private val fakeEnvironmentDiskSource = FakeEnvironmentDiskSource()
+    private val fakeAuthDiskSource = FakeAuthDiskSource()
     private val baseUrlsManager = BaseUrlsProviderImpl(
         environmentDiskSource = fakeEnvironmentDiskSource,
+        authDiskSource = fakeAuthDiskSource,
     )
 
     @Test
@@ -82,5 +89,23 @@ class BaseUrlsProviderTest {
     fun `getBaseFillAssistUrl should return null when not set`() {
         fakeEnvironmentDiskSource.fillAssistRulesUrl = null
         assertNull(baseUrlsManager.getBaseFillAssistUrl())
+    }
+
+    @Test
+    fun `stored account with null environmentUrlData resolves to legacy US urls`() {
+        fakeEnvironmentDiskSource.preAuthEnvironmentUrlData = null
+        fakeAuthDiskSource.userState = UserStateJson(
+            activeUserId = "legacyUser",
+            accounts = mapOf(
+                "legacyUser" to AccountJson(
+                    profile = mockk(),
+                    tokens = mockk(),
+                    settings = AccountJson.Settings(environmentUrlData = null),
+                ),
+            ),
+        )
+        assertEquals("https://identity.bitwarden.com", baseUrlsManager.getBaseIdentityUrl())
+        assertEquals("https://api.bitwarden.com", baseUrlsManager.getBaseApiUrl())
+        assertEquals("https://events.bitwarden.com", baseUrlsManager.getBaseEventsUrl())
     }
 }

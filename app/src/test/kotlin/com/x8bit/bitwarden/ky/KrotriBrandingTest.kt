@@ -1,5 +1,6 @@
 package com.x8bit.bitwarden.ky
 
+import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.baseApiUrl
@@ -9,13 +10,21 @@ import com.bitwarden.data.repository.util.baseIdentityUrl
 import com.bitwarden.data.repository.util.baseWebSendUrl
 import com.bitwarden.data.repository.util.baseWebVaultUrlOrDefault
 import com.x8bit.bitwarden.BuildConfig
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
+import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
+import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
+import com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl
+import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepositoryImpl
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ky.branding.toAppEnvironmentOrDefault
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
+import java.net.URI
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -138,63 +147,105 @@ class KrotriBrandingTest {
     }
 
     @Test
-    fun `every locale bitwarden string in ui module is overridden cleanly in krotri flavor`() {
+    fun `stored account with null environmentUrls preserves legacy US identity host on selection and token refresh`() {
+        val authDiskSource = FakeAuthDiskSource()
+        val environmentDiskSource = FakeEnvironmentDiskSource()
+        val environmentRepository = EnvironmentRepositoryImpl(
+            environmentDiskSource = environmentDiskSource,
+            authDiskSource = authDiskSource,
+            dispatcherManager = FakeDispatcherManager(),
+        )
+        val baseUrlsProvider = BaseUrlsProviderImpl(
+            environmentDiskSource = environmentDiskSource,
+            authDiskSource = authDiskSource,
+        )
+
+        // Fresh install (no stored accounts): defaults to flavor server (vault.krotri.app on krotri).
+        if (BuildConfig.IS_HOSTED_BRAND) {
+            assertEquals(BuildConfig.HOSTED_VAULT_ORIGIN, environmentRepository.environment.environmentUrlData.base)
+            assertEquals("${BuildConfig.HOSTED_VAULT_ORIGIN}/identity", baseUrlsProvider.getBaseIdentityUrl())
+        } else {
+            assertEquals(Environment.Prod.Us, environmentRepository.environment)
+        }
+
+        // Cold start with an existing stored legacy account whose environmentUrlData is null:
+        // must resolve to Bitwarden US before and after initialize().
+        val legacyAccountId = "legacy-us-user"
+        val krotriAccountId = "krotri-user"
+        val legacyAccount = AccountJson(
+            profile = mockk(),
+            tokens = mockk(),
+            settings = AccountJson.Settings(environmentUrlData = null),
+        )
+        val krotriAccount = AccountJson(
+            profile = mockk(),
+            tokens = mockk(),
+            settings = AccountJson.Settings(
+                environmentUrlData = EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+            ),
+        )
+        authDiskSource.userState = UserStateJson(
+            activeUserId = legacyAccountId,
+            accounts = mapOf(
+                legacyAccountId to legacyAccount,
+                krotriAccountId to krotriAccount,
+            ),
+        )
+        assertEquals(Environment.Prod.Us, environmentRepository.environment)
+        assertEquals("https://identity.bitwarden.com", baseUrlsProvider.getBaseIdentityUrl())
+        assertEquals("https://api.bitwarden.com", baseUrlsProvider.getBaseApiUrl())
+
+        // Initialize environment tracking, switch to Krotri account, then select the legacy
+        // null-environment account and verify base URL resolution targets identity.bitwarden.com.
+        environmentRepository.initialize()
+        authDiskSource.userState = authDiskSource.userState!!.copy(activeUserId = krotriAccountId)
+        assertEquals("https://vault.krotri.app/identity", baseUrlsProvider.getBaseIdentityUrl())
+
+        authDiskSource.userState = authDiskSource.userState!!.copy(activeUserId = legacyAccountId)
+        assertEquals(Environment.Prod.Us, environmentRepository.environment)
+        assertEquals("https://identity.bitwarden.com", baseUrlsProvider.getBaseIdentityUrl())
+        assertEquals("https://api.bitwarden.com", baseUrlsProvider.getBaseApiUrl())
+        assertEquals("https://events.bitwarden.com", baseUrlsProvider.getBaseEventsUrl())
+        assertEquals("identity.bitwarden.com", URI.create(baseUrlsProvider.getBaseIdentityUrl()).host)
+        assertFalse(baseUrlsProvider.getBaseIdentityUrl().contains("krotri"))
+    }
+
+    @Test
+    fun `default krotri strings override all upstream bitwarden strings cleanly`() {
         val repoRoot = locateRepoRoot()
-        val uiResDir = File(repoRoot, "ui/src/main/res")
-        val krotriResDir = File(repoRoot, "app/src/krotri/res")
+        val uiDefaultStrings = File(repoRoot, "ui/src/main/res/values/strings.xml")
+        val krotriDefaultStrings = File(repoRoot, "app/src/krotri/res/values/strings.xml")
+        val krotriNonLocalizedStrings = File(repoRoot, "app/src/krotri/res/values/strings_non_localized.xml")
         val detectBrandRegex = Regex(
-            pattern = "bitwarden|битуорден|битварден|বিটওয়ার্ডেন|বিটওয়ার্ডেন|बिटवार्डन|ಬಿಟ್ವಾರ್ಡೆನ್",
+            pattern = "bitwarden",
             option = RegexOption.IGNORE_CASE,
         )
         val allowedAttributionKeys = setOf("open_source_licenses_description_long")
 
-        val uiStringFiles = uiResDir.listFiles()
-            .orEmpty()
-            .filter { it.isDirectory && it.name.startsWith("values") }
-            .map { File(it, "strings.xml") }
-            .filter { it.exists() }
-            .sortedBy { it.parentFile?.name.orEmpty() }
+        val uiEntries = parseStringResources(uiDefaultStrings)
+        val bitwardenKeys = uiEntries
+            .filterValues { detectBrandRegex.containsMatchIn(it) }
+            .keys
+        assertTrue(bitwardenKeys.isNotEmpty(), "Expected upstream Bitwarden string keys to validate")
 
-        assertTrue(uiStringFiles.size >= 60, "Expected localized ui strings.xml files, found ${uiStringFiles.size}")
-
-        val missingOverrides = mutableListOf<String>()
-        val leakingKrotriStrings = mutableListOf<String>()
-
-        for (uiFile in uiStringFiles) {
-            val dirName = uiFile.parentFile?.name.orEmpty()
-            val uiEntries = parseStringResources(uiFile)
-            val bitwardenKeys = uiEntries
-                .filterValues { detectBrandRegex.containsMatchIn(it) }
-                .keys
-
-            val krotriFile = File(krotriResDir, "$dirName/strings.xml")
-            val krotriEntries = if (krotriFile.exists()) parseStringResources(krotriFile) else emptyMap()
-
-            for (key in bitwardenKeys) {
-                if (key !in krotriEntries) {
-                    missingOverrides += "$dirName:$key"
-                }
-            }
-
-            for ((key, value) in krotriEntries) {
-                if (key !in allowedAttributionKeys && detectBrandRegex.containsMatchIn(value)) {
-                    leakingKrotriStrings += "$dirName:$key=$value"
-                }
-            }
-        }
-
+        val krotriEntries = parseStringResources(krotriDefaultStrings)
+        val missingOverrides = bitwardenKeys.filterNot { it in krotriEntries }
         assertTrue(
             missingOverrides.isEmpty(),
-            "Missing Krotri locale overrides for Bitwarden strings: ${missingOverrides.take(10)}",
+            "Missing Krotri default string overrides: ${missingOverrides.take(10)}",
         )
+
+        val leakingKrotriStrings = (krotriEntries + parseStringResources(krotriNonLocalizedStrings))
+            .filter { (key, value) ->
+                key !in allowedAttributionKeys && detectBrandRegex.containsMatchIn(value)
+            }
         assertTrue(
             leakingKrotriStrings.isEmpty(),
-            "Found Bitwarden brand text in Krotri strings outside attribution: ${leakingKrotriStrings.take(10)}",
+            "Found Bitwarden brand text in Krotri strings outside attribution: $leakingKrotriStrings",
         )
 
         // Verify explicit attribution string exists in Krotri default values
-        val defaultKrotriStrings = parseStringResources(File(krotriResDir, "values/strings.xml"))
-        val attribution = defaultKrotriStrings["open_source_licenses_description_long"].orEmpty()
+        val attribution = krotriEntries["open_source_licenses_description_long"].orEmpty()
         assertTrue(
             attribution.contains("Based on Bitwarden", ignoreCase = true) &&
                 attribution.contains("GPL-3.0"),

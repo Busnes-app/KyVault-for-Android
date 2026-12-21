@@ -1,7 +1,7 @@
 package com.x8bit.bitwarden.data.auth.repository.util
 
 import com.bitwarden.core.MasterPasswordUnlockData
-import com.x8bit.bitwarden.ky.branding.toAppEnvironmentOrDefault
+import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
 import com.bitwarden.network.model.KdfJson
 import com.bitwarden.network.model.KdfTypeJson
 import com.bitwarden.network.model.MasterPasswordUnlockDataJson
@@ -289,7 +289,7 @@ fun UserStateJson.toUserState(
                     environment = accountJson
                         .settings
                         .environmentUrlData
-                        .toAppEnvironmentOrDefault(),
+                        .toEnvironmentUrlsOrDefault(),
                     isPremium = profile.hasPremiumPersonally == true ||
                         profile.hasPremiumFromOrganization == true,
                     isPremiumFromSelf = profile.hasPremiumPersonally == true,

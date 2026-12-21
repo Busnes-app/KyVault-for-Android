@@ -1,17 +1,17 @@
 package com.x8bit.bitwarden.data.platform.repository
 
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.EnvironmentDiskSource
-import com.x8bit.bitwarden.ky.branding.toAppEnvironmentOrDefault
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import timber.log.Timber
@@ -27,17 +27,25 @@ class EnvironmentRepositoryImpl(
 
     private val scope = CoroutineScope(dispatcherManager.io)
 
+    private fun resolveEnvironment(
+        preAuthUrlData: EnvironmentUrlDataJson?,
+    ): Environment = when {
+        preAuthUrlData != null -> preAuthUrlData.toEnvironmentUrls()
+        // Existing stored accounts with null environmentUrlData belong to the legacy US server;
+        // only fresh/pre-auth flows without a stored account default to the flavor's hosted server.
+        authDiskSource.userState?.activeAccount != null -> Environment.Prod.Us
+        else -> KyBrandConfig.defaultEnvironment()
+    }
+
     override var environment: Environment
-        get() = environmentDiskSource
-            .preAuthEnvironmentUrlData
-            .toAppEnvironmentOrDefault()
+        get() = resolveEnvironment(environmentDiskSource.preAuthEnvironmentUrlData)
         set(value) {
             environmentDiskSource.preAuthEnvironmentUrlData = value.environmentUrlData
         }
 
     override val environmentStateFlow: StateFlow<Environment> = environmentDiskSource
         .preAuthEnvironmentUrlDataFlow
-        .map { it.toAppEnvironmentOrDefault() }
+        .map(::resolveEnvironment)
         .onEach { Timber.d("Current environment: ${it.type}") }
         .stateIn(
             scope = scope,
@@ -46,12 +54,32 @@ class EnvironmentRepositoryImpl(
         )
 
     override fun initialize() {
+        var lastActiveUserId: String? = null
         authDiskSource
             .userStateFlow
-            .mapNotNull { userState -> userState?.activeAccount?.settings?.environmentUrlData }
-            .onEach { environmentUrlDataJson ->
-                // If the active account has environment data, set that as the current value.
-                environmentDiskSource.preAuthEnvironmentUrlData = environmentUrlDataJson
+            .onEach { userState ->
+                val activeAccount = userState?.activeAccount ?: run {
+                    lastActiveUserId = null
+                    return@onEach
+                }
+                val activeUserId = userState.activeUserId
+                val accountEnv = activeAccount.settings.environmentUrlData
+                when {
+                    accountEnv != null -> {
+                        // If the active account has environment data, set that as the current value.
+                        environmentDiskSource.preAuthEnvironmentUrlData = accountEnv
+                    }
+
+                    activeUserId != lastActiveUserId ||
+                        environmentDiskSource.preAuthEnvironmentUrlData == null -> {
+                        // Switching to or initializing a stored account with null environment data
+                        // preserves its legacy US server instead of keeping another account's host
+                        // or falling back to a flavor default.
+                        environmentDiskSource.preAuthEnvironmentUrlData =
+                            EnvironmentUrlDataJson.DEFAULT_US
+                    }
+                }
+                lastActiveUserId = activeUserId
             }
             .launchIn(scope)
     }

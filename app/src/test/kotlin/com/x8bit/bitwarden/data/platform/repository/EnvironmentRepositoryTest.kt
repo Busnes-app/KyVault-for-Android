@@ -201,6 +201,35 @@ class EnvironmentRepositoryTest {
         )
     }
 
+    @Test
+    fun `switching to a stored account with null environmentUrlData preserves legacy US server`() {
+        repository.initialize()
+        val krotriEnv = EnvironmentUrlDataJson(base = "https://vault.krotri.app")
+        fakeAuthDiskSource.userState = UserStateJson(
+            activeUserId = "krotriUser",
+            accounts = mapOf(
+                "krotriUser" to AccountJson(
+                    profile = mockk(),
+                    tokens = mockk(),
+                    settings = AccountJson.Settings(environmentUrlData = krotriEnv),
+                ),
+                "legacyUser" to AccountJson(
+                    profile = mockk(),
+                    tokens = mockk(),
+                    settings = AccountJson.Settings(environmentUrlData = null),
+                ),
+            ),
+        )
+        assertEquals(krotriEnv, fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+
+        fakeAuthDiskSource.userState = fakeAuthDiskSource.userState!!.copy(activeUserId = "legacyUser")
+        assertEquals(Environment.Prod.Us, repository.environment)
+        assertEquals(
+            EnvironmentUrlDataJson.DEFAULT_US,
+            fakeEnvironmentDiskSource.preAuthEnvironmentUrlData,
+        )
+    }
+
     private fun getMockUserState(
         environmentForActiveUser: EnvironmentUrlDataJson?,
     ): UserStateJson =
