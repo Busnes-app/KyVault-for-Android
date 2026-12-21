@@ -15,6 +15,38 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release tag and main ancestry
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "Release tag '${TAG}' must match vX.Y.Z or vX.Y.Z.W." >&2
+            exit 1
+          fi
+          version_name=$(sed -nE 's/^[[:space:]]*appVersionName[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*$/\1/p' gradle/libs.versions.toml)
+          if [ -z "${version_name}" ] || [ "$(printf '%s\n' "${version_name}" | wc -l)" -ne 1 ]; then
+            echo "Cannot read unique appVersionName from gradle/libs.versions.toml." >&2
+            exit 1
+          fi
+          if [ "${TAG}" != "v${version_name}" ]; then
+            echo "Release tag '${TAG}' does not match gradle/libs.versions.toml appVersionName '${version_name}'." >&2
+            exit 1
+          fi
+          sha=$(git rev-parse HEAD)
+          if ! git rev-parse --verify refs/remotes/origin/main >/dev/null 2>&1; then
+            echo "refs/remotes/origin/main is missing; refusing to sign." >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${sha}" refs/remotes/origin/main; then
+            echo "Tagged commit ${sha} (${TAG}) is not on origin/main." >&2
+            exit 1
+          fi
+          echo "Verified ${TAG} matches appVersionName ${version_name} on origin/main (${sha})."
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
