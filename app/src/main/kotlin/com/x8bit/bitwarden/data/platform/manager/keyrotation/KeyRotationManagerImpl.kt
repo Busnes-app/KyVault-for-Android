@@ -4,42 +4,60 @@ import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import com.bitwarden.core.data.util.flatMap
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import kotlinx.coroutines.flow.Flow
 import timber.log.Timber
 
 /**
- * THe default implementation of the [KeyRotationManager].
+ * The default implementation of the [KeyRotationManager].
  */
 internal class KeyRotationManagerImpl(
     private val authDiskSource: AuthDiskSource,
     private val vaultSdkSource: VaultSdkSource,
+    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
 ) : KeyRotationManager {
     private val mutableShouldRotateBiometricKey = bufferedMutableSharedFlow<Unit>()
     override val shouldRotateBiometricKey: Flow<Unit> = mutableShouldRotateBiometricKey
 
     override suspend fun rotateAuthenticatorSyncKey(userId: String) {
-        authDiskSource
-            .getAuthenticatorSyncUnlockKey(userId = userId)
-            ?.let { getRotatedKeyIfNecessary(userId = userId, keyToRotate = it) }
-            ?.let {
-                Timber.i("Rotating Authenticator Sync Unlock Key")
-                // Store the new key to disk for future usage.
-                authDiskSource.storeAuthenticatorSyncUnlockKey(
-                    userId = userId,
-                    authenticatorSyncUnlockKey = it,
-                )
+        val (sessionSnapshot, keyToRotate) = lifecycleGate.withGate {
+            val existing = authDiskSource.getAuthenticatorSyncUnlockKey(userId = userId)
+                ?: return@withGate null
+            lifecycleGate.captureSessionSnapshot(userId) to existing
+        } ?: return
+        val rotatedKey = getRotatedKeyIfNecessary(userId = userId, keyToRotate = keyToRotate)
+            ?: return
+        lifecycleGate.withGate {
+            if (!lifecycleGate.isSessionCurrent(sessionSnapshot)) return@withGate
+            if (authDiskSource.getAuthenticatorSyncUnlockKey(userId = userId) != keyToRotate) {
+                return@withGate
             }
+            Timber.i("Rotating Authenticator Sync Unlock Key")
+            // Store the new key to disk for future usage.
+            authDiskSource.storeAuthenticatorSyncUnlockKey(
+                userId = userId,
+                authenticatorSyncUnlockKey = rotatedKey,
+            )
+        }
     }
 
     override suspend fun rotateAutoUnlockKey(userId: String) {
-        authDiskSource
-            .getUserAutoUnlockKey(userId = userId)
-            ?.let { getRotatedKeyIfNecessary(userId = userId, keyToRotate = it) }
-            ?.let {
-                Timber.i("Rotating Auto Unlock Key")
-                // Store the new key to disk for future usage.
-                authDiskSource.storeUserAutoUnlockKey(userId = userId, userAutoUnlockKey = it)
+        val (sessionSnapshot, keyToRotate) = lifecycleGate.withGate {
+            val existing = authDiskSource.getUserAutoUnlockKey(userId = userId)
+                ?: return@withGate null
+            lifecycleGate.captureSessionSnapshot(userId) to existing
+        } ?: return
+        val rotatedKey = getRotatedKeyIfNecessary(userId = userId, keyToRotate = keyToRotate)
+            ?: return
+        lifecycleGate.withGate {
+            if (!lifecycleGate.isSessionCurrent(sessionSnapshot)) return@withGate
+            if (authDiskSource.getUserAutoUnlockKey(userId = userId) != keyToRotate) {
+                return@withGate
             }
+            Timber.i("Rotating Auto Unlock Key")
+            // Store the new key to disk for future usage.
+            authDiskSource.storeUserAutoUnlockKey(userId = userId, userAutoUnlockKey = rotatedKey)
+        }
     }
 
     override suspend fun rotateBiometricsKey(userId: String, decryptedBiometricsUserKey: String) {
