@@ -64,6 +64,7 @@ class VaultKeyringSignInCoordinator(
     private val hostedVaultOrigin: String = BuildConfig.HOSTED_VAULT_ORIGIN,
     private val deviceNameProvider: () -> String = { Build.MODEL.orEmpty().ifBlank { "Android" } },
     private val biometricOfferTimeoutMs: Long = DEFAULT_BIOMETRIC_OFFER_TIMEOUT_MS,
+    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
 ) {
     /**
      * Observable sign-in status for UI consumers (`LandingViewModel`, `VaultUnlockViewModel`, and
@@ -110,6 +111,8 @@ class VaultKeyringSignInCoordinator(
         val sessionId: Long,
         val verifiedKey: KeyringVerifiedUserKey,
         val scope: VaultUserKeyRecordFormat.Scope,
+        val flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
+        val accountSnapshot: VaultKeyringLifecycleGate.AccountSnapshot,
         val timeoutJob: Job,
     ) {
         fun wipeAndCancel() {
@@ -121,8 +124,7 @@ class VaultKeyringSignInCoordinator(
     private val scope = CoroutineScope(SupervisorJob() + dispatcherManager.io)
     private val stateLock = Any()
     private val sessionCounter = AtomicLong(0L)
-    private val exchangeGeneration = AtomicLong(0L)
-    private var activeExchangeUserId: String? = null
+    private val activeUiFlowId = AtomicLong(0L)
     private var pendingBiometricSave: PendingBiometricSave? = null
     private var activeExchangeJob: Job? = null
     private var lastExchangeJob: Job? = null
@@ -146,7 +148,7 @@ class VaultKeyringSignInCoordinator(
                         clearPendingBiometricSaveLocked(cancelStore = true)
                         _stateFlow.value = SignInState.Error(
                             code = event.code,
-                            message = event.message,
+                            message = userFacingMessageFor(event.code),
                         )
                     }
                 }
@@ -157,7 +159,6 @@ class VaultKeyringSignInCoordinator(
             .vaultStateEventFlow
             .onEach { vaultEvent ->
                 if (vaultEvent is VaultStateEvent.Locked) {
-                    invalidateExchangeGenerationIfUserMatches(vaultEvent.userId)
                     clearPendingBiometricSaveIfUserMatches(vaultEvent.userId)
                 }
             }
@@ -191,7 +192,14 @@ class VaultKeyringSignInCoordinator(
         fresh: Boolean = false,
         allowLoopbackHttp: Boolean = false,
     ): StartSignInResult {
-        exchangeGeneration.incrementAndGet()
+        val uiFlowId = activeUiFlowId.incrementAndGet()
+        lifecycleGate.requestCancel()
+        val flowSnapshot = lifecycleGate.withGate {
+            lifecycleGate.bumpSignInCancelledInsideGate()
+            lifecycleGate.captureFlowSnapshot(
+                activeUserId = authDiskSource.userState?.activeUserId,
+            )
+        }
         clearPendingBiometricSaveLocked(cancelStore = true)
         _stateFlow.value = SignInState.InProgress
         return withContext(dispatcherManager.io) {
@@ -199,6 +207,7 @@ class VaultKeyringSignInCoordinator(
                 val authorizeUrl = flowManager.startNativeFlow(
                     fresh = fresh,
                     allowLoopbackHttp = allowLoopbackHttp,
+                    flowSnapshot = flowSnapshot,
                 )
                 currentCoroutineContext().ensureActive()
                 StartSignInResult.AuthorizeUrl(authorizeUrl)
@@ -206,13 +215,17 @@ class VaultKeyringSignInCoordinator(
                 throw e
             } catch (e: VaultKeyringException) {
                 currentCoroutineContext().ensureActive()
-                val msg = e.message ?: "Could not start Krotri sign-in."
-                _stateFlow.value = SignInState.Error(e.code, msg)
+                val msg = userFacingMessageFor(e.code)
+                if (activeUiFlowId.get() == uiFlowId) {
+                    _stateFlow.value = SignInState.Error(e.code, msg)
+                }
                 StartSignInResult.Failed(e.code, msg)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
-                val msg = e.message ?: "Could not start Krotri sign-in."
-                _stateFlow.value = SignInState.Error(VaultKeyringErrorCode.UNAVAILABLE, msg)
+                val msg = userFacingMessageFor(VaultKeyringErrorCode.UNAVAILABLE)
+                if (activeUiFlowId.get() == uiFlowId) {
+                    _stateFlow.value = SignInState.Error(VaultKeyringErrorCode.UNAVAILABLE, msg)
+                }
                 StartSignInResult.Failed(VaultKeyringErrorCode.UNAVAILABLE, msg)
             }
         }
@@ -250,14 +263,17 @@ class VaultKeyringSignInCoordinator(
      * cache save, wiping all held sensitive key material immediately.
      */
     fun cancelSignIn() {
-        exchangeGeneration.incrementAndGet()
-        synchronized(stateLock) {
-            activeExchangeUserId = null
-            activeExchangeJob?.cancel()
-            activeExchangeJob = null
+        activeUiFlowId.incrementAndGet()
+        lifecycleGate.requestCancel()
+        lifecycleGate.withGate {
+            lifecycleGate.bumpSignInCancelledInsideGate()
+            synchronized(stateLock) {
+                activeExchangeJob?.cancel()
+                activeExchangeJob = null
+            }
+            flowManager.cancelPendingFlow()
         }
         clearPendingBiometricSaveLocked(cancelStore = true)
-        flowManager.cancelPendingFlow()
         _stateFlow.value = SignInState.Idle
     }
 
@@ -272,31 +288,66 @@ class VaultKeyringSignInCoordinator(
 
     /**
      * Commits the staged verified user key into [VaultUserKeyStore] after the user authenticates
-     * with `BiometricPrompt.CryptoObject(cipher)`. Always wipes the staged key in `finally`.
+     * with `BiometricPrompt.CryptoObject(cipher)`. Runs under [lifecycleGate] so a concurrent
+     * logout, account removal, revocation, lock, switch, or cancel prevents persisting the key
+     * (or wipes it immediately if invalidated mid-commit). Always wipes the staged key in
+     * `finally`.
      */
     fun commitBiometricCacheSave(cipher: Cipher): Boolean {
-        val pending = synchronized(stateLock) {
-            val current = pendingBiometricSave
-            pendingBiometricSave = null
-            current
-        } ?: return false
+        var pendingToWipe: PendingBiometricSave? = null
         return try {
-            val rawKey = pending.verifiedKey.copyRawKeyBytes()
-            try {
-                userKeyStore.commitSave(
-                    authenticatedCipher = cipher,
-                    userKey = rawKey,
-                    scope = pending.scope,
-                )
-            } finally {
-                rawKey.fill(0)
+            lifecycleGate.withGate {
+                val pending = synchronized(stateLock) {
+                    val current = pendingBiometricSave
+                    pendingBiometricSave = null
+                    current
+                } ?: return@withGate false
+                pendingToWipe = pending
+
+                val userId = pending.verifiedKey.vaultUserUuid
+                if (!isBiometricSaveStillEligibleInsideGate(pending, userId)) {
+                    userKeyStore.cancelSave()
+                    return@withGate false
+                }
+                val rawKey = pending.verifiedKey.copyRawKeyBytes()
+                val saved = try {
+                    userKeyStore.commitSave(
+                        authenticatedCipher = cipher,
+                        userKey = rawKey,
+                        scope = pending.scope,
+                    )
+                } finally {
+                    rawKey.fill(0)
+                }
+                if (saved && !isBiometricSaveStillEligibleInsideGate(pending, userId)) {
+                    userKeyStore.wipeForAccount(
+                        vaultUserUuid = userId,
+                        issuer = pending.scope.issuer,
+                    )
+                    return@withGate false
+                }
+                saved
             }
         } finally {
-            pending.wipeAndCancel()
+            pendingToWipe?.wipeAndCancel()
             if (_stateFlow.value is SignInState.OfferBiometricCacheSave) {
                 _stateFlow.value = SignInState.Idle
             }
         }
+    }
+
+    private fun isBiometricSaveStillEligibleInsideGate(
+        pending: PendingBiometricSave,
+        userId: String,
+    ): Boolean {
+        if (!lifecycleGate.isFlowCurrent(pending.flowSnapshot)) return false
+        if (!lifecycleGate.isAccountCurrent(pending.accountSnapshot)) return false
+        if (!accountStore.hasValidKindRecord(userId)) return false
+        val hasAccount = authDiskSource.userState?.accounts?.keys?.any {
+            VaultKeyringUuid.equalsCanonical(it, userId)
+        } == true
+        if (!hasAccount) return false
+        return !authDiskSource.getAccountTokens(userId = userId)?.accessToken.isNullOrBlank()
     }
 
     /**
@@ -310,6 +361,8 @@ class VaultKeyringSignInCoordinator(
         }
     }
 
+    internal var onInsideAccountCommitForTest: (() -> Unit)? = null
+
     internal suspend fun awaitActiveExchangeForTest() {
         val job = synchronized(stateLock) { lastExchangeJob }
         job?.join()
@@ -318,12 +371,11 @@ class VaultKeyringSignInCoordinator(
     private fun launchTokenExchangeAndUnlock(
         event: VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange,
     ) {
+        val uiFlowId = activeUiFlowId.incrementAndGet()
         synchronized(stateLock) {
-            val generation = exchangeGeneration.incrementAndGet()
-            activeExchangeUserId = null
             activeExchangeJob?.cancel()
             val job = scope.launch {
-                completeFromReadyEvent(event = event, generation = generation)
+                completeFromReadyEvent(event = event, uiFlowId = uiFlowId)
             }
             activeExchangeJob = job
             lastExchangeJob = job
@@ -333,9 +385,19 @@ class VaultKeyringSignInCoordinator(
     @Suppress("LongMethod", "ReturnCount", "TooGenericExceptionCaught")
     private suspend fun completeFromReadyEvent(
         event: VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange,
-        generation: Long,
+        uiFlowId: Long,
     ) {
+        val flowSnapshot = event.flowSnapshot
         clearPendingBiometricSaveLocked(cancelStore = true)
+        if (!lifecycleGate.isFlowCurrent(
+                snapshot = flowSnapshot,
+                currentActiveUserId = authDiskSource.userState?.activeUserId,
+                checkActiveUserUnchanged = true,
+            )
+        ) {
+            clearInProgressToIdleIfCurrent(uiFlowId)
+            return
+        }
         _stateFlow.value = SignInState.InProgress
         try {
             val tokenResp = apiClient.exchangeVaultCode(
@@ -349,6 +411,15 @@ class VaultKeyringSignInCoordinator(
                 ),
             )
             currentCoroutineContext().ensureActive()
+            if (!lifecycleGate.isFlowCurrent(
+                    snapshot = flowSnapshot,
+                    currentActiveUserId = authDiskSource.userState?.activeUserId,
+                    checkActiveUserUnchanged = true,
+                )
+            ) {
+                clearInProgressToIdleIfCurrent(uiFlowId)
+                return
+            }
             val jwtData = VaultKeyringJsonGuard.parseJwtAccountClaimsOrNull(tokenResp.accessToken)
                 ?: throw VaultKeyringException(
                     VaultKeyringErrorCode.INVALID_TRANSCRIPT,
@@ -359,6 +430,7 @@ class VaultKeyringSignInCoordinator(
             var firstOpenEncryptedPrivateKey: String? = null
             val hostedEnvUrlData = EnvironmentUrlDataJson(base = hostedVaultOrigin)
 
+            val exchangeJob = currentCoroutineContext()[Job]
             val outcome = flowManager.completeKeyringUnlock(
                 accessToken = tokenResp.accessToken,
                 vaultUserUuid = vaultUserUuid,
@@ -368,8 +440,8 @@ class VaultKeyringSignInCoordinator(
                     firstOpenEncryptedPrivateKey = generated.encryptedPrivateKey
                     generated
                 },
-                onAccountKindCommitted = { _, _ ->
-                    persistAccountAndTokens(
+                onAccountKindCommitted = { _, _, targetAccountSnapshot ->
+                    commitAccountAndTokensInsideGateOrRollback(
                         tokenResp = tokenResp,
                         userId = vaultUserUuid,
                         email = email,
@@ -377,6 +449,9 @@ class VaultKeyringSignInCoordinator(
                         name = jwtData.name,
                         hasPremium = jwtData.hasPremium,
                         hostedEnvUrlData = hostedEnvUrlData,
+                        flowSnapshot = flowSnapshot,
+                        targetAccountSnapshot = targetAccountSnapshot,
+                        exchangeJob = exchangeJob,
                     )
                 },
             )
@@ -384,10 +459,14 @@ class VaultKeyringSignInCoordinator(
 
             when (outcome) {
                 is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed -> {
-                    _stateFlow.value = SignInState.Error(
-                        code = outcome.code,
-                        message = outcome.message,
-                    )
+                    if (!lifecycleGate.isFlowCurrent(flowSnapshot)) {
+                        clearInProgressToIdleIfCurrent(uiFlowId)
+                    } else if (activeUiFlowId.get() == uiFlowId) {
+                        _stateFlow.value = SignInState.Error(
+                            code = outcome.code,
+                            message = userFacingMessageFor(outcome.code),
+                        )
+                    }
                 }
 
                 is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Unlocked -> {
@@ -395,24 +474,40 @@ class VaultKeyringSignInCoordinator(
                         outcome = outcome,
                         accessToken = tokenResp.accessToken,
                         firstOpenEncryptedPrivateKey = firstOpenEncryptedPrivateKey,
-                        generation = generation,
+                        flowSnapshot = flowSnapshot,
+                        uiFlowId = uiFlowId,
                     )
                 }
             }
         } catch (e: CancellationException) {
+            clearInProgressToIdleIfCurrent(uiFlowId)
             throw e
         } catch (e: VaultKeyringException) {
             currentCoroutineContext().ensureActive()
-            _stateFlow.value = SignInState.Error(
-                code = e.code,
-                message = e.message ?: "Krotri sign-in failed.",
-            )
-        } catch (e: Exception) {
+            if (!lifecycleGate.isFlowCurrent(flowSnapshot)) {
+                clearInProgressToIdleIfCurrent(uiFlowId)
+            } else if (activeUiFlowId.get() == uiFlowId) {
+                _stateFlow.value = SignInState.Error(
+                    code = e.code,
+                    message = userFacingMessageFor(e.code),
+                )
+            }
+        } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
-            _stateFlow.value = SignInState.Error(
-                code = VaultKeyringErrorCode.UNAVAILABLE,
-                message = e.message ?: "Krotri sign-in failed.",
-            )
+            if (!lifecycleGate.isFlowCurrent(flowSnapshot)) {
+                clearInProgressToIdleIfCurrent(uiFlowId)
+            } else if (activeUiFlowId.get() == uiFlowId) {
+                _stateFlow.value = SignInState.Error(
+                    code = VaultKeyringErrorCode.UNAVAILABLE,
+                    message = userFacingMessageFor(VaultKeyringErrorCode.UNAVAILABLE),
+                )
+            }
+        }
+    }
+
+    private fun clearInProgressToIdleIfCurrent(uiFlowId: Long) {
+        if (activeUiFlowId.get() == uiFlowId && _stateFlow.value is SignInState.InProgress) {
+            _stateFlow.value = SignInState.Idle
         }
     }
 
@@ -421,22 +516,33 @@ class VaultKeyringSignInCoordinator(
         outcome: VaultKeyringFlowManager.UnlockWithKeyringOutcome.Unlocked,
         accessToken: String,
         firstOpenEncryptedPrivateKey: String?,
-        generation: Long,
+        flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
+        uiFlowId: Long,
     ) {
         val verifiedKey = outcome.verifiedKey
+        val accountSnapshot = outcome.accountSnapshot
         var transferredToBiometricOffer = false
         try {
             val userId = outcome.metadata.vaultUserUuid
-            synchronized(stateLock) {
-                activeExchangeUserId = userId
+            if (!lifecycleGate.isFlowCurrent(flowSnapshot) ||
+                !lifecycleGate.isAccountCurrent(accountSnapshot)
+            ) {
+                clearInProgressToIdleIfCurrent(uiFlowId)
+                return
             }
             if (outcome.wasFirstOpenInitialized && !firstOpenEncryptedPrivateKey.isNullOrBlank()) {
-                authDiskSource.storeAccountCryptographicState(
-                    userId = userId,
-                    accountCryptographicState = WrappedAccountCryptographicState.V1(
-                        privateKey = firstOpenEncryptedPrivateKey,
-                    ),
-                )
+                lifecycleGate.withGate {
+                    if (lifecycleGate.isFlowCurrent(flowSnapshot) &&
+                        lifecycleGate.isAccountCurrent(accountSnapshot)
+                    ) {
+                        authDiskSource.storeAccountCryptographicState(
+                            userId = userId,
+                            accountCryptographicState = WrappedAccountCryptographicState.V1(
+                                privateKey = firstOpenEncryptedPrivateKey,
+                            ),
+                        )
+                    }
+                }
             } else if (authDiskSource.getAccountCryptographicState(userId = userId) == null) {
                 val profileCrypto = apiClient.fetchAccountProfileCryptographicState(
                     origin = hostedVaultOrigin,
@@ -444,10 +550,16 @@ class VaultKeyringSignInCoordinator(
                 )
                 currentCoroutineContext().ensureActive()
                 if (profileCrypto != null) {
-                    authDiskSource.storeAccountCryptographicState(
-                        userId = userId,
-                        accountCryptographicState = profileCrypto,
-                    )
+                    lifecycleGate.withGate {
+                        if (lifecycleGate.isFlowCurrent(flowSnapshot) &&
+                            lifecycleGate.isAccountCurrent(accountSnapshot)
+                        ) {
+                            authDiskSource.storeAccountCryptographicState(
+                                userId = userId,
+                                accountCryptographicState = profileCrypto,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -457,7 +569,8 @@ class VaultKeyringSignInCoordinator(
                 verifiedKey = verifiedKey,
                 isStillCurrent = {
                     unlockJob?.isActive != false &&
-                        exchangeGeneration.get() == generation &&
+                        lifecycleGate.isFlowCurrent(flowSnapshot) &&
+                        lifecycleGate.isAccountCurrent(accountSnapshot) &&
                         accountStore.hasValidKindRecord(userId) &&
                         VaultKeyringUuid.equalsCanonical(
                             authDiskSource.userState?.activeUserId,
@@ -467,16 +580,27 @@ class VaultKeyringSignInCoordinator(
             )
             currentCoroutineContext().ensureActive()
             if (unlockResult !is VaultUnlockResult.Success) {
-                if (exchangeGeneration.get() == generation) {
+                if (!lifecycleGate.isFlowCurrent(flowSnapshot) ||
+                    !lifecycleGate.isAccountCurrent(accountSnapshot)
+                ) {
+                    clearInProgressToIdleIfCurrent(uiFlowId)
+                } else if (activeUiFlowId.get() == uiFlowId) {
                     _stateFlow.value = SignInState.Error(
                         code = VaultKeyringErrorCode.DECRYPT_FAILED,
-                        message = "Could not initialize vault encryption keys.",
+                        message = userFacingMessageFor(VaultKeyringErrorCode.DECRYPT_FAILED),
                     )
                 }
                 return
             }
 
             vaultRepository.syncIfNecessary()
+
+            if (!lifecycleGate.isFlowCurrent(flowSnapshot) ||
+                !lifecycleGate.isAccountCurrent(accountSnapshot)
+            ) {
+                clearInProgressToIdleIfCurrent(uiFlowId)
+                return
+            }
 
             val alreadyCached = userKeyStore.hasCachedKeyFor(
                 vaultUserUuid = userId,
@@ -487,58 +611,131 @@ class VaultKeyringSignInCoordinator(
                 when (val prepared = userKeyStore.prepareSave()) {
                     is VaultUserKeyStore.PrepareResult.Ready -> {
                         val sessionId = sessionCounter.incrementAndGet()
-                        val timeoutJob = scope.launch {
-                            delay(biometricOfferTimeoutMs)
-                            expireBiometricOfferIfMatching(sessionId)
+                        val offered = lifecycleGate.withGate {
+                            val eligible = lifecycleGate.isFlowCurrent(flowSnapshot) &&
+                                lifecycleGate.isAccountCurrent(accountSnapshot) &&
+                                accountStore.hasValidKindRecord(userId) &&
+                                authDiskSource.userState?.accounts?.keys?.any {
+                                    VaultKeyringUuid.equalsCanonical(it, userId)
+                                } == true &&
+                                !authDiskSource
+                                    .getAccountTokens(userId = userId)
+                                    ?.accessToken
+                                    .isNullOrBlank()
+                            if (!eligible) {
+                                userKeyStore.cancelSave()
+                                false
+                            } else {
+                                val timeoutJob = scope.launch {
+                                    delay(biometricOfferTimeoutMs)
+                                    expireBiometricOfferIfMatching(sessionId)
+                                }
+                                synchronized(stateLock) {
+                                    pendingBiometricSave?.wipeAndCancel()
+                                    pendingBiometricSave = PendingBiometricSave(
+                                        sessionId = sessionId,
+                                        verifiedKey = verifiedKey,
+                                        scope = recordScope,
+                                        flowSnapshot = flowSnapshot,
+                                        accountSnapshot = accountSnapshot,
+                                        timeoutJob = timeoutJob,
+                                    )
+                                }
+                                true
+                            }
                         }
-                        synchronized(stateLock) {
-                            pendingBiometricSave?.wipeAndCancel()
-                            pendingBiometricSave = PendingBiometricSave(
+                        if (offered) {
+                            transferredToBiometricOffer = true
+                            _stateFlow.value = SignInState.OfferBiometricCacheSave(
+                                userId = userId,
+                                cipher = prepared.cipher,
                                 sessionId = sessionId,
-                                verifiedKey = verifiedKey,
-                                scope = recordScope,
-                                timeoutJob = timeoutJob,
                             )
+                        } else {
+                            clearInProgressToIdleIfCurrent(uiFlowId)
                         }
-                        transferredToBiometricOffer = true
-                        _stateFlow.value = SignInState.OfferBiometricCacheSave(
-                            userId = userId,
-                            cipher = prepared.cipher,
-                            sessionId = sessionId,
-                        )
                     }
 
                     VaultUserKeyStore.PrepareResult.NoDeviceLock,
                     VaultUserKeyStore.PrepareResult.DifferentAccount,
                     VaultUserKeyStore.PrepareResult.Invalidated,
                         -> {
-                        _stateFlow.value = SignInState.Idle
+                        clearInProgressToIdleIfCurrent(uiFlowId)
                     }
                 }
             } else {
-                _stateFlow.value = SignInState.Idle
+                clearInProgressToIdleIfCurrent(uiFlowId)
             }
         } finally {
-            synchronized(stateLock) {
-                if (VaultKeyringUuid.equalsCanonical(
-                        activeExchangeUserId,
-                        outcome.metadata.vaultUserUuid,
-                    )
-                ) {
-                    activeExchangeUserId = null
-                }
-            }
             if (!transferredToBiometricOffer) {
                 verifiedKey.wipe()
             }
         }
     }
 
-    private fun invalidateExchangeGenerationIfUserMatches(userId: String) {
-        synchronized(stateLock) {
-            if (VaultKeyringUuid.equalsCanonical(activeExchangeUserId, userId)) {
-                exchangeGeneration.incrementAndGet()
-            }
+    /**
+     * Must run inside [lifecycleGate.withGate] (invoked from
+     * `VaultKeyringFlowManager.commitUnlockAtomically`). Checks the captured [flowSnapshot] and
+     * [targetAccountSnapshot] before and after writing so a concurrent cancel, account switch,
+     * logout, removal, revocation, or lock leaves zero persisted account/token state.
+     */
+    @Suppress("LongMethod", "LongParameterList")
+    private fun commitAccountAndTokensInsideGateOrRollback(
+        tokenResp: VaultKeyringApiClient.VaultTokenExchangeResponse,
+        userId: String,
+        email: String,
+        isEmailVerified: Boolean?,
+        name: String?,
+        hasPremium: Boolean?,
+        hostedEnvUrlData: EnvironmentUrlDataJson,
+        flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
+        targetAccountSnapshot: VaultKeyringLifecycleGate.AccountSnapshot,
+        exchangeJob: Job?,
+    ) {
+        if (!lifecycleGate.isFlowCurrent(
+                snapshot = flowSnapshot,
+                currentActiveUserId = authDiskSource.userState?.activeUserId,
+                checkActiveUserUnchanged = true,
+            ) ||
+            !lifecycleGate.isAccountCurrent(targetAccountSnapshot) ||
+            exchangeJob?.isActive == false
+        ) {
+            throw CancellationException("Krotri sign-in invalidated before account commit.")
+        }
+        val previousUserState = authDiskSource.userState
+        val previousTokens = authDiskSource.getAccountTokens(userId = userId)
+        val previousCryptoState = authDiskSource.getAccountCryptographicState(userId = userId)
+        val previousEnvironment = environmentRepository.environment
+        val previousHasLoggedIn = settingsRepository.hasUserLoggedInOrCreatedAccount
+        val previousPendingAddition = userStateManager.hasPendingAccountAddition
+
+        persistAccountAndTokens(
+            tokenResp = tokenResp,
+            userId = userId,
+            email = email,
+            isEmailVerified = isEmailVerified,
+            name = name,
+            hasPremium = hasPremium,
+            hostedEnvUrlData = hostedEnvUrlData,
+        )
+
+        if (!lifecycleGate.isFlowCurrent(flowSnapshot) ||
+            !lifecycleGate.isAccountCurrent(targetAccountSnapshot) ||
+            exchangeJob?.isActive == false
+        ) {
+            authDiskSource.userState = previousUserState
+            authDiskSource.storeAccountTokens(
+                userId = userId,
+                accountTokens = previousTokens,
+            )
+            authDiskSource.storeAccountCryptographicState(
+                userId = userId,
+                accountCryptographicState = previousCryptoState,
+            )
+            environmentRepository.environment = previousEnvironment
+            settingsRepository.hasUserLoggedInOrCreatedAccount = previousHasLoggedIn
+            userStateManager.hasPendingAccountAddition = previousPendingAddition
+            throw CancellationException("Krotri sign-in invalidated during account commit.")
         }
     }
 
@@ -569,6 +766,7 @@ class VaultKeyringSignInCoordinator(
                 expiresAtSec = clock.instant().epochSecond + tokenResp.expiresInSeconds,
             ),
         )
+        onInsideAccountCommitForTest?.invoke()
         environmentRepository.environment = Environment.SelfHosted(
             environmentUrlData = hostedEnvUrlData,
         )
@@ -708,8 +906,50 @@ class VaultKeyringSignInCoordinator(
         }
     }
 
-    /** Constants for [VaultKeyringSignInCoordinator]. */
+    /** Constants and fixed user-facing error messages for [VaultKeyringSignInCoordinator]. */
     companion object {
         private const val DEFAULT_BIOMETRIC_OFFER_TIMEOUT_MS: Long = 2L * 60L * 1000L
+
+        /**
+         * Maps a typed [VaultKeyringErrorCode] to a fixed user-facing message so raw exception
+         * text or internal transport details are never displayed in the UI.
+         */
+        fun userFacingMessageFor(code: VaultKeyringErrorCode): String = when (code) {
+            VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT ->
+                VaultKeyringFlowManager.EXISTING_ORDINARY_ACCOUNT_MESSAGE
+
+            VaultKeyringErrorCode.INVALID_TRANSCRIPT ->
+                "Krotri sign-in could not be verified. Please try signing in again."
+
+            VaultKeyringErrorCode.INVALID_AUTHORIZE_URL ->
+                "Could not verify the Krotri sign-in address. Please try again."
+
+            VaultKeyringErrorCode.INVALID_FRAGMENT ->
+                "Krotri sign-in returned an invalid key handoff. Please try signing in again."
+
+            VaultKeyringErrorCode.DOWNGRADE_REFUSED ->
+                "This vault requires a newer encryption key version. Please sign in with Krotri again."
+
+            VaultKeyringErrorCode.DECRYPT_FAILED ->
+                "Could not unlock your vault encryption keys. Please sign in with Krotri again."
+
+            VaultKeyringErrorCode.BINDING_EXPIRED ->
+                "Krotri sign-in expired before completion. Please try signing in again."
+
+            VaultKeyringErrorCode.CODE_EXPIRED ->
+                "Krotri sign-in code expired. Please try signing in again."
+
+            VaultKeyringErrorCode.SEED_MISSING ->
+                "Krotri sign-in timed out or was interrupted. Please try signing in again."
+
+            VaultKeyringErrorCode.CONTINUED_WITHOUT_KEY ->
+                "Krotri sign-in completed without your vault encryption key. Please try again."
+
+            VaultKeyringErrorCode.ACCOUNT_IDENTITY_MISMATCH ->
+                "This Krotri sign-in does not match the vault account on this phone."
+
+            VaultKeyringErrorCode.UNAVAILABLE ->
+                "Krotri sign-in is temporarily unavailable. Please try again."
+        }
     }
 }

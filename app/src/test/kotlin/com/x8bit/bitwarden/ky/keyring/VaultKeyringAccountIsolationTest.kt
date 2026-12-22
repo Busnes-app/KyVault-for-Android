@@ -245,7 +245,7 @@ class VaultKeyringAccountIsolationTest {
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch,
                     generateFirstOpenKeys = { error("not first open") },
-                    onAccountKindCommitted = { _, _ -> postCommitCalled.set(true) },
+                    onAccountKindCommitted = { _, _, _ -> postCommitCalled.set(true) },
                 )
 
                 assertTrue(outcome is UnlockWithKeyringOutcome.Failed)
@@ -293,7 +293,7 @@ class VaultKeyringAccountIsolationTest {
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch,
                     generateFirstOpenKeys = { error("not first open") },
-                    onAccountKindCommitted = { _, _ -> commitHookCalled.set(true) },
+                    onAccountKindCommitted = { _, _, _ -> commitHookCalled.set(true) },
                 )
 
                 assertTrue(outcome is UnlockWithKeyringOutcome.Failed)

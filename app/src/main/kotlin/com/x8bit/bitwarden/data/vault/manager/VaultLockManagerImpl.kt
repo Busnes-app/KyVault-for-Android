@@ -55,6 +55,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.update
 import com.x8bit.bitwarden.ky.keyring.KeyringVerifiedUserKey
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
@@ -112,6 +113,7 @@ internal class VaultLockManagerImpl(
     context: Context,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
+    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
 ) : VaultLockManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val ioScope = CoroutineScope(dispatcherManager.io)
@@ -154,8 +156,6 @@ internal class VaultLockManagerImpl(
 
     override val vaultStateEventFlow: Flow<VaultStateEvent>
         get() = mutableVaultStateEventSharedFlow.asSharedFlow()
-
-    private val unlockPublishLock = Any()
 
     override var isFromLockFlow: Boolean = false
 
@@ -268,7 +268,8 @@ internal class VaultLockManagerImpl(
         isStillCurrent: () -> Boolean = { true },
     ): VaultUnlockResult =
         flow {
-            setVaultToUnlocking(userId = userId)
+            val unlockSnapshot = setVaultToUnlockingAndSnapshotEpoch(userId = userId)
+            val wasLoggedInAtStart = !isUserLoggedOut(userId = userId)
             emit(
                 vaultSdkSource
                     .initializeCrypto(
@@ -309,6 +310,8 @@ internal class VaultLockManagerImpl(
                                 userId = userId,
                                 initUserCryptoMethod = initUserCryptoMethod,
                                 isKeyringUnlock = isKeyringUnlock,
+                                unlockSnapshot = unlockSnapshot,
+                                wasLoggedInAtStart = wasLoggedInAtStart,
                                 isStillCurrent = isStillCurrent,
                             )
                         },
@@ -318,11 +321,14 @@ internal class VaultLockManagerImpl(
             .onCompletion { setVaultToNotUnlocking(userId = userId) }
             .first()
 
+    @Suppress("LongParameterList")
     private suspend fun completeInitializeVaultCrypto(
         initializeCryptoResult: InitializeCryptoResult,
         userId: String,
         initUserCryptoMethod: InitUserCryptoMethod,
         isKeyringUnlock: Boolean,
+        unlockSnapshot: VaultKeyringLifecycleGate.AccountSnapshot,
+        wasLoggedInAtStart: Boolean,
         isStillCurrent: () -> Boolean,
     ): VaultUnlockResult {
         val unlockResult = initializeCryptoResult.toVaultUnlockResult()
@@ -331,6 +337,8 @@ internal class VaultLockManagerImpl(
                 userId = userId,
                 initUserCryptoMethod = initUserCryptoMethod,
                 isKeyringUnlock = isKeyringUnlock,
+                unlockSnapshot = unlockSnapshot,
+                wasLoggedInAtStart = wasLoggedInAtStart,
                 isStillCurrent = isStillCurrent,
             )
             return if (published) {
@@ -357,17 +365,32 @@ internal class VaultLockManagerImpl(
         incrementInvalidUnlockCount(userId = userId)
     }
 
+    @Suppress("LongParameterList")
     private suspend fun onUnlockSuccess(
         userId: String,
         initUserCryptoMethod: InitUserCryptoMethod,
         isKeyringUnlock: Boolean,
+        unlockSnapshot: VaultKeyringLifecycleGate.AccountSnapshot,
+        wasLoggedInAtStart: Boolean,
         isStillCurrent: () -> Boolean,
     ): Boolean {
-        if (!isStillCurrent()) {
-            synchronized(unlockPublishLock) {
+        val validBeforeSideEffects = lifecycleGate.withGate {
+            if (!isUnlockValidInsideGate(
+                    userId = userId,
+                    unlockSnapshot = unlockSnapshot,
+                    isKeyringUnlock = isKeyringUnlock,
+                    wasLoggedInAtStart = wasLoggedInAtStart,
+                    isStillCurrent = isStillCurrent,
+                )
+            ) {
                 vaultSdkSource.clearCrypto(userId = userId)
                 mutableVaultUnlockDataStateFlow.update { it.update(userId, null) }
+                false
+            } else {
+                true
             }
+        }
+        if (!validBeforeSideEffects) {
             return false
         }
         Timber.d("[Auth] Vault unlocked, method: %s", initUserCryptoMethod.logTag)
@@ -381,7 +404,14 @@ internal class VaultLockManagerImpl(
         if (!isKeyring) {
             pinProtectedUserKeyManager.migratePinProtectedUserKeyIfNeeded(userId = userId)
         }
-        if (!setVaultToUnlocked(userId = userId, isStillCurrent = isStillCurrent)) {
+        if (!setVaultToUnlocked(
+                userId = userId,
+                unlockSnapshot = unlockSnapshot,
+                isKeyringUnlock = isKeyringUnlock,
+                wasLoggedInAtStart = wasLoggedInAtStart,
+                isStillCurrent = isStillCurrent,
+            )
+        ) {
             return false
         }
         if (!isKeyring) {
@@ -476,22 +506,65 @@ internal class VaultLockManagerImpl(
         )
     }
 
+    @Suppress("ReturnCount")
+    private fun isUnlockValidInsideGate(
+        userId: String,
+        unlockSnapshot: VaultKeyringLifecycleGate.AccountSnapshot?,
+        isKeyringUnlock: Boolean,
+        wasLoggedInAtStart: Boolean,
+        isStillCurrent: () -> Boolean,
+    ): Boolean {
+        if (unlockSnapshot != null && !lifecycleGate.isAccountCurrent(unlockSnapshot)) {
+            return false
+        }
+        if (isKeyringUnlock) {
+            val currentUserState = authDiskSource.userState
+            val accountPresent = currentUserState?.accounts?.keys?.any {
+                VaultKeyringUuid.equalsCanonical(it, userId)
+            } == true
+            if (!accountPresent ||
+                !VaultKeyringUuid.equalsCanonical(currentUserState.activeUserId, userId)
+            ) {
+                return false
+            }
+            if (wasLoggedInAtStart && isUserLoggedOut(userId = userId)) {
+                return false
+            }
+            if (vaultKeyringAccountStore != null &&
+                !vaultKeyringAccountStore.hasValidKindRecord(userId)
+            ) {
+                return false
+            }
+        }
+        return isStillCurrent()
+    }
+
     private fun setVaultToUnlocked(
         userId: String,
+        unlockSnapshot: VaultKeyringLifecycleGate.AccountSnapshot? = null,
+        isKeyringUnlock: Boolean = false,
+        wasLoggedInAtStart: Boolean = false,
         isStillCurrent: () -> Boolean = { true },
     ): Boolean {
-        val wasVaultUnlocked = synchronized(unlockPublishLock) {
-            if (!isStillCurrent()) {
+        val wasVaultUnlocked = lifecycleGate.withGate {
+            if (!isUnlockValidInsideGate(
+                    userId = userId,
+                    unlockSnapshot = unlockSnapshot,
+                    isKeyringUnlock = isKeyringUnlock,
+                    wasLoggedInAtStart = wasLoggedInAtStart,
+                    isStillCurrent = isStillCurrent,
+                )
+            ) {
                 vaultSdkSource.clearCrypto(userId = userId)
                 mutableVaultUnlockDataStateFlow.update { it.update(userId, null) }
-                return false
+                return@withGate null
             }
             val alreadyUnlocked = isVaultUnlocked(userId = userId)
             mutableVaultUnlockDataStateFlow.update {
                 it.update(userId, VaultUnlockData.Status.UNLOCKED)
             }
             alreadyUnlocked
-        }
+        } ?: return false
         // If we are unlocking an account with a timeout of Never, we should make sure to store the
         // auto-unlock key.
         storeUserAutoUnlockKeyIfNecessary(userId = userId)
@@ -502,7 +575,8 @@ internal class VaultLockManagerImpl(
     }
 
     private fun setVaultToLocked(userId: String) {
-        val wasVaultLocked = synchronized(unlockPublishLock) {
+        val wasVaultLocked = lifecycleGate.withGate {
+            lifecycleGate.bumpVaultLockedInsideGate(userId)
             val alreadyLocked = !isVaultUnlocked(userId = userId) &&
                 !isVaultUnlocking(userId = userId)
             vaultSdkSource.clearCrypto(userId = userId)
@@ -524,10 +598,14 @@ internal class VaultLockManagerImpl(
         }
     }
 
-    private fun setVaultToUnlocking(userId: String) {
+    private fun setVaultToUnlockingAndSnapshotEpoch(
+        userId: String,
+    ): VaultKeyringLifecycleGate.AccountSnapshot = lifecycleGate.withGate {
+        val snapshot = lifecycleGate.captureAccountSnapshot(userId)
         mutableVaultUnlockDataStateFlow.update {
             it.update(userId, VaultUnlockData.Status.UNLOCKING)
         }
+        snapshot
     }
 
     private fun setVaultToNotUnlocking(userId: String) {
@@ -722,6 +800,10 @@ internal class VaultLockManagerImpl(
         previousActiveUserId: String,
         currentActiveUserId: String,
     ) {
+        // Synchronously invalidate any in-flight unlock for the switched-away user.
+        lifecycleGate.withGate {
+            lifecycleGate.bumpVaultLockedInsideGate(previousActiveUserId)
+        }
         // Make sure to clear the now-active user's timeout job.
         userIdTimerJobMap.remove(key = currentActiveUserId)?.job?.cancel()
         // Check if the user's timeout action should be performed as we switch away.

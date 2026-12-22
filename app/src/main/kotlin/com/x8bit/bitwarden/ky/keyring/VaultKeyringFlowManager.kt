@@ -51,6 +51,7 @@ class VaultKeyringFlowManager(
     private val settingsDiskSource: SettingsDiskSource? = null,
     private val biometricsEncryptionManager: BiometricsEncryptionManager? = null,
     private val purgeLocalVaultData: (suspend (vaultUserUuid: String) -> Boolean)? = null,
+    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
 ) {
     /**
      * Lifecycle events emitted by the native keyring sign-in flow.
@@ -65,6 +66,7 @@ class VaultKeyringFlowManager(
             val vaultCodeVerifier: String,
             val redirectUri: String,
             val flowEpoch: Long,
+            val flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         ) : FlowEvent()
 
         /** Native sign-in flow failed with typed [code] and human-readable [message]. */
@@ -83,6 +85,7 @@ class VaultKeyringFlowManager(
             val verifiedKey: KeyringVerifiedUserKey,
             val metadata: VaultKeyringAccountStore.KeyringAccountMetadata,
             val wasFirstOpenInitialized: Boolean,
+            val accountSnapshot: VaultKeyringLifecycleGate.AccountSnapshot,
         ) : UnlockWithKeyringOutcome() {
             /** Convenience defensive copy of the 64-byte user key bytes. */
             val userKey: ByteArray get() = verifiedKey.copyRawKeyBytes()
@@ -110,6 +113,7 @@ class VaultKeyringFlowManager(
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val lock = Any()
     private var pendingFlow: PendingVaultNativeFlow? = null
+    private var pendingFlowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot? = null
     private var acceptedCallback: AcceptedCallback? = null
     private var activeCompletion: ActiveCompletion? = null
     private var expiryJob: Job? = null
@@ -118,6 +122,7 @@ class VaultKeyringFlowManager(
 
     private data class AcceptedCallback(
         val flow: PendingVaultNativeFlow,
+        val flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         val fragment: VaultHandoffFragment?,
         val epoch: Long,
     ) {
@@ -140,12 +145,17 @@ class VaultKeyringFlowManager(
 
     private data class CompletionContext(
         val completionEpoch: Long,
+        val flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         val expiresAtMonotonicMs: Long,
         val vaultUserUuid: String,
         val initialWipeGen: Long,
         val expectedIssuer: String,
         val onAccountKindCommitted: (
-            (KeyringVerifiedUserKey, VaultKeyringAccountStore.KeyringAccountMetadata) -> Unit
+            (
+                KeyringVerifiedUserKey,
+                VaultKeyringAccountStore.KeyringAccountMetadata,
+                VaultKeyringLifecycleGate.AccountSnapshot,
+            ) -> Unit
         )?,
     )
 
@@ -168,6 +178,7 @@ class VaultKeyringFlowManager(
     fun startNativeFlow(
         fresh: Boolean = false,
         allowLoopbackHttp: Boolean = false,
+        flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot? = null,
     ): String {
         if (!isHostedBrand || hostedVaultOrigin.isBlank() || hostedIssuerOrigin.isBlank()) {
             throw VaultKeyringException(
@@ -175,11 +186,16 @@ class VaultKeyringFlowManager(
                 "Hosted Krotri Vault keyring sign-in is disabled in this build.",
             )
         }
+        val capturedSnapshot = flowSnapshot
+            ?: lifecycleGate.captureFlowSnapshot(
+                activeUserId = authDiskSource?.userState?.activeUserId,
+            )
         val reservedEpoch = synchronized(lock) {
             expiryJob?.cancel()
             expiryJob = null
             pendingFlow?.wipe()
             pendingFlow = null
+            pendingFlowSnapshot = null
             acceptedCallback?.wipe()
             acceptedCallback = null
             activeCompletion?.wipe()
@@ -240,6 +256,7 @@ class VaultKeyringFlowManager(
                     fresh = fresh,
                 )
                 pendingFlow = newFlow
+                pendingFlowSnapshot = capturedSnapshot
                 scheduleExpiryLocked(reservedEpoch, newFlow.expiresAtMonotonicMs)
             }
             return verifiedUrl
@@ -260,6 +277,7 @@ class VaultKeyringFlowManager(
     ): Deferred<Boolean> {
         val result = CompletableDeferred<Boolean>()
         val flowSnapshot: PendingVaultNativeFlow
+        val lifecycleSnapshot: VaultKeyringLifecycleGate.FlowSnapshot
         val currentEpoch: Long
         val parsed: VaultCallbackParseResult
         synchronized(lock) {
@@ -274,6 +292,7 @@ class VaultKeyringFlowManager(
                 expiryJob = null
                 active.wipe()
                 pendingFlow = null
+                pendingFlowSnapshot = null
                 result.complete(false)
                 return result
             }
@@ -288,6 +307,11 @@ class VaultKeyringFlowManager(
                 return result
             }
             pendingFlow = null
+            lifecycleSnapshot = pendingFlowSnapshot
+                ?: lifecycleGate.captureFlowSnapshot(
+                    activeUserId = authDiskSource?.userState?.activeUserId,
+                )
+            pendingFlowSnapshot = null
             flowSnapshot = active
             currentEpoch = flowEpoch
         }
@@ -316,6 +340,7 @@ class VaultKeyringFlowManager(
                 launchNativeExchange(
                     parsed = parsed,
                     flowSnapshot = flowSnapshot,
+                    lifecycleSnapshot = lifecycleSnapshot,
                     currentEpoch = currentEpoch,
                     result = result,
                 )
@@ -342,6 +367,7 @@ class VaultKeyringFlowManager(
     private fun launchNativeExchange(
         parsed: VaultCallbackParseResult.Success,
         flowSnapshot: PendingVaultNativeFlow,
+        lifecycleSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         currentEpoch: Long,
         result: CompletableDeferred<Boolean>,
     ) {
@@ -362,6 +388,7 @@ class VaultKeyringFlowManager(
                 retainedFlow = acceptExchangeLocked(
                     currentEpoch = currentEpoch,
                     flowSnapshot = flowSnapshot,
+                    lifecycleSnapshot = lifecycleSnapshot,
                     fragment = parsed.fragment,
                     vaultCode = exchangeResp.code,
                 )
@@ -411,6 +438,7 @@ class VaultKeyringFlowManager(
     private fun acceptExchangeLocked(
         currentEpoch: Long,
         flowSnapshot: PendingVaultNativeFlow,
+        lifecycleSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         fragment: VaultHandoffFragment?,
         vaultCode: String,
     ): Boolean = synchronized(lock) {
@@ -430,6 +458,7 @@ class VaultKeyringFlowManager(
             acceptedCallback?.wipe()
             acceptedCallback = AcceptedCallback(
                 flow = flowSnapshot,
+                flowSnapshot = lifecycleSnapshot,
                 fragment = fragment,
                 epoch = currentEpoch,
             )
@@ -439,6 +468,7 @@ class VaultKeyringFlowManager(
                 vaultCodeVerifier = flowSnapshot.vaultCodeVerifier,
                 redirectUri = flowSnapshot.redirectUri,
                 flowEpoch = currentEpoch,
+                flowSnapshot = lifecycleSnapshot,
             )
             true
         }
@@ -475,7 +505,11 @@ class VaultKeyringFlowManager(
         expectedFlowEpoch: Long,
         generateFirstOpenKeys: suspend () -> GeneratedAccountKeys,
         onAccountKindCommitted: (
-            (KeyringVerifiedUserKey, VaultKeyringAccountStore.KeyringAccountMetadata) -> Unit
+            (
+                KeyringVerifiedUserKey,
+                VaultKeyringAccountStore.KeyringAccountMetadata,
+                VaultKeyringLifecycleGate.AccountSnapshot,
+            ) -> Unit
         )? = null,
     ): UnlockWithKeyringOutcome {
         val canonicalUserId = VaultKeyringUuid.canonicalize(vaultUserUuid)
@@ -498,6 +532,7 @@ class VaultKeyringFlowManager(
         val accepted = completion.accepted
         val ctx = CompletionContext(
             completionEpoch = completion.epoch,
+            flowSnapshot = accepted.flowSnapshot,
             expiresAtMonotonicMs = accepted.flow.expiresAtMonotonicMs,
             vaultUserUuid = canonicalUserId,
             initialWipeGen = initialWipeGen,
@@ -837,14 +872,14 @@ class VaultKeyringFlowManager(
                             "Local vault data for account was not empty after cleanup.",
                         )
                     }
-                    checkCompletionState(ctx, bindingIssuer = metadata.issuer)?.let {
-                        return@withAccountCreationLock it
-                    }
                     if (isExistingOrdinaryLocalAccount(userId)) {
                         return@withAccountCreationLock UnlockWithKeyringOutcome.Failed(
                             VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
                             EXISTING_ORDINARY_ACCOUNT_MESSAGE,
                         )
+                    }
+                    checkCompletionState(ctx, bindingIssuer = metadata.issuer)?.let {
+                        return@withAccountCreationLock it
                     }
                     if (!purgeAndVerifyLeftoverOrdinaryCredentials(userId)) {
                         return@withAccountCreationLock UnlockWithKeyringOutcome.Failed(
@@ -855,27 +890,64 @@ class VaultKeyringFlowManager(
                 }
 
                 accountStore.withAccountRegistrationLock(userId) {
-                    if (isExistingOrdinaryLocalAccount(userId)) {
-                        return@withAccountRegistrationLock UnlockWithKeyringOutcome.Failed(
-                            VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
-                            EXISTING_ORDINARY_ACCOUNT_MESSAGE,
+                    lifecycleGate.withGate {
+                        if (isExistingOrdinaryLocalAccount(userId)) {
+                            return@withGate UnlockWithKeyringOutcome.Failed(
+                                VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
+                                EXISTING_ORDINARY_ACCOUNT_MESSAGE,
+                            )
+                        }
+                        if (!lifecycleGate.isFlowCurrent(
+                                snapshot = ctx.flowSnapshot,
+                                currentActiveUserId = authDiskSource?.userState?.activeUserId,
+                                checkActiveUserUnchanged = true,
+                            )
+                        ) {
+                            return@withGate UnlockWithKeyringOutcome.Failed(
+                                VaultKeyringErrorCode.SEED_MISSING,
+                                "Keyring sign-in flow was cancelled or superseded.",
+                            )
+                        }
+                        val targetAccountSnapshot = lifecycleGate.captureAccountSnapshot(userId)
+                        val failure = persistKindAndProvenanceLocked(
+                            metadata = metadata,
+                            ctx = ctx,
+                            isFreshRegistration = isFreshRegistration,
+                        )
+                        if (failure != null) {
+                            return@withGate failure
+                        }
+                        try {
+                            ctx.onAccountKindCommitted?.invoke(
+                                verifiedKey,
+                                metadata,
+                                targetAccountSnapshot,
+                            )
+                            if (!lifecycleGate.isFlowCurrent(ctx.flowSnapshot) ||
+                                !lifecycleGate.isAccountCurrent(targetAccountSnapshot)
+                            ) {
+                                throw CancellationException(
+                                    "Keyring sign-in invalidated during account commit.",
+                                )
+                            }
+                        } catch (e: Throwable) {
+                            if (isFreshRegistration) {
+                                accountStore.clearAccount(userId)
+                                authDiskSource?.storeKeyringAccountProvenance(
+                                    userId = userId,
+                                    isKeyring = false,
+                                )
+                            }
+                            throw e
+                        }
+                        committed = true
+                        UnlockWithKeyringOutcome.Unlocked(
+                            verifiedKey = verifiedKey,
+                            metadata = metadata,
+                            wasFirstOpenInitialized = wasFirstOpenInitialized,
+                            accountSnapshot = targetAccountSnapshot,
                         )
                     }
-                    val failure = persistKindAndProvenanceLocked(
-                        metadata = metadata,
-                        ctx = ctx,
-                        isFreshRegistration = isFreshRegistration,
-                    )
-                    if (failure != null) {
-                        return@withAccountRegistrationLock failure
-                    }
-                    ctx.onAccountKindCommitted?.invoke(verifiedKey, metadata)
-                    committed = true
-                    UnlockWithKeyringOutcome.Unlocked(
-                        verifiedKey = verifiedKey,
-                        metadata = metadata,
-                        wasFirstOpenInitialized = wasFirstOpenInitialized,
-                    )
                 }
             }
         } finally {
@@ -1020,6 +1092,17 @@ class VaultKeyringFlowManager(
                 "Keyring sign-in flow was cancelled or superseded.",
             )
         }
+        if (!lifecycleGate.isFlowCurrent(
+                snapshot = ctx.flowSnapshot,
+                currentActiveUserId = authDiskSource?.userState?.activeUserId,
+                checkActiveUserUnchanged = true,
+            )
+        ) {
+            return UnlockWithKeyringOutcome.Failed(
+                VaultKeyringErrorCode.SEED_MISSING,
+                "Keyring sign-in flow was cancelled or superseded.",
+            )
+        }
         if ((accountWipeGenerations[ctx.vaultUserUuid] ?: 0L) != ctx.initialWipeGen) {
             return UnlockWithKeyringOutcome.Failed(
                 VaultKeyringErrorCode.SEED_MISSING,
@@ -1040,16 +1123,21 @@ class VaultKeyringFlowManager(
      * held seed, `#kh=`, and subkey buffers immediately.
      */
     fun cancelPendingFlow() {
-        synchronized(lock) {
-            expiryJob?.cancel()
-            expiryJob = null
-            pendingFlow?.wipe()
-            pendingFlow = null
-            acceptedCallback?.wipe()
-            acceptedCallback = null
-            activeCompletion?.wipe()
-            flowEpoch++
-            _events.value = FlowEvent.Idle
+        lifecycleGate.requestCancel()
+        lifecycleGate.withGate {
+            lifecycleGate.bumpSignInCancelledInsideGate()
+            synchronized(lock) {
+                expiryJob?.cancel()
+                expiryJob = null
+                pendingFlow?.wipe()
+                pendingFlow = null
+                pendingFlowSnapshot = null
+                acceptedCallback?.wipe()
+                acceptedCallback = null
+                activeCompletion?.wipe()
+                flowEpoch++
+                _events.value = FlowEvent.Idle
+            }
         }
     }
 
@@ -1078,6 +1166,7 @@ class VaultKeyringFlowManager(
         expiryJob = null
         pendingFlow?.wipe()
         pendingFlow = null
+        pendingFlowSnapshot = null
         acceptedCallback?.wipe()
         acceptedCallback = null
         activeCompletion?.takeIf { it.epoch == epoch }?.wipe()
@@ -1096,23 +1185,29 @@ class VaultKeyringFlowManager(
      *
      * Returns `true` if the kind record commit succeeded; `false` if cleanup is pending retry.
      */
-    fun wipeForTier1(vaultUserUuid: String): Boolean = synchronized(lock) {
+    fun wipeForTier1(vaultUserUuid: String): Boolean {
         val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
-        accountWipeGenerations[canonicalId] =
-            (accountWipeGenerations[canonicalId] ?: 0L) + 1L
-        val issuer = accountStore.getAccountKind(canonicalId)?.issuer
-        userKeyStore.wipeForAccount(
-            vaultUserUuid = canonicalId,
-            issuer = issuer,
-        )
-        val cleared = accountStore.clearAccount(canonicalId)
-        if (cleared) {
-            authDiskSource?.storeKeyringAccountProvenance(
-                userId = canonicalId,
-                isKeyring = false,
-            )
+        lifecycleGate.requestAccountInvalidation(canonicalId)
+        return lifecycleGate.withGate {
+            lifecycleGate.bumpAccountInvalidatedInsideGate(canonicalId)
+            synchronized(lock) {
+                accountWipeGenerations[canonicalId] =
+                    (accountWipeGenerations[canonicalId] ?: 0L) + 1L
+                val issuer = accountStore.getAccountKind(canonicalId)?.issuer
+                userKeyStore.wipeForAccount(
+                    vaultUserUuid = canonicalId,
+                    issuer = issuer,
+                )
+                val cleared = accountStore.clearAccount(canonicalId)
+                if (cleared) {
+                    authDiskSource?.storeKeyringAccountProvenance(
+                        userId = canonicalId,
+                        isKeyring = false,
+                    )
+                }
+                cleared
+            }
         }
-        cleared
     }
 
     /**
@@ -1120,15 +1215,19 @@ class VaultKeyringFlowManager(
      * while preserving local DB and kind record, leaving other accounts and in-flight flows intact.
      */
     fun wipeForTier2(vaultUserUuid: String) {
-        synchronized(lock) {
-            val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
-            accountWipeGenerations[canonicalId] =
-                (accountWipeGenerations[canonicalId] ?: 0L) + 1L
-            val issuer = accountStore.getAccountKind(canonicalId)?.issuer
-            userKeyStore.wipeForAccount(
-                vaultUserUuid = canonicalId,
-                issuer = issuer,
-            )
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        lifecycleGate.requestAccountInvalidation(canonicalId)
+        lifecycleGate.withGate {
+            lifecycleGate.bumpAccountInvalidatedInsideGate(canonicalId)
+            synchronized(lock) {
+                accountWipeGenerations[canonicalId] =
+                    (accountWipeGenerations[canonicalId] ?: 0L) + 1L
+                val issuer = accountStore.getAccountKind(canonicalId)?.issuer
+                userKeyStore.wipeForAccount(
+                    vaultUserUuid = canonicalId,
+                    issuer = issuer,
+                )
+            }
         }
     }
 

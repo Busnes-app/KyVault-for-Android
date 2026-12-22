@@ -132,6 +132,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultRefreshTierClassifier
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
@@ -186,6 +187,7 @@ internal class AuthRepositoryImpl(
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
+    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
 ) : AuthRepository,
     AuthRequestManager by authRequestManager,
     AuthStateManager by authStateManager,
@@ -900,38 +902,52 @@ internal class AuthRepositoryImpl(
             )
 
     override fun switchAccount(userId: String): SwitchAccountResult {
-        val currentUserState = authDiskSource.userState ?: return SwitchAccountResult.NoChange
-        val previousActiveUserId = currentUserState.activeUserId
-        val updateEnvironment: () -> Unit = {
-            environmentRepository.environment = currentUserState
-                .activeAccount
-                .settings
-                .environmentUrlData
-                .toEnvironmentUrlsOrDefault()
+        val initialUserState = authDiskSource.userState ?: return SwitchAccountResult.NoChange
+        if (userId != initialUserState.activeUserId && userId in initialUserState.accounts.keys) {
+            lifecycleGate.requestAccountInvalidation(initialUserState.activeUserId)
         }
+        return lifecycleGate.withGate {
+            val currentUserState = authDiskSource.userState
+                ?: return@withGate SwitchAccountResult.NoChange
+            val previousActiveUserId = currentUserState.activeUserId
+            val updateEnvironment: () -> Unit = {
+                environmentRepository.environment = currentUserState
+                    .activeAccount
+                    .settings
+                    .environmentUrlData
+                    .toEnvironmentUrlsOrDefault()
+            }
 
-        if (userId == previousActiveUserId) {
-            // We need to make sure that the environment is set back to the correct spot.
-            updateEnvironment()
-            // No switching to do but clear any pending account additions
+            if (userId == previousActiveUserId) {
+                // We need to make sure that the environment is set back to the correct spot.
+                updateEnvironment()
+                // No switching to do but clear any pending account additions
+                userStateManager.hasPendingAccountAddition = false
+                return@withGate SwitchAccountResult.NoChange
+            }
+
+            if (userId !in currentUserState.accounts.keys) {
+                // We need to make sure that the environment is set back to the correct spot.
+                updateEnvironment()
+                // The requested user is not currently stored
+                return@withGate SwitchAccountResult.NoChange
+            }
+
+            // Bump lifecycle epochs atomically with the active-account switch so any in-flight
+            // sign-in, unlock, or biometric cache save for the previous account cannot commit.
+            lifecycleGate.bumpAccountSwitchInsideGate(
+                previousUserId = previousActiveUserId,
+                newActiveUserId = userId,
+            )
+
+            // Switch to the new user
+            authDiskSource.userState = currentUserState.copy(activeUserId = userId)
+
+            // Clear any pending account additions
             userStateManager.hasPendingAccountAddition = false
-            return SwitchAccountResult.NoChange
+
+            SwitchAccountResult.AccountSwitched
         }
-
-        if (userId !in currentUserState.accounts.keys) {
-            // We need to make sure that the environment is set back to the correct spot.
-            updateEnvironment()
-            // The requested user is not currently stored
-            return SwitchAccountResult.NoChange
-        }
-
-        // Switch to the new user
-        authDiskSource.userState = currentUserState.copy(activeUserId = userId)
-
-        // Clear any pending account additions
-        userStateManager.hasPendingAccountAddition = false
-
-        return SwitchAccountResult.AccountSwitched
     }
 
     @Suppress("LongMethod")

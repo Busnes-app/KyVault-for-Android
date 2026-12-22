@@ -90,6 +90,8 @@ class VaultKeyringSignInCoordinatorTest {
     private var serverPrivateKey: String? = "2.existing-web-private-key"
     private var serverSubkey: ByteArray = ByteArray(32).also { random.nextBytes(it) }
     private var tokenReturnDuplicateKey: Boolean = false
+    private var tokenRawOverride: Pair<Int, String>? = null
+    private var bindingRawOverride: Pair<Int, String>? = null
     private var initializeReturns409: Boolean = false
     private var profilePrivateKey: String? = null
     private var tokenExchangeHook: (() -> Unit)? = null
@@ -131,8 +133,11 @@ class VaultKeyringSignInCoordinatorTest {
             val rawForm = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             lastTokenFormParams = parseForm(rawForm)
             tokenExchangeHook?.invoke()
+            val override = tokenRawOverride
             val jwt = buildTestJwt(sub = testUserUuid, email = testEmail)
-            if (tokenReturnDuplicateKey) {
+            if (override != null) {
+                sendJson(ex, override.first, override.second)
+            } else if (tokenReturnDuplicateKey) {
                 sendJson(
                     ex,
                     200,
@@ -161,24 +166,29 @@ class VaultKeyringSignInCoordinatorTest {
         }
 
         server.createContext("/api/tenancy/keyring/binding") { ex ->
-            val redirectUri = "$origin${VaultKeyringProtocol.CALLBACK_PATH}"
-            sendJson(
-                ex,
-                200,
-                """{
-                    "handoff_expected":true,
-                    "issuer":"$issuerOrigin",
-                    "org_id":"$testOrgId",
-                    "user_id":"$testKyUserId",
-                    "client_id":"kyvault",
-                    "redirect_uri":"$redirectUri",
-                    "code":"$lastIdpCode",
-                    "nonce":"nonce-1",
-                    "keyring_pk":"$lastKeyringPk",
-                    "delivered":true,
-                    "allowance":true
-                }""",
-            )
+            val override = bindingRawOverride
+            if (override != null) {
+                sendJson(ex, override.first, override.second)
+            } else {
+                val redirectUri = "$origin${VaultKeyringProtocol.CALLBACK_PATH}"
+                sendJson(
+                    ex,
+                    200,
+                    """{
+                        "handoff_expected":true,
+                        "issuer":"$issuerOrigin",
+                        "org_id":"$testOrgId",
+                        "user_id":"$testKyUserId",
+                        "client_id":"kyvault",
+                        "redirect_uri":"$redirectUri",
+                        "code":"$lastIdpCode",
+                        "nonce":"nonce-1",
+                        "keyring_pk":"$lastKeyringPk",
+                        "delivered":true,
+                        "allowance":true
+                    }""",
+                )
+            }
         }
 
         server.createContext("/api/tenancy/keyring") { ex ->
@@ -636,9 +646,360 @@ class VaultKeyringSignInCoordinatorTest {
             )
         }
 
+    @Test
+    @Suppress("MaxLineLength")
+    fun `cancelSignIn during account commit callback leaves no account tokens or keyring metadata`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { 0x77 }
+            val h = createHarness()
+            val enteredCommit = java.util.concurrent.CountDownLatch(1)
+            val releaseCommit = java.util.concurrent.CountDownLatch(1)
+            h.coordinator.onInsideAccountCommitForTest = {
+                enteredCommit.countDown()
+                releaseCommit.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            assertTrue(enteredCommit.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+            // Invoke cancelSignIn concurrently while persistAccountAndTokens is mid-commit.
+            val cancelStarted = java.util.concurrent.CountDownLatch(1)
+            val cancelFinished = java.util.concurrent.CountDownLatch(1)
+            val cancelThread = Thread {
+                cancelStarted.countDown()
+                h.coordinator.cancelSignIn()
+                cancelFinished.countDown()
+            }.apply { start() }
+            assertTrue(cancelStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            // Wait deterministically until cancelSignIn has bumped generation or blocked on lock.
+            val deadlineNs = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (cancelThread.state != Thread.State.BLOCKED &&
+                cancelFinished.count > 0 &&
+                System.nanoTime() < deadlineNs
+            ) {
+                Thread.yield()
+            }
+
+            releaseCommit.countDown()
+            assertTrue(cancelFinished.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            cancelThread.join(5_000L)
+            h.coordinator.awaitActiveExchangeForTest()
+
+            assertEquals(
+                VaultKeyringSignInCoordinator.SignInState.Idle,
+                h.coordinator.stateFlow.value,
+            )
+            assertNull(h.authDiskSource.userState)
+            assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
+            assertNull(h.authDiskSource.getAccountCryptographicState(testUserUuid))
+            assertFalse(h.accountStore.isKeyringAccount(testUserUuid))
+            assertFalse(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
+            coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `switching accounts during token exchange prevents late callback from reversing active account or unlocking A`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { 0x81.toByte() }
+            val accountBId = "44444444-4444-4444-8444-444444444444"
+            val enteredToken = java.util.concurrent.CountDownLatch(1)
+            val releaseToken = java.util.concurrent.CountDownLatch(1)
+            tokenExchangeHook = {
+                enteredToken.countDown()
+                releaseToken.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            val h = createHarness()
+            // Start with account A active and account B also signed in.
+            val accountA = AccountJson(
+                profile = AccountJson.Profile(
+                    userId = testUserUuid,
+                    email = testEmail,
+                    isEmailVerified = true,
+                    isTwoFactorEnabled = false,
+                    name = "Alice",
+                    stamp = null,
+                    organizationId = null,
+                    avatarColorHex = null,
+                    hasPremiumPersonally = false,
+                    hasPremiumFromOrganization = null,
+                    forcePasswordResetReason = null,
+                    kdfType = null,
+                    kdfIterations = null,
+                    kdfMemory = null,
+                    kdfParallelism = null,
+                    userDecryptionOptions = null,
+                    creationDate = null,
+                ),
+                settings = AccountJson.Settings(
+                    environmentUrlData = EnvironmentUrlDataJson(base = origin),
+                ),
+            )
+            val accountB = accountA.copy(
+                profile = accountA.profile.copy(userId = accountBId, email = "bob@krotri.app"),
+            )
+            h.authDiskSource.userState = UserStateJson(
+                activeUserId = testUserUuid,
+                accounts = mapOf(testUserUuid to accountA, accountBId to accountB),
+            )
+            h.accountStore.registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = testUserUuid,
+                    issuer = issuerOrigin,
+                    orgId = testOrgId,
+                    kyUserId = testKyUserId,
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+            h.authDiskSource.storeKeyringAccountProvenance(testUserUuid, true)
+
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            assertTrue(enteredToken.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+            // User switches to account B while A's exchange is in flight.
+            h.authDiskSource.userState = h.authDiskSource.userState?.copy(activeUserId = accountBId)
+            releaseToken.countDown()
+            h.coordinator.awaitActiveExchangeForTest()
+
+            // Account B must remain active and account A must NOT be unlocked or receive new tokens.
+            assertEquals(accountBId, h.authDiskSource.userState?.activeUserId)
+            assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
+            coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `logout during token persistence rolls back and leaves no account tokens or keyring metadata`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { 0x82.toByte() }
+            val h = createHarness()
+            val enteredCommit = java.util.concurrent.CountDownLatch(1)
+            val releaseCommit = java.util.concurrent.CountDownLatch(1)
+            h.coordinator.onInsideAccountCommitForTest = {
+                enteredCommit.countDown()
+                releaseCommit.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            assertTrue(enteredCommit.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+            // Tier 1 logout/wipe races with token persistence mid-commit.
+            val logoutStarted = java.util.concurrent.CountDownLatch(1)
+            val logoutFinished = java.util.concurrent.CountDownLatch(1)
+            val logoutThread = Thread {
+                logoutStarted.countDown()
+                h.flowManager.wipeForTier1(testUserUuid)
+                h.authDiskSource.storeAccountTokens(testUserUuid, null)
+                h.authDiskSource.userState = null
+                logoutFinished.countDown()
+            }.apply { start() }
+            assertTrue(logoutStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val deadlineNs = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (logoutThread.state != Thread.State.BLOCKED &&
+                logoutFinished.count > 0 &&
+                System.nanoTime() < deadlineNs
+            ) {
+                Thread.yield()
+            }
+
+            releaseCommit.countDown()
+            assertTrue(logoutFinished.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            logoutThread.join(5_000L)
+            h.coordinator.awaitActiveExchangeForTest()
+
+            assertNull(h.authDiskSource.userState)
+            assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
+            assertFalse(h.accountStore.isKeyringAccount(testUserUuid))
+            assertFalse(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
+            coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `logout, account removal, and revocation during biometric prompt prevent commitBiometricCacheSave from restoring key`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { 0x83.toByte() }
+
+            suspend fun runBiometricPromptRace(invalidateDuringPrompt: (Harness) -> Unit) {
+                val h = createHarness()
+                h.coordinator.startSignIn(allowLoopbackHttp = true)
+                assertTrue(
+                    h.flowManager.deliverCallback(
+                        buildCallbackUriWithHandoff(),
+                        allowLoopbackHttp = true,
+                    ).await(),
+                )
+                val offer = withTimeout(5_000L) {
+                    h.coordinator.stateFlow.first {
+                        it is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                    } as VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                }
+
+                // While the fingerprint prompt is open, invalidate the account.
+                invalidateDuringPrompt(h)
+
+                // User confirms the stale fingerprint prompt -> must NOT restore key to disk.
+                assertFalse(h.coordinator.commitBiometricCacheSave(offer.cipher))
+                assertFalse(h.userKeyStore.hasCachedRecord())
+                assertFalse(h.userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
+            }
+
+            // 1. Tier 1 logout (wipeForTier1 + account removed).
+            runBiometricPromptRace { h ->
+                h.flowManager.wipeForTier1(testUserUuid)
+                h.authDiskSource.storeAccountTokens(testUserUuid, null)
+                h.authDiskSource.userState = null
+            }
+
+            // 2. Account removal (removed from userState without calling wipeForTier1).
+            runBiometricPromptRace { h ->
+                h.authDiskSource.userState = null
+            }
+
+            // 3. Tier 2 revocation (wipeForTier2 + tokens cleared while prompt is open).
+            runBiometricPromptRace { h ->
+                h.flowManager.wipeForTier2(testUserUuid)
+                h.authDiskSource.storeAccountTokens(testUserUuid, null)
+            }
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `malformed token responses fail with fixed user-facing messages and persist nothing`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { 0x84.toByte() }
+            val jwtMissingEmail = Base64.getUrlEncoder().withoutPadding().let { b64 ->
+                val h = b64.encodeToString("""{"alg":"none"}""".toByteArray(StandardCharsets.UTF_8))
+                val p = b64.encodeToString(
+                    """{"sub":"$testUserUuid"}""".toByteArray(StandardCharsets.UTF_8),
+                )
+                "$h.$p.sig"
+            }
+            val cases = listOf(
+                200 to "<html><body>captive portal token response</body></html>",
+                200 to """{"token_type":"Bearer","expires_in":3600}""",
+                200 to """{"access_token":"not-a-jwt","token_type":"Bearer","expires_in":3600}""",
+                200 to """{"access_token":"$jwtMissingEmail","token_type":"Bearer","expires_in":3600}""",
+            )
+            for (case in cases) {
+                tokenRawOverride = case
+                val h = createHarness()
+                h.coordinator.startSignIn(allowLoopbackHttp = true)
+                assertTrue(
+                    h.flowManager.deliverCallback(
+                        buildCallbackUriWithHandoff(),
+                        allowLoopbackHttp = true,
+                    ).await(),
+                )
+                val err = withTimeout(5_000L) {
+                    h.coordinator.stateFlow.first {
+                        it is VaultKeyringSignInCoordinator.SignInState.Error
+                    } as VaultKeyringSignInCoordinator.SignInState.Error
+                }
+                assertEquals(
+                    VaultKeyringSignInCoordinator.userFacingMessageFor(err.code),
+                    err.message,
+                )
+                assertFalse(err.message.contains("captive portal", ignoreCase = true))
+                assertFalse(err.message.contains("Exception", ignoreCase = true))
+                assertNull(h.authDiskSource.userState)
+                assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
+                assertFalse(h.accountStore.isKeyringAccount(testUserUuid))
+                assertFalse(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
+            }
+            tokenRawOverride = null
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `malformed binding responses fail with fixed user-facing messages and persist nothing`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { 0x85.toByte() }
+            val redirectUri = "$origin${VaultKeyringProtocol.CALLBACK_PATH}"
+            val cases = listOf(
+                (200 to "<html><body>captive portal binding response</body></html>") to
+                    VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                (200 to """{"handoff_expected":true,"issuer":"$issuerOrigin"}""") to
+                    VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                (
+                    200 to """{
+                        "handoff_expected":true,
+                        "issuer":"$issuerOrigin",
+                        "issuer":"https://evil.example",
+                        "org_id":"$testOrgId",
+                        "user_id":"$testKyUserId",
+                        "client_id":"kyvault",
+                        "redirect_uri":"$redirectUri",
+                        "code":"$lastIdpCode",
+                        "nonce":"nonce-1",
+                        "keyring_pk":"$lastKeyringPk",
+                        "delivered":true,
+                        "allowance":true
+                    }"""
+                    ) to VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                (
+                    200 to """{
+                        "handoff_expected":false,
+                        "issuer":"$issuerOrigin",
+                        "org_id":"$testOrgId",
+                        "user_id":"$testKyUserId",
+                        "client_id":"kyvault",
+                        "redirect_uri":"$redirectUri",
+                        "code":"$lastIdpCode",
+                        "nonce":"nonce-1",
+                        "keyring_pk":"$lastKeyringPk",
+                        "delivered":true,
+                        "allowance":true
+                    }"""
+                    ) to VaultKeyringErrorCode.CONTINUED_WITHOUT_KEY,
+            )
+            for ((rawResponse, expectedCode) in cases) {
+                bindingRawOverride = rawResponse
+                val h = createHarness()
+                h.coordinator.startSignIn(allowLoopbackHttp = true)
+                assertTrue(
+                    h.flowManager.deliverCallback(
+                        buildCallbackUriWithHandoff(),
+                        allowLoopbackHttp = true,
+                    ).await(),
+                )
+                val err = withTimeout(5_000L) {
+                    h.coordinator.stateFlow.first {
+                        it is VaultKeyringSignInCoordinator.SignInState.Error
+                    } as VaultKeyringSignInCoordinator.SignInState.Error
+                }
+                assertEquals(expectedCode, err.code)
+                assertEquals(
+                    VaultKeyringSignInCoordinator.userFacingMessageFor(expectedCode),
+                    err.message,
+                )
+                assertFalse(err.message.contains("captive portal", ignoreCase = true))
+                assertFalse(err.message.contains("evil.example", ignoreCase = true))
+                assertNull(h.authDiskSource.userState)
+                assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
+                assertFalse(h.accountStore.isKeyringAccount(testUserUuid))
+                assertFalse(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
+            }
+            bindingRawOverride = null
+        }
+
     private data class Harness(
         val coordinator: VaultKeyringSignInCoordinator,
         val flowManager: VaultKeyringFlowManager,
+        val lifecycleGate: VaultKeyringLifecycleGate,
         val accountStore: VaultKeyringAccountStore,
         val userKeyStore: VaultUserKeyStore,
         val authDiskSource: FakeAuthDiskSource,
@@ -692,6 +1053,7 @@ class VaultKeyringSignInCoordinatorTest {
             coEvery { syncIfNecessary() } just runs
         }
         val apiClient = VaultKeyringApiClient()
+        val lifecycleGate = VaultKeyringLifecycleGate()
         val flowManager = VaultKeyringFlowManager(
             apiClient = apiClient,
             accountStore = accountStore,
@@ -702,6 +1064,7 @@ class VaultKeyringSignInCoordinatorTest {
             hostedVaultHost = "127.0.0.1",
             hostedIssuerOrigin = issuerOrigin,
             authDiskSource = authDiskSource,
+            lifecycleGate = lifecycleGate,
         )
         val dispatchers = object : DispatcherManager {
             override val main: MainCoroutineDispatcher = Dispatchers.Main
@@ -725,10 +1088,12 @@ class VaultKeyringSignInCoordinatorTest {
             clock = Clock.fixed(Instant.ofEpochSecond(1_700_000_000L), ZoneOffset.UTC),
             hostedVaultOrigin = origin,
             deviceNameProvider = { "Pixel-Test" },
+            lifecycleGate = lifecycleGate,
         )
         harness = Harness(
             coordinator = coordinator,
             flowManager = flowManager,
+            lifecycleGate = lifecycleGate,
             accountStore = accountStore,
             userKeyStore = userKeyStore,
             authDiskSource = authDiskSource,

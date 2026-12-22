@@ -9,6 +9,7 @@ import com.x8bit.bitwarden.data.auth.repository.util.toAccountCryptographicState
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
@@ -274,7 +275,31 @@ class VaultKeyringApiClient(
                     )
                 }
                 VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
-                val parsed = json.decodeFromString(BindingResponseJson.serializer(), raw)
+                val parsed = try {
+                    json.decodeFromString(BindingResponseJson.serializer(), raw)
+                } catch (e: SerializationException) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                        "Keyring binding response was malformed.",
+                        e,
+                    )
+                }
+                val requiredBindingFields = listOf(
+                    parsed.issuer,
+                    parsed.orgId,
+                    parsed.userId,
+                    parsed.clientId,
+                    parsed.redirectUri,
+                    parsed.code,
+                    parsed.nonce,
+                    parsed.keyringPk,
+                )
+                if (parsed.handoffExpected && requiredBindingFields.any { it.isBlank() }) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                        "Keyring binding response is missing required fields.",
+                    )
+                }
                 VaultKeyringBinding(
                     handoffExpected = parsed.handoffExpected,
                     issuer = parsed.issuer,
@@ -385,7 +410,15 @@ class VaultKeyringApiClient(
             )
         }
         VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
-        val parsed = json.decodeFromString(VaultTokenExchangeResponse.serializer(), raw)
+        val parsed = try {
+            json.decodeFromString(VaultTokenExchangeResponse.serializer(), raw)
+        } catch (e: SerializationException) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                "Vault token exchange response was malformed.",
+                e,
+            )
+        }
         if (parsed.accessToken.isBlank()) {
             throw VaultKeyringException(
                 VaultKeyringErrorCode.INVALID_TRANSCRIPT,

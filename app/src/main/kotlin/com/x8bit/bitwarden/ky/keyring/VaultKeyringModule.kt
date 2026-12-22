@@ -44,6 +44,11 @@ object VaultKeyringModule {
 
     @Provides
     @Singleton
+    fun provideVaultKeyringLifecycleGate(): VaultKeyringLifecycleGate =
+        VaultKeyringLifecycleGate()
+
+    @Provides
+    @Singleton
     fun provideVaultKeyringApiClient(): VaultKeyringApiClient = VaultKeyringApiClient()
 
     @Provides
@@ -53,6 +58,7 @@ object VaultKeyringModule {
         apiClient: VaultKeyringApiClient,
         accountStore: VaultKeyringAccountStore,
         userKeyStore: VaultUserKeyStore,
+        lifecycleGate: VaultKeyringLifecycleGate,
         authDiskSource: AuthDiskSource,
         settingsDiskSource: SettingsDiskSource,
         biometricsEncryptionManager: BiometricsEncryptionManager,
@@ -74,6 +80,7 @@ object VaultKeyringModule {
                     .first()
                     .isEmpty()
         },
+        lifecycleGate = lifecycleGate,
     )
 
     @Provides
@@ -90,6 +97,7 @@ object VaultKeyringModule {
         apiClient: VaultKeyringApiClient,
         accountStore: VaultKeyringAccountStore,
         userKeyStore: VaultUserKeyStore,
+        lifecycleGate: VaultKeyringLifecycleGate,
         authDiskSource: AuthDiskSource,
         authSdkSource: AuthSdkSource,
         vaultSdkSource: VaultSdkSource,
@@ -113,5 +121,6 @@ object VaultKeyringModule {
         vaultRepository = vaultRepository,
         dispatcherManager = dispatcherManager,
         clock = clock,
+        lifecycleGate = lifecycleGate,
     )
 }

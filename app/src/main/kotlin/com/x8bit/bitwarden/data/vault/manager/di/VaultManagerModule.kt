@@ -51,6 +51,7 @@ import com.x8bit.bitwarden.data.vault.manager.VaultSyncManager
 import com.x8bit.bitwarden.data.vault.manager.VaultSyncManagerImpl
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import dagger.Module
 import dagger.Provides
@@ -189,6 +190,7 @@ object VaultManagerModule {
         keyRotationManager: KeyRotationManager,
         vaultKeyringAccountStore: VaultKeyringAccountStore,
         vaultUserKeyStore: VaultUserKeyStore,
+        vaultKeyringLifecycleGate: VaultKeyringLifecycleGate,
     ): VaultLockManager =
         VaultLockManagerImpl(
             context = context,
@@ -208,6 +210,7 @@ object VaultManagerModule {
             keyRotationManager = keyRotationManager,
             vaultKeyringAccountStore = vaultKeyringAccountStore,
             vaultUserKeyStore = vaultUserKeyStore,
+            lifecycleGate = vaultKeyringLifecycleGate,
         )
 
     @Provides
