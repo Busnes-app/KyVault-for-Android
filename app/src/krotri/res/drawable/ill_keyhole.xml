@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: keyhole access seal -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M50,8 A42,42 0 1,1 49.99,8 Z" />
+
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M30,22 H70 A10,10 0 0,1 80,32 V68 A10,10 0 0,1 70,78 H30 A10,10 0 0,1 20,68 V32 A10,10 0 0,1 30,22 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M30,22 H70 A10,10 0 0,1 80,32 V68 A10,10 0 0,1 70,78 H30 A10,10 0 0,1 20,68 V32 A10,10 0 0,1 30,22 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="2.8" />
+
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M50,30 A20,20 0 1,1 49.99,30 Z" />
+
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M50,39 A6,6 0 1,1 50,51 A6,6 0 1,1 50,39 Z M46.8,49.5 H53.2 L55.2,64 H44.8 Z" />
+</vector>

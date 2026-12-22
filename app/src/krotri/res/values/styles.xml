@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Krotri Heather splash theme matching vault.krotri.app -->
+    <style name="LaunchTheme" parent="Theme.SplashScreen">
+        <item name="postSplashScreenTheme">@style/BaseTheme</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/logo_shield_icon</item>
+        <item name="windowSplashScreenBackground">@color/splashBackground</item>
+    </style>
+</resources>

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: credential autofill -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,18 A82,82 0 1,1 99.99,18 Z" />
+
+    <!-- Form card -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,36 H164 A12,12 0 0,1 176,48 V128 A12,12 0 0,1 164,140 H36 A12,12 0 0,1 24,128 V48 A12,12 0 0,1 36,36 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M36,36 H164 A12,12 0 0,1 176,48 V128 A12,12 0 0,1 164,140 H36 A12,12 0 0,1 24,128 V48 A12,12 0 0,1 36,36 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3.2" />
+
+    <!-- Username & Password fields -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M44,54 H156 A6,6 0 0,1 162,60 V76 A6,6 0 0,1 156,82 H44 A6,6 0 0,1 38,76 V60 A6,6 0 0,1 44,54 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M50,68 H108"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="3" />
+
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M44,94 H156 A6,6 0 0,1 162,100 V116 A6,6 0 0,1 156,122 H44 A6,6 0 0,1 38,116 V100 A6,6 0 0,1 44,94 Z" />
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M54,104 A3.8,3.8 0 1,1 54,111.6 A3.8,3.8 0 1,1 54,104 Z M68,104 A3.8,3.8 0 1,1 68,111.6 A3.8,3.8 0 1,1 68,104 Z M82,104 A3.8,3.8 0 1,1 82,111.6 A3.8,3.8 0 1,1 82,104 Z M96,104 A3.8,3.8 0 1,1 96,111.6 A3.8,3.8 0 1,1 96,104 Z" />
+
+    <!-- Krotri autofill suggestion chip -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M58,128 H162 A10,10 0 0,1 172,138 V158 A10,10 0 0,1 162,168 H58 A10,10 0 0,1 48,158 V138 A10,10 0 0,1 58,128 Z" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M70,141 A4.2,4.2 0 1,1 70,149.4 A4.2,4.2 0 1,1 70,141 Z M67.7,148.5 H72.3 L73.4,157 H66.6 Z" />
+    <path
+        android:name="strokeOnAccent"
+        android:pathData="M88,148 H152"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.5" />
+</vector>

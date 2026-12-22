@@ -51,6 +51,7 @@ import com.bitwarden.ui.platform.model.WindowSize
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.bitwarden.ui.platform.util.rememberWindowSize
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.util.ScreenTags
 import kotlinx.coroutines.launch
 
@@ -87,7 +88,11 @@ fun WelcomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .testTag(tag = ScreenTags.WELCOME),
-        containerColor = BitwardenTheme.colorScheme.background.secondary,
+        containerColor = if (KyBrandConfig.isKrotriBrand) {
+            BitwardenTheme.colorScheme.background.primary
+        } else {
+            BitwardenTheme.colorScheme.background.secondary
+        },
         contentColor = BitwardenTheme.colorScheme.text.secondary,
     ) {
         WelcomeScreenContent(
@@ -180,7 +185,21 @@ private fun WelcomeScreenContent(
                 .testTag("ChooseLoginButton"),
         )
 
-        Spacer(modifier = Modifier.height(32.dp))
+        if (KyBrandConfig.isKrotriBrand) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = KyBrandConfig.KROTRI_OPERATOR_LINE,
+                style = BitwardenTheme.typography.bodySmall,
+                color = BitwardenTheme.colorScheme.text.secondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .standardHorizontalMargin(medium = HORIZONTAL_MARGIN_MEDIUM)
+                    .fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        } else {
+            Spacer(modifier = Modifier.height(32.dp))
+        }
         Spacer(modifier = Modifier.navigationBarsPadding())
     }
 }

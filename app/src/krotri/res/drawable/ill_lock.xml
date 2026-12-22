@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: master password & vault lock -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,18 A82,82 0 1,1 99.99,18 Z" />
+
+    <!-- Shackle -->
+    <path
+        android:name="strokeLine"
+        android:pathData="M68,86 V64 A32,32 0 0,1 132,64 V86"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="12" />
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M74,86 V64 A26,26 0 0,1 126,64 V86 Z" />
+
+    <!-- Padlock body matching Krotri Vault mark geometry -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,84 H146 A16,16 0 0,1 162,100 V152 A16,16 0 0,1 146,168 H54 A16,16 0 0,1 38,152 V100 A16,16 0 0,1 54,84 Z" />
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M56,96 H144 A8,8 0 0,1 152,104 V148 A8,8 0 0,1 144,156 H56 A8,8 0 0,1 48,148 V104 A8,8 0 0,1 56,96 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M54,84 H146 A16,16 0 0,1 162,100 V152 A16,16 0 0,1 146,168 H54 A16,16 0 0,1 38,152 V100 A16,16 0 0,1 54,84 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3.4" />
+
+    <!-- Keyhole -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M100,108 A10,10 0 1,1 100,128 A10,10 0 1,1 100,108 Z M94.5,125 H105.5 L108.5,146 H91.5 Z" />
+</vector>

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: encrypted Send sharing -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,18 A82,82 0 1,1 99.99,18 Z" />
+
+    <!-- Motion trail lines -->
+    <path
+        android:name="strokeSecondary"
+        android:pathData="M24,118 H56 M34,136 H74"
+        android:strokeColor="#FFD5CBEB"
+        android:strokeLineCap="round"
+        android:strokeWidth="4" />
+
+    <!-- Minimal geometric paper plane -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,94 L168,42 L134,158 L94,120 Z" />
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M168,42 L94,120 L92,152 L114,134 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M34,94 L168,42 L134,158 L94,120 Z M168,42 L94,120 V150 L112,135"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Encrypted lock dot -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M150,126 A18,18 0 1,1 149.99,126 Z" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M150,137 A3.2,3.2 0 1,1 150,143.4 A3.2,3.2 0 1,1 150,137 Z M148.2,142.8 H151.8 L152.8,150 H147.2 Z" />
+</vector>

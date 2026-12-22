@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: organized vault cards & central vault lock seal -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <!-- Soft circular Heather halo backdrop -->
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,16 A84,84 0 1,1 99.99,16 Z" />
+
+    <!-- Top-left card (Login credentials) -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,38 H86 A10,10 0 0,1 96,48 V86 A10,10 0 0,1 86,96 H24 A10,10 0 0,1 14,86 V48 A10,10 0 0,1 24,38 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M24,38 H86 A10,10 0 0,1 96,48 V86 A10,10 0 0,1 86,96 H24 A10,10 0 0,1 14,86 V48 A10,10 0 0,1 24,38 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3" />
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M26,52 H52 A4,4 0 0,1 56,56 V56 A4,4 0 0,1 52,60 H26 A4,4 0 0,1 22,56 V56 A4,4 0 0,1 26,52 Z" />
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M26,72 A3.5,3.5 0 1,1 26,79 A3.5,3.5 0 1,1 26,72 Z M39,72 A3.5,3.5 0 1,1 39,79 A3.5,3.5 0 1,1 39,72 Z M52,72 A3.5,3.5 0 1,1 52,79 A3.5,3.5 0 1,1 52,72 Z M65,72 A3.5,3.5 0 1,1 65,79 A3.5,3.5 0 1,1 65,72 Z" />
+
+    <!-- Top-right card (Payment card) -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M114,38 H176 A10,10 0 0,1 186,48 V86 A10,10 0 0,1 176,96 H114 A10,10 0 0,1 104,86 V48 A10,10 0 0,1 114,38 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M114,38 H176 A10,10 0 0,1 186,48 V86 A10,10 0 0,1 176,96 H114 A10,10 0 0,1 104,86 V48 A10,10 0 0,1 114,38 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M118,52 H136 A3,3 0 0,1 139,55 V63 A3,3 0 0,1 136,66 H118 A3,3 0 0,1 115,63 V55 A3,3 0 0,1 118,52 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M118,78 H148 M156,78 H172"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Bottom-left card (Identity / profile) -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M24,108 H86 A10,10 0 0,1 96,118 V156 A10,10 0 0,1 86,166 H24 A10,10 0 0,1 14,156 V118 A10,10 0 0,1 24,108 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M24,108 H86 A10,10 0 0,1 96,118 V156 A10,10 0 0,1 86,166 H24 A10,10 0 0,1 14,156 V118 A10,10 0 0,1 24,108 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,122 A8,8 0 1,1 36,138 A8,8 0 1,1 36,122 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M24,152 C24,144 48,144 48,152 M56,129 H82 M56,141 H74"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="3" />
+
+    <!-- Bottom-right card (Secure note) -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M114,108 H176 A10,10 0 0,1 186,118 V156 A10,10 0 0,1 176,166 H114 A10,10 0 0,1 104,156 V118 A10,10 0 0,1 114,108 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M114,108 H176 A10,10 0 0,1 186,118 V156 A10,10 0 0,1 176,166 H114 A10,10 0 0,1 104,156 V118 A10,10 0 0,1 114,108 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M120,126 H170 M120,138 H166 M120,150 H148"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="3" />
+
+    <!-- Centered Krotri Vault seal -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M86,76 H114 A10,10 0 0,1 124,86 V114 A10,10 0 0,1 114,124 H86 A10,10 0 0,1 76,114 V86 A10,10 0 0,1 86,76 Z" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M100,86 A14,14 0 1,1 99.99,86 Z M100,90 A10,10 0 1,0 100.01,90 Z"
+        android:fillType="evenOdd" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M100,94 A3.5,3.5 0 1,1 100,101 A3.5,3.5 0 1,1 100,94 Z M97.8,100 H102.2 L103.4,109 H96.6 Z" />
+</vector>

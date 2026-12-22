@@ -261,6 +261,19 @@ private fun StartRegistrationContent(
             modifier = Modifier.standardHorizontalMargin(),
         )
 
+        if (KyBrandConfig.isKrotriBrand) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = KyBrandConfig.KROTRI_OPERATOR_LINE,
+                style = BitwardenTheme.typography.bodySmall,
+                color = BitwardenTheme.colorScheme.text.secondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .standardHorizontalMargin()
+                    .fillMaxWidth(),
+            )
+        }
+
         Spacer(modifier = Modifier.height(12.dp))
         Spacer(modifier = Modifier.navigationBarsPadding())
     }

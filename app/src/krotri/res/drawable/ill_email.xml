@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: check your email -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M96,18 A78,78 0 1,1 95.99,18 Z" />
+
+    <!-- Envelope body -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M30,54 H162 A10,10 0 0,1 172,64 V134 A10,10 0 0,1 162,144 H30 A10,10 0 0,1 20,134 V64 A10,10 0 0,1 30,54 Z" />
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M24,62 L96,108 L168,62 V58 A4,4 0 0,0 164,54 H28 A4,4 0 0,0 24,58 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M30,54 H162 A10,10 0 0,1 172,64 V134 A10,10 0 0,1 162,144 H30 A10,10 0 0,1 20,134 V64 A10,10 0 0,1 30,54 Z M23,61 L96,108 L169,61"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Seal badge -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M96,88 A16,16 0 1,1 95.99,88 Z" />
+    <path
+        android:name="strokeOnAccent"
+        android:pathData="M89,104 L94,109 L104,99"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+</vector>

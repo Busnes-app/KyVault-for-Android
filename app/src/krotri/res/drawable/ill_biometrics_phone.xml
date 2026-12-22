@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: biometric unlock on phone -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <!-- Soft circular Heather halo backdrop -->
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,18 A82,82 0 1,1 99.99,18 Z" />
+
+    <!-- Clean geometric phone body -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M62,24 H138 A14,14 0 0,1 152,38 V162 A14,14 0 0,1 138,176 H62 A14,14 0 0,1 48,162 V38 A14,14 0 0,1 62,24 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M62,24 H138 A14,14 0 0,1 152,38 V162 A14,14 0 0,1 138,176 H62 A14,14 0 0,1 48,162 V38 A14,14 0 0,1 62,24 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3.2" />
+
+    <!-- Speaker notch & bottom gesture bar -->
+    <path
+        android:name="strokeLine"
+        android:pathData="M88,36 H112 M84,164 H116"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="3" />
+
+    <!-- Inner elevated Heather card -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M66,52 H134 A8,8 0 0,1 142,60 V142 A8,8 0 0,1 134,150 H66 A8,8 0 0,1 58,142 V60 A8,8 0 0,1 66,52 Z" />
+
+    <!-- Corner biometric viewfinder brackets -->
+    <path
+        android:name="strokeLine"
+        android:pathData="M72,78 V68 A4,4 0 0,1 76,64 H86 M114,64 H124 A4,4 0 0,1 128,68 V78 M72,124 V134 A4,4 0 0,0 76,138 H86 M114,138 H124 A4,4 0 0,0 128,134 V124"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Concentric biometric / fingerprint arcs -->
+    <path
+        android:name="strokeLine"
+        android:pathData="M82,102 A18,18 0 0,1 118,102 M86,112 C86,118 92,122 100,122 C108,122 114,116 114,108 M89,102 A11,11 0 0,1 111,102 V106 C111,111 106,115 100,115 C94,115 91,112 91,108 M96,102 A4,4 0 0,1 104,102 V107"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Accent verified checkmark badge -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M148,116 A22,22 0 1,1 147.99,116 Z" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M148,126 A12,12 0 1,1 147.99,126 Z"
+        android:fillAlpha="0.16" />
+    <path
+        android:name="strokeOnAccent"
+        android:pathData="M139,138 L145,144 L158,131"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.6" />
+</vector>
