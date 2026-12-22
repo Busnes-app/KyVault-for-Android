@@ -816,10 +816,12 @@ internal class VaultLockManagerImpl(
     }
 
     private fun isKeyringOrCorruptedAccount(userId: String): Boolean {
-        val store = vaultKeyringAccountStore ?: return false
-        if (store.isKeyringAccount(userId)) return true
-        return !store.hasValidKindRecord(userId) &&
-            vaultUserKeyStore?.hasCachedRecordForAccount(userId) == true
+        if (authDiskSource.hasKeyringAccountProvenance(userId)) return true
+        val store = vaultKeyringAccountStore
+        if (store != null && store.isKeyringAccount(userId)) return true
+        val hasValidKind = store?.hasValidKindRecord(userId) == true
+        return !hasValidKind &&
+            vaultUserKeyStore?.hasUnprovableOrOwnedCacheForAccount(userId) == true
     }
 
     private fun isUserLoggedOut(userId: String): Boolean {

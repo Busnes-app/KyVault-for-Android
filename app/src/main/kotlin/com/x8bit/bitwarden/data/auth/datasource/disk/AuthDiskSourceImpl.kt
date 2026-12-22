@@ -64,6 +64,7 @@ private const val LAST_LOCK_TIMESTAMP = "lastLockTimestamp"
 private const val PROFILE_ACCOUNT_KEYS_KEY = "profileAccountKeys"
 private const val V2_UPGRADE_TOKEN = "v2UpgradeToken"
 private const val USER_KEY_ID_KEY = "userKeyId"
+private const val KEYRING_ACCOUNT_PROVENANCE_KEY = "keyringAccountProvenance"
 private const val V2_ENCRYPTED_MIGRATIONS_GRACE_PERIOD_START =
     "v2EncryptedMigrationsGracePeriodStart"
 
@@ -74,7 +75,7 @@ private const val V2_ENCRYPTED_MIGRATIONS_GRACE_PERIOD_START =
 class AuthDiskSourceImpl(
     encryptedSharedPreferences: SharedPreferences,
     keystoreEncryptedPreferences: SharedPreferences,
-    sharedPreferences: SharedPreferences,
+    private val sharedPreferences: SharedPreferences,
     legacySecureStorageMigrator: LegacySecureStorageMigrator,
     private val json: Json,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
@@ -208,6 +209,7 @@ class AuthDiskSourceImpl(
             pinProtectedUserKeyEnvelope = null,
         )
         storeV2UpgradeToken(userId = userId, v2UpgradeToken = null)
+        storeKeyringAccountProvenance(userId = userId, isKeyring = false)
         storeUserKeyId(userId = userId, userKeyId = null)
 
         // Certain values are never removed as required by the feature requirements:
@@ -526,8 +528,32 @@ class AuthDiskSourceImpl(
         )
     }
 
+    override fun hasKeyringAccountProvenance(userId: String): Boolean =
+        sharedPreferences.getBoolean(
+            provenancePrefKey(userId),
+            false,
+        )
+
+    override fun storeKeyringAccountProvenance(
+        userId: String,
+        isKeyring: Boolean,
+    ): Boolean = sharedPreferences
+        .edit()
+        .apply {
+            if (isKeyring) {
+                putBoolean(provenancePrefKey(userId), true)
+            } else {
+                remove(provenancePrefKey(userId))
+            }
+        }
+        .commit()
+
+    private fun provenancePrefKey(userId: String): String =
+        "bwPreferencesStorage:${KEYRING_ACCOUNT_PROVENANCE_KEY.appendIdentifier(userId)}"
+
     private fun isKeyringAccount(userId: String): Boolean =
-        vaultKeyringAccountStore?.isKeyringAccount(userId) == true
+        vaultKeyringAccountStore?.isKeyringAccount(userId) == true ||
+            hasKeyringAccountProvenance(userId)
 
     override fun getOrganizationKeys(userId: String): Map<String, String>? =
         getString(key = ORGANIZATION_KEYS_KEY.appendIdentifier(userId))
@@ -623,6 +649,13 @@ class AuthDiskSourceImpl(
             .onSubscription { emit(getAccountTokens(userId = userId)) }
 
     override fun storeAccountTokens(userId: String, accountTokens: AccountTokensJson?) {
+        if (accountTokens != null && isKeyringAccount(userId)) {
+            val committed = storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+            if (!committed) {
+                Timber.w("Refusing keyring token write because provenance commit failed.")
+                return
+            }
+        }
         putEncryptedString(
             key = ACCOUNT_TOKENS_KEY.appendIdentifier(userId),
             value = accountTokens?.let { json.encodeToString(it) },

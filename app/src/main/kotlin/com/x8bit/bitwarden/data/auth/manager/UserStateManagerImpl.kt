@@ -56,6 +56,22 @@ class UserStateManagerImpl(
     init {
         vaultKeyringAccountStore?.reconcileOrphanedAccounts(
             activeAccountIds = authDiskSource.userState?.accounts?.keys.orEmpty(),
+            onUserWiped = { wipedUserId ->
+                vaultUserKeyStore?.wipeForAccount(vaultUserUuid = wipedUserId, issuer = null)
+                authDiskSource.storeKeyringAccountProvenance(
+                    userId = wipedUserId,
+                    isKeyring = false,
+                )
+            },
+            onAllWiped = {
+                vaultUserKeyStore?.wipeAll()
+                authDiskSource.userState?.accounts?.keys?.forEach { accountId ->
+                    authDiskSource.storeKeyringAccountProvenance(
+                        userId = accountId,
+                        isKeyring = false,
+                    )
+                }
+            },
         )
     }
 
@@ -203,10 +219,12 @@ class UserStateManagerImpl(
     }
 
     private fun isKeyringOrCorruptedAccount(userId: String): Boolean {
-        val store = vaultKeyringAccountStore ?: return false
-        if (store.isKeyringAccount(userId)) return true
-        return !store.hasValidKindRecord(userId) &&
-            vaultUserKeyStore?.hasCachedRecordForAccount(userId) == true
+        if (authDiskSource.hasKeyringAccountProvenance(userId)) return true
+        val store = vaultKeyringAccountStore
+        if (store != null && store.isKeyringAccount(userId)) return true
+        val hasValidKind = store?.hasValidKindRecord(userId) == true
+        return !hasValidKind &&
+            vaultUserKeyStore?.hasUnprovableOrOwnedCacheForAccount(userId) == true
     }
 
     private fun existingPolicies(

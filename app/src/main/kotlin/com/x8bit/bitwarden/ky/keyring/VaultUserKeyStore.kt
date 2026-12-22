@@ -67,6 +67,23 @@ class VaultUserKeyStore(
             runCatching { getKey(alias) != null }.getOrDefault(true)
     }
 
+    /**
+     * Ownership classification of the on-disk cached user-key record relative to a queried account.
+     */
+    enum class CacheOwnershipState {
+        /** No cached record file and no pointer file exist on disk. */
+        NONE,
+
+        /** Valid pointer and/or record owned by the queried account. */
+        OWNED_BY_USER,
+
+        /** Valid pointer owned by a different account. */
+        OWNED_BY_OTHER,
+
+        /** Missing pointer with record blob, malformed pointer, or legacy unowned pointer. */
+        CORRUPT_OR_UNOWNED,
+    }
+
     sealed class PrepareResult {
         /** Ready to pass [cipher] inside `BiometricPrompt.CryptoObject(cipher)`. */
         data class Ready(val cipher: Cipher) : PrepareResult()
@@ -199,14 +216,85 @@ class VaultUserKeyStore(
     }
 
     /**
-     * Returns `true` when any cached keyring record or pointer on disk belongs to [vaultUserUuid],
-     * used for fail-closed checks when a keyring account kind record is missing.
+     * Classifies on-disk cache ownership for [vaultUserUuid], distinguishing valid ownership by
+     * [vaultUserUuid], valid ownership by another account, absence, and corrupt/unowned state.
      */
-    fun hasCachedRecordForAccount(vaultUserUuid: String): Boolean = synchronized(lock) {
+    @Suppress("ReturnCount")
+    fun inspectOwnershipForAccount(vaultUserUuid: String): CacheOwnershipState =
+        synchronized(lock) {
+        val hasPointer = aliasPointerFile.isFile
+        val hasAnyRecord = primaryRecordFile.isFile || altRecordFile.isFile
+        if (!hasPointer && !hasAnyRecord) {
+            return@synchronized CacheOwnershipState.NONE
+        }
+        if (!hasPointer) {
+            return@synchronized CacheOwnershipState.CORRUPT_OR_UNOWNED
+        }
         val pointer = readPointerLocked()
-        if (pointer.malformed) return@synchronized false
-        pointer.vaultUserUuid == vaultUserUuid &&
-            (recordFileFor(pointer.alias).isFile || aliasPointerFile.isFile)
+        if (pointer.malformed || pointer.vaultUserUuid == null || pointer.issuer == null) {
+            return@synchronized CacheOwnershipState.CORRUPT_OR_UNOWNED
+        }
+        if (pointer.vaultUserUuid == vaultUserUuid) {
+            CacheOwnershipState.OWNED_BY_USER
+        } else {
+            CacheOwnershipState.OWNED_BY_OTHER
+        }
+    }
+
+    /**
+     * Returns `true` when any cached keyring record or pointer on disk is owned by [vaultUserUuid].
+     */
+    fun hasCachedRecordForAccount(vaultUserUuid: String): Boolean =
+        inspectOwnershipForAccount(vaultUserUuid) == CacheOwnershipState.OWNED_BY_USER
+
+    /**
+     * Returns `true` when the on-disk cache is either owned by [vaultUserUuid] or in a corrupt /
+     * unowned state whose owner cannot be proven. Returns `false` when no cache exists or when a
+     * valid pointer proves ownership by a different account.
+     */
+    fun hasUnprovableOrOwnedCacheForAccount(vaultUserUuid: String): Boolean =
+        when (inspectOwnershipForAccount(vaultUserUuid)) {
+            CacheOwnershipState.OWNED_BY_USER,
+            CacheOwnershipState.CORRUPT_OR_UNOWNED,
+                -> true
+            CacheOwnershipState.NONE,
+            CacheOwnershipState.OWNED_BY_OTHER,
+                -> false
+        }
+
+    /**
+     * Deletes local cached record files and Keystore aliases ONLY when the cache is corrupt or
+     * unowned (missing pointer with record blob, malformed pointer, or legacy unowned pointer).
+     *
+     * Never modifies a valid cache owned by another account. Returns `true` if corrupt/unowned
+     * material was wiped.
+     */
+    fun wipeCorruptOrUnowned(): Boolean = synchronized(lock) {
+        val hasPointer = aliasPointerFile.isFile
+        val hasAnyRecord = primaryRecordFile.isFile || altRecordFile.isFile
+        if (!hasPointer && !hasAnyRecord) {
+            return@synchronized false
+        }
+        if (hasPointer) {
+            val pointer = readPointerLocked()
+            val hasValidOwner = !pointer.malformed &&
+                pointer.vaultUserUuid != null &&
+                pointer.issuer != null
+            if (hasValidOwner) {
+                return@synchronized false
+            }
+        }
+        wipeLocked()
+        true
+    }
+
+    /**
+     * Deletes all cached keyring record files, pointer files, and Keystore aliases.
+     */
+    fun wipeAll() {
+        synchronized(lock) {
+            wipeLocked()
+        }
     }
 
     /**

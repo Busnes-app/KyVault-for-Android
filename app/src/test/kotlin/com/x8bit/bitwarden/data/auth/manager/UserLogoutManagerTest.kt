@@ -29,6 +29,11 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import java.time.Instant
@@ -38,6 +43,8 @@ class UserLogoutManagerTest {
     private val authDiskSource: AuthDiskSource = mockk {
         every { userState = any() } just runs
         every { clearData(any()) } just runs
+        every { hasKeyringAccountProvenance(any()) } returns false
+        every { storeKeyringAccountProvenance(any(), any()) } returns true
     }
     private val generatorDiskSource: GeneratorDiskSource = mockk {
         every { clearData(any()) } just runs
@@ -491,6 +498,49 @@ class UserLogoutManagerTest {
         }
         verify(exactly = 1) {
             vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
+        }
+    }
+
+    @Test
+    fun `awaitPendingCleanup blocks until async logout vault deletion finishes`() = runTest {
+        val deleteStarted = CompletableDeferred<Unit>()
+        val allowDeleteFinish = CompletableDeferred<Unit>()
+        every { authDiskSource.userState } returns SINGLE_USER_STATE_1
+        every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns true
+        coEvery { vaultDiskSource.deleteVaultData(USER_ID_1) } coAnswers {
+            deleteStarted.complete(Unit)
+            allowDeleteFinish.await()
+        }
+
+        userLogoutManager.logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+        deleteStarted.await()
+
+        val awaiter = async {
+            userLogoutManager.awaitPendingCleanup(USER_ID_1)
+        }
+        assertFalse(awaiter.isCompleted)
+
+        allowDeleteFinish.complete(Unit)
+        awaiter.await()
+        assertTrue(awaiter.isCompleted)
+    }
+
+    @Test
+    fun `softLogout preserves keyring provenance and failed tier1 wipe reasserts provenance`() {
+        every { authDiskSource.userState } returns SINGLE_USER_STATE_1
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+        every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns false
+        setupSoftLogoutStubs(userId = USER_ID_1)
+        every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_1) } returns false
+
+        userLogoutManager.softLogout(userId = USER_ID_1, reason = LogoutReason.Timeout)
+        verify(exactly = 1) {
+            authDiskSource.storeKeyringAccountProvenance(userId = USER_ID_1, isKeyring = true)
+        }
+
+        userLogoutManager.logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+        verify(exactly = 2) {
+            authDiskSource.storeKeyringAccountProvenance(userId = USER_ID_1, isKeyring = true)
         }
     }
 

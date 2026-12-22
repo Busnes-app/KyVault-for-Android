@@ -2641,6 +2641,50 @@ class VaultLockManagerTest {
                 organizationKeys = null,
             )
             assertTrue(failClosedLegacy is VaultUnlockResult.InvalidStateError)
+
+            // Valid cached keyring account USER_ID does NOT block ordinary account B.
+            coEvery {
+                trustedDeviceManager.trustThisDeviceIfNecessary(any())
+            } returns false.asSuccess()
+            coEvery {
+                localVaultSdkSource.getUserEncryptionKey(any())
+            } returns "ordinary-enc-key".asSuccess()
+            val ordinaryUserId = "ordinary-user-B"
+            val ordinaryRes = guardedManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = ordinaryUserId,
+                email = "b@example.com",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey("ordinary-key"),
+                organizationKeys = null,
+            )
+            assertEquals(VaultUnlockResult.Success, ordinaryRes)
+            guardedManager.lockVault(ordinaryUserId, isUserInitiated = true)
+
+            // Missing pointer with blob on disk fails closed for legacy unlock.
+            assertTrue(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).delete())
+            val missingPtrRes = guardedManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = ordinaryUserId,
+                email = "b@example.com",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey("ordinary-key"),
+                organizationKeys = null,
+            )
+            assertTrue(missingPtrRes is VaultUnlockResult.InvalidStateError)
+
+            // Durable provenance with missing kind record fails closed even after cache wipe.
+            userKeyStore.wipeAll()
+            localAuthDiskSource.storeKeyringAccountProvenance(USER_ID, true)
+            val provenanceRes = guardedManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey("raw"),
+                organizationKeys = null,
+            )
+            assertTrue(provenanceRes is VaultUnlockResult.InvalidStateError)
             verifiedKey.wipe()
         }
 }

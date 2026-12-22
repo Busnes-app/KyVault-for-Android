@@ -19,6 +19,7 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -47,6 +48,8 @@ internal class UserLogoutManagerImpl(
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val mainScope = CoroutineScope(dispatcherManager.main)
     private val ioScope = CoroutineScope(dispatcherManager.io)
+    private val pendingCleanupLock = Any()
+    private val pendingCleanupJobs = mutableMapOf<String, MutableSet<Job>>()
 
     private val mutableLogoutEventFlow: MutableSharedFlow<LogoutEvent> =
         bufferedMutableSharedFlow()
@@ -72,9 +75,23 @@ internal class UserLogoutManagerImpl(
             ioScope.launch { credentialExchangeRegistryManager.unregister() }
         }
 
-        vaultKeyringFlowManager?.wipeForTier1(userId)
+        val wipedKind = vaultKeyringFlowManager?.wipeForTier1(userId) ?: true
         clearData(userId = userId)
+        if (!wipedKind) {
+            // Re-assert durable provenance when kind removal failed so the account stays closed.
+            authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+        }
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
+    }
+
+    override suspend fun awaitPendingCleanup(userId: String) {
+        while (true) {
+            val activeJobs = synchronized(pendingCleanupLock) {
+                pendingCleanupJobs[userId]?.toList().orEmpty()
+            }
+            if (activeJobs.isEmpty()) return
+            activeJobs.forEach { it.join() }
+        }
     }
 
     override fun wipeTokensAndKeyringForTier2(userId: String, reason: LogoutReason) {
@@ -107,9 +124,13 @@ internal class UserLogoutManagerImpl(
         val vaultPolicyBannerDismissedDate = settingsDiskSource
             .getVaultPolicyBannerDismissedDate(userId = userId)
         val shouldShowPlanBadge = settingsDiskSource.getShouldShowPlanBadge(userId = userId)
+        val hadKeyringProvenance = authDiskSource.hasKeyringAccountProvenance(userId = userId)
 
         vaultKeyringFlowManager?.wipeForTier2(userId)
         clearData(userId = userId)
+        if (hadKeyringProvenance) {
+            authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+        }
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
 
         // Restore data that is still required
@@ -151,9 +172,23 @@ internal class UserLogoutManagerImpl(
         generatorDiskSource.clearData(userId = userId)
         pushDiskSource.clearData(userId = userId)
         settingsDiskSource.clearData(userId = userId)
-        unconfinedScope.launch {
+        val cleanupJob = unconfinedScope.launch {
             passwordHistoryDiskSource.clearPasswordHistories(userId = userId)
             vaultDiskSource.deleteVaultData(userId = userId)
+        }
+        if (!cleanupJob.isCompleted) {
+            synchronized(pendingCleanupLock) {
+                pendingCleanupJobs.getOrPut(userId) { mutableSetOf() }.add(cleanupJob)
+            }
+            cleanupJob.invokeOnCompletion {
+                synchronized(pendingCleanupLock) {
+                    val jobs = pendingCleanupJobs[userId]
+                    jobs?.remove(cleanupJob)
+                    if (jobs.isNullOrEmpty()) {
+                        pendingCleanupJobs.remove(userId)
+                    }
+                }
+            }
         }
     }
 

@@ -453,4 +453,68 @@ class VaultUserKeyStoreTest {
         backend.keys.clear()
         assertFalse(store.hasCachedKeyFor(scope.vaultUserUuid, scope.issuer))
     }
+
+    @Test
+    fun `inspectOwnershipForAccount distinguishes none, owned, other, and corrupt states`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val userKey = ByteArray(64) { (it + 5).toByte() }
+        val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
+
+        // 1. Empty directory -> NONE.
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.NONE,
+            store.inspectOwnershipForAccount(scopeA.vaultUserUuid),
+        )
+        assertFalse(store.hasUnprovableOrOwnedCacheForAccount(scopeA.vaultUserUuid))
+
+        // 2. Valid cache for A -> OWNED_BY_USER for A, OWNED_BY_OTHER for B (no interference).
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, userKey, scopeA))
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER,
+            store.inspectOwnershipForAccount(scopeA.vaultUserUuid),
+        )
+        assertTrue(store.hasUnprovableOrOwnedCacheForAccount(scopeA.vaultUserUuid))
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.OWNED_BY_OTHER,
+            store.inspectOwnershipForAccount("vault-uuid-B"),
+        )
+        assertFalse(store.hasUnprovableOrOwnedCacheForAccount("vault-uuid-B"))
+        // wipeCorruptOrUnowned must never delete a valid cache owned by A.
+        assertFalse(store.wipeCorruptOrUnowned())
+        assertTrue(store.hasCachedKeyFor(scopeA.vaultUserUuid, scopeA.issuer))
+
+        // 3. Missing pointer with record blob on disk -> CORRUPT_OR_UNOWNED.
+        val pointerFile = File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME)
+        assertTrue(pointerFile.delete())
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
+            store.inspectOwnershipForAccount("vault-uuid-B"),
+        )
+        assertTrue(store.hasUnprovableOrOwnedCacheForAccount("vault-uuid-B"))
+        assertTrue(store.wipeCorruptOrUnowned())
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.NONE,
+            store.inspectOwnershipForAccount("vault-uuid-B"),
+        )
+
+        // 4. Malformed pointer JSON -> CORRUPT_OR_UNOWNED.
+        pointerFile.writeText("""{"alias":"bad"}""", Charsets.UTF_8)
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
+            store.inspectOwnershipForAccount(scopeA.vaultUserUuid),
+        )
+        assertTrue(store.wipeCorruptOrUnowned())
+        assertFalse(pointerFile.exists())
+
+        // 5. Legacy unowned pointer (plain alias string) -> CORRUPT_OR_UNOWNED.
+        pointerFile.writeText(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, Charsets.UTF_8)
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
+            store.inspectOwnershipForAccount(scopeA.vaultUserUuid),
+        )
+        assertTrue(store.wipeCorruptOrUnowned())
+        assertFalse(pointerFile.exists())
+    }
 }

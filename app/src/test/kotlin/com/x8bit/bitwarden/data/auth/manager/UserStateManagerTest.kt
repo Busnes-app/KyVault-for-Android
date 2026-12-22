@@ -446,6 +446,9 @@ class UserStateManagerTest {
                     hasCachedKeyFor(USER_ID_1, "https://id.krotri.app")
                 } answers { hasCachedKey }
                 every { hasCachedRecordForAccount(any()) } returns false
+                every { hasUnprovableOrOwnedCacheForAccount(any()) } returns false
+                every { wipeForAccount(any(), any()) } returns false
+                every { wipeAll() } returns Unit
             }
 
             // Stale PIN exists on disk for USER_ID_1; keyring account must never select PIN unlock.
@@ -479,12 +482,74 @@ class UserStateManagerTest {
 
             // Missing kind record with cached keyring key fails closed and refuses PIN.
             keyringStore.clearAccount(USER_ID_1)
-            every { mockUserKeyStore.hasCachedRecordForAccount(USER_ID_1) } returns true
+            every { mockUserKeyStore.hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns true
             userKeyStoreChanges.value = 2L
             val failClosedAccount = manager.userStateFlow.value!!.activeAccount
             assertTrue(failClosedAccount.hasKeyringWrap)
             assertFalse(failClosedAccount.isBiometricsEnabled)
             assertEquals(VaultUnlockType.MASTER_PASSWORD, failClosedAccount.vaultUnlockType)
+
+            // Durable provenance with missing kind record fails closed even with no cache.
+            every { mockUserKeyStore.hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns false
+            fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, true)
+            userKeyStoreChanges.value = 3L
+            val provenanceFailClosed = manager.userStateFlow.value!!.activeAccount
+            assertTrue(provenanceFailClosed.hasKeyringWrap)
+            assertEquals(VaultUnlockType.MASTER_PASSWORD, provenanceFailClosed.vaultUnlockType)
+
+            // Legacy has_wrap=true with missing kind record fails closed.
+            fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, false)
+            keyringPrefs.edit().putBoolean("vault_kr_${USER_ID_1}_has_wrap", true).commit()
+            userKeyStoreChanges.value = 4L
+            val legacyWrapFailClosed = manager.userStateFlow.value!!.activeAccount
+            assertTrue(legacyWrapFailClosed.hasKeyringWrap)
+            assertFalse(keyringStore.hasValidKindRecord(USER_ID_1))
+            assertEquals(VaultUnlockType.MASTER_PASSWORD, legacyWrapFailClosed.vaultUnlockType)
+        }
+
+    @Test
+    fun `valid cached keyring account A does not block ordinary account B in UserStateManager`() =
+        runTest {
+            val keyringPrefs = FakeSharedPreferences()
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = keyringPrefs,
+                packageName = "org.kysecurity.vault",
+            ).apply {
+                registerOrVerifyAccount(
+                    VaultKeyringAccountStore.KeyringAccountMetadata(
+                        vaultUserUuid = USER_ID_1,
+                        issuer = "https://id.krotri.app",
+                        orgId = "org-1",
+                        kyUserId = "ky-1",
+                        keyVersion = 1,
+                        hasMasterPassword = false,
+                    ),
+                )
+            }
+            val userKeyStoreChanges = MutableStateFlow(0L)
+            val mockUserKeyStore = mockk<VaultUserKeyStore> {
+                every { changesFlow } returns userKeyStoreChanges
+                every { hasCachedKeyFor(USER_ID_1, "https://id.krotri.app") } returns true
+                every { hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns true
+                every { hasUnprovableOrOwnedCacheForAccount(USER_ID_2) } returns false
+            }
+            fakeAuthDiskSource.userState = MULTI_USER_STATE.copy(activeUserId = USER_ID_2)
+            fakeAuthDiskSource.storePersistentPinProtectedUserKeyEnvelope(USER_ID_2, "b-pin-env")
+
+            val manager = UserStateManagerImpl(
+                authDiskSource = fakeAuthDiskSource,
+                firstTimeActionManager = firstTimeActionManager,
+                vaultLockManager = vaultLockManager,
+                dispatcherManager = dispatcherManager,
+                policyManager = policyManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+
+            val activeB = manager.userStateFlow.value!!.activeAccount
+            assertEquals(USER_ID_2, activeB.userId)
+            assertFalse(activeB.hasKeyringWrap)
+            assertEquals(VaultUnlockType.PIN, activeB.vaultUnlockType)
         }
 }
 

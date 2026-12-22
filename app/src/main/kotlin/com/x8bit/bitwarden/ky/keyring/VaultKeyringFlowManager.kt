@@ -3,6 +3,8 @@ package com.x8bit.bitwarden.ky.keyring
 import android.os.SystemClock
 import com.x8bit.bitwarden.BuildConfig
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
+import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
@@ -27,8 +31,8 @@ import java.util.Base64
  * - Holds the ephemeral X-Wing seed ONLY in memory and wipes it in `finally` or on timeout/cancel.
  * - Never writes `#kh=`, the seed, or the 32-byte subkey to disk, SavedStateHandle, or logs (A5).
  * - Enforces the 18-minute TTL against a monotonic elapsed-realtime clock rather than wall time.
- * - Never converts an existing non-keyring account in place: requires key proof against the
- *   existing vault, online check, explicit confirmation, full logout, and fresh kind registration.
+ * - Never converts an existing ordinary account in place: refuses Krotri sign-in if an ordinary
+ *   local account already exists for the target `vaultUserUuid`.
  * - Non-hosted (`ky`) builds refuse native keyring start so `keyring_pk` is never sent (A8).
  */
 @Suppress("LongParameterList", "TooManyFunctions")
@@ -45,6 +49,9 @@ class VaultKeyringFlowManager(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val seedTtlMs: Long = VaultKeyringProtocol.SEED_TTL_MS,
     private val authDiskSource: AuthDiskSource? = null,
+    private val settingsDiskSource: SettingsDiskSource? = null,
+    private val biometricsEncryptionManager: BiometricsEncryptionManager? = null,
+    private val awaitPendingLogoutCleanup: (suspend (String) -> Unit)? = null,
 ) {
     /**
      * Lifecycle events emitted by the native keyring sign-in flow.
@@ -101,20 +108,9 @@ class VaultKeyringFlowManager(
         }
     }
 
-    /**
-     * Explicit replacement hooks required when Krotri sign-in targets a `vaultUserUuid` that
-     * already exists on the device as a non-keyring account.
-     */
-    data class ExistingAccountReplacementHooks(
-        val isExistingNonKeyringAccount: (vaultUserUuid: String) -> Boolean,
-        val proveKeyOpensExistingVault: (verifiedKey: KeyringVerifiedUserKey) -> Boolean,
-        val isOnlineForReplacement: () -> Boolean,
-        val confirmReplaceLocalAccount: () -> Boolean,
-        val logoutExistingLocalAccount: (vaultUserUuid: String) -> Unit,
-    )
-
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val lock = Any()
+    private val registrationMutex = Mutex()
     private var pendingFlow: PendingVaultNativeFlow? = null
     private var acceptedCallback: AcceptedCallback? = null
     private var activeCompletion: ActiveCompletion? = null
@@ -150,7 +146,6 @@ class VaultKeyringFlowManager(
         val vaultUserUuid: String,
         val initialWipeGen: Long,
         val expectedIssuer: String,
-        val existingAccountReplacement: ExistingAccountReplacementHooks?,
         val onAccountKindCommitted: (
             (KeyringVerifiedUserKey, VaultKeyringAccountStore.KeyringAccountMetadata) -> Unit
         )?,
@@ -465,17 +460,17 @@ class VaultKeyringFlowManager(
 
     /**
      * Step 4–6 (§7.2–§7.3, Test A6): Verifies JWT subject and required [expectedFlowEpoch], keeps
-     * an active monotonic expiry timer during completion, unwraps `#kh=` and `keyring/1`, proves
-     * the key before any existing non-keyring account replacement, persists immutable kind +
+     * an active monotonic expiry timer during completion, unwraps `#kh=` and `keyring/1`, refuses
+     * sign-in if an ordinary local account already exists for [vaultUserUuid], awaits any pending
+     * logout cleanup and scrubs leftover ordinary credentials before persisting immutable kind +
      * monotonic `keyVersion` with synchronous `commit()`, and returns a [KeyringVerifiedUserKey].
      */
-    @Suppress("LongMethod", "ReturnCount", "TooGenericExceptionCaught")
-    fun completeKeyringUnlock(
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount", "TooGenericExceptionCaught")
+    suspend fun completeKeyringUnlock(
         accessToken: String,
         vaultUserUuid: String,
         expectedFlowEpoch: Long,
         generateFirstOpenKeys: () -> GeneratedAccountKeys,
-        existingAccountReplacement: ExistingAccountReplacementHooks? = null,
         onAccountKindCommitted: (
             (KeyringVerifiedUserKey, VaultKeyringAccountStore.KeyringAccountMetadata) -> Unit
         )? = null,
@@ -503,7 +498,6 @@ class VaultKeyringFlowManager(
             vaultUserUuid = vaultUserUuid,
             initialWipeGen = initialWipeGen,
             expectedIssuer = accepted.flow.expectedIssuer,
-            existingAccountReplacement = existingAccountReplacement,
             onAccountKindCommitted = onAccountKindCommitted,
         )
 
@@ -629,7 +623,7 @@ class VaultKeyringFlowManager(
     }
 
     @Suppress("LongParameterList")
-    private fun handleKeyringGetOutcome(
+    private suspend fun handleKeyringGetOutcome(
         getOutcome: VaultKeyringApiClient.GetKeyringOutcome,
         origin: String,
         accessToken: String,
@@ -671,7 +665,7 @@ class VaultKeyringFlowManager(
     }
 
     @Suppress("LongMethod", "LongParameterList", "ReturnCount")
-    private fun initializeOrRecoverRace(
+    private suspend fun initializeOrRecoverRace(
         origin: String,
         accessToken: String,
         subkey: ByteArray,
@@ -754,7 +748,7 @@ class VaultKeyringFlowManager(
         }
     }
 
-    private fun openEnvelopeAndCommit(
+    private suspend fun openEnvelopeAndCommit(
         subkey: ByteArray,
         binding: VaultKeyringBinding,
         envelopeResp: VaultKeyringApiClient.KeyringEnvelopeResponse,
@@ -794,7 +788,7 @@ class VaultKeyringFlowManager(
     }
 
     @Suppress("LongMethod", "ReturnCount", "TooGenericExceptionCaught")
-    private fun commitUnlockAtomically(
+    private suspend fun commitUnlockAtomically(
         rawUserKey: ByteArray,
         metadata: VaultKeyringAccountStore.KeyringAccountMetadata,
         wasFirstOpenInitialized: Boolean,
@@ -807,52 +801,50 @@ class VaultKeyringFlowManager(
         )
         var committed = false
         try {
-            val replacementCtx = prepareExistingAccountReplacement(verifiedKey, metadata, ctx)
-                ?: return UnlockWithKeyringOutcome.Failed(
-                    VaultKeyringErrorCode.KEY_VERIFICATION_FAILED,
-                    "Existing account replacement failed.",
-                )
-            if (replacementCtx is ReplacementPreparation.Aborted) {
-                return replacementCtx.failure
-            }
-            val effectiveCtx = (replacementCtx as ReplacementPreparation.Proceed).updatedContext
-
-            return accountStore.withAccountRegistrationLock(ctx.vaultUserUuid) {
-                val failure = synchronized(lock) {
-                    val checkFailure = checkCompletionStateLocked(
-                        ctx = effectiveCtx,
-                        bindingIssuer = metadata.issuer,
+            return registrationMutex.withLock {
+                val userId = ctx.vaultUserUuid
+                val hasLocalAccount =
+                    authDiskSource?.userState?.accounts?.containsKey(userId) == true
+                val isKnownKeyring = accountStore.isKeyringAccount(userId) ||
+                    authDiskSource?.hasKeyringAccountProvenance(userId) == true
+                if (hasLocalAccount && !isKnownKeyring) {
+                    return@withLock UnlockWithKeyringOutcome.Failed(
+                        VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
+                        EXISTING_ORDINARY_ACCOUNT_MESSAGE,
                     )
-                    if (checkFailure != null) {
-                        checkFailure
-                    } else {
-                        try {
-                            accountStore.registerOrVerifyAccount(metadata)
-                            flowEpoch++
-                            null
-                        } catch (e: VaultKeyringException) {
-                            UnlockWithKeyringOutcome.Failed(
-                                e.code,
-                                e.message ?: "Failed to persist keyring account record.",
-                            )
-                        } catch (e: Exception) {
-                            UnlockWithKeyringOutcome.Failed(
-                                VaultKeyringErrorCode.UNAVAILABLE,
-                                e.message ?: "Failed to persist keyring account record.",
-                            )
-                        }
+                }
+
+                val isFreshRegistration = !accountStore.hasValidKindRecord(userId)
+                if (isFreshRegistration) {
+                    awaitPendingLogoutCleanup?.invoke(userId)
+                    checkCompletionState(ctx, bindingIssuer = metadata.issuer)?.let {
+                        return@withLock it
+                    }
+                    if (!purgeAndVerifyLeftoverOrdinaryCredentials(userId)) {
+                        return@withLock UnlockWithKeyringOutcome.Failed(
+                            VaultKeyringErrorCode.UNAVAILABLE,
+                            "Could not clear leftover ordinary credentials for account.",
+                        )
                     }
                 }
-                if (failure != null) {
-                    return@withAccountRegistrationLock failure
+
+                accountStore.withAccountRegistrationLock(userId) {
+                    val failure = persistKindAndProvenanceLocked(
+                        metadata = metadata,
+                        ctx = ctx,
+                        isFreshRegistration = isFreshRegistration,
+                    )
+                    if (failure != null) {
+                        return@withAccountRegistrationLock failure
+                    }
+                    ctx.onAccountKindCommitted?.invoke(verifiedKey, metadata)
+                    committed = true
+                    UnlockWithKeyringOutcome.Unlocked(
+                        verifiedKey = verifiedKey,
+                        metadata = metadata,
+                        wasFirstOpenInitialized = wasFirstOpenInitialized,
+                    )
                 }
-                effectiveCtx.onAccountKindCommitted?.invoke(verifiedKey, metadata)
-                committed = true
-                UnlockWithKeyringOutcome.Unlocked(
-                    verifiedKey = verifiedKey,
-                    metadata = metadata,
-                    wasFirstOpenInitialized = wasFirstOpenInitialized,
-                )
             }
         } finally {
             if (!committed) {
@@ -861,72 +853,107 @@ class VaultKeyringFlowManager(
         }
     }
 
-    private sealed class ReplacementPreparation {
-        data class Proceed(val updatedContext: CompletionContext) : ReplacementPreparation()
-        data class Aborted(val failure: UnlockWithKeyringOutcome.Failed) : ReplacementPreparation()
-    }
-
-    @Suppress("ReturnCount")
-    private fun prepareExistingAccountReplacement(
-        verifiedKey: KeyringVerifiedUserKey,
+    @Suppress("TooGenericExceptionCaught")
+    private fun persistKindAndProvenanceLocked(
         metadata: VaultKeyringAccountStore.KeyringAccountMetadata,
         ctx: CompletionContext,
-    ): ReplacementPreparation? {
-        val hooks = ctx.existingAccountReplacement
-        val isExistingNonKeyring = if (hooks != null) {
-            hooks.isExistingNonKeyringAccount(ctx.vaultUserUuid) &&
-                !accountStore.isKeyringAccount(ctx.vaultUserUuid)
+        isFreshRegistration: Boolean,
+    ): UnlockWithKeyringOutcome.Failed? = synchronized(lock) {
+        val checkFailure = checkCompletionStateLocked(
+            ctx = ctx,
+            bindingIssuer = metadata.issuer,
+        )
+        if (checkFailure != null) {
+            checkFailure
         } else {
-            authDiskSource?.userState?.accounts?.containsKey(ctx.vaultUserUuid) == true &&
-                !accountStore.isKeyringAccount(ctx.vaultUserUuid)
-        }
-        if (!isExistingNonKeyring) {
-            return ReplacementPreparation.Proceed(ctx)
-        }
-        if (hooks == null) {
-            return ReplacementPreparation.Aborted(
+            try {
+                accountStore.registerOrVerifyAccount(metadata)
+                val provenanceCommitted = authDiskSource?.storeKeyringAccountProvenance(
+                    userId = metadata.vaultUserUuid,
+                    isKeyring = true,
+                ) ?: true
+                if (!provenanceCommitted) {
+                    if (isFreshRegistration) {
+                        accountStore.clearAccount(metadata.vaultUserUuid)
+                    }
+                    UnlockWithKeyringOutcome.Failed(
+                        VaultKeyringErrorCode.UNAVAILABLE,
+                        "Failed to persist keyring account provenance.",
+                    )
+                } else {
+                    flowEpoch++
+                    null
+                }
+            } catch (e: VaultKeyringException) {
                 UnlockWithKeyringOutcome.Failed(
-                    VaultKeyringErrorCode.KEY_VERIFICATION_FAILED,
-                    "Existing non-keyring account requires key verification and confirmation.",
-                ),
+                    e.code,
+                    e.message ?: "Failed to persist keyring account record.",
+                )
+            } catch (e: Exception) {
+                UnlockWithKeyringOutcome.Failed(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    e.message ?: "Failed to persist keyring account record.",
+                )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun purgeAndVerifyLeftoverOrdinaryCredentials(userId: String): Boolean {
+        val authDisk = authDiskSource
+        if (authDisk != null) {
+            authDisk.storeDeviceKey(userId = userId, deviceKey = null)
+            authDisk.storeShouldTrustDevice(userId = userId, shouldTrustDevice = null)
+            authDisk.storeEncryptedPin(userId = userId, encryptedPin = null)
+            authDisk.storePinLength(userId = userId, pinLength = null)
+            authDisk.storePinProtectedUserKey(userId = userId, pinProtectedUserKey = null)
+            authDisk.storeEphemeralPinProtectedUserKeyEnvelope(
+                userId = userId,
+                pinProtectedUserKeyEnvelope = null,
+            )
+            authDisk.storePersistentPinProtectedUserKeyEnvelope(
+                userId = userId,
+                pinProtectedUserKeyEnvelope = null,
+            )
+            authDisk.storeUserAutoUnlockKey(userId = userId, userAutoUnlockKey = null)
+            authDisk.storeUserBiometricUnlockKey(userId = userId, biometricsKey = null)
+            authDisk.storeUserBiometricInitVector(userId = userId, iv = null)
+        }
+        biometricsEncryptionManager?.clearBiometrics(userId = userId)
+        val settingsDisk = settingsDiskSource
+        if (settingsDisk != null && settingsDisk.getVaultTimeoutInMinutes(userId) == null) {
+            settingsDisk.storeVaultTimeoutInMinutes(
+                userId = userId,
+                vaultTimeoutInMinutes = DEFAULT_KEYRING_TIMEOUT_MINUTES,
             )
         }
-        // 1. Prove the unwrapped key actually opens this existing account's vault BEFORE wiping.
-        if (!hooks.proveKeyOpensExistingVault(verifiedKey)) {
-            return ReplacementPreparation.Aborted(
-                UnlockWithKeyringOutcome.Failed(
-                    VaultKeyringErrorCode.KEY_VERIFICATION_FAILED,
-                    "Keyring key could not open the existing local account vault.",
-                ),
-            )
-        }
-        // 2. Verify online before removing local copy.
-        if (!hooks.isOnlineForReplacement()) {
-            return ReplacementPreparation.Aborted(
-                UnlockWithKeyringOutcome.Failed(
-                    VaultKeyringErrorCode.OFFLINE_REPLACEMENT_REFUSED,
-                    "Device must be online to replace the existing local account copy.",
-                ),
-            )
-        }
-        // 3. Obtain explicit user confirmation.
-        if (!hooks.confirmReplaceLocalAccount()) {
-            return ReplacementPreparation.Aborted(
-                UnlockWithKeyringOutcome.Failed(
-                    VaultKeyringErrorCode.REPLACEMENT_CANCELLED,
-                    "Replacing the existing local account was cancelled.",
-                ),
-            )
-        }
-        // 4. Re-check deadline/epoch before performing full logout of the old local copy.
-        checkCompletionState(ctx, bindingIssuer = metadata.issuer)?.let {
-            return ReplacementPreparation.Aborted(it)
-        }
-        hooks.logoutExistingLocalAccount(ctx.vaultUserUuid)
-        val postLogoutWipeGen = synchronized(lock) {
-            accountWipeGenerations[ctx.vaultUserUuid] ?: 0L
-        }
-        return ReplacementPreparation.Proceed(ctx.copy(initialWipeGen = postLogoutWipeGen))
+        val authClean = authDisk == null || areOrdinaryAuthCredentialsAbsent(authDisk, userId)
+        val timeoutClean = settingsDisk == null ||
+            settingsDisk.getVaultTimeoutInMinutes(userId) != null
+        return authClean && timeoutClean
+    }
+
+    @Suppress("DEPRECATION")
+    private fun areOrdinaryAuthCredentialsAbsent(
+        authDisk: AuthDiskSource,
+        userId: String,
+    ): Boolean {
+        val pinValues = listOf<Any?>(
+            authDisk.getEncryptedPin(userId),
+            authDisk.getPinLength(userId),
+            authDisk.getPinProtectedUserKey(userId),
+            authDisk.getEphemeralPinProtectedUserKeyEnvelope(userId),
+            authDisk.getPersistentPinProtectedUserKeyEnvelope(userId),
+        )
+        val keyValues = listOf<Any?>(
+            authDisk.getDeviceKey(userId),
+            authDisk.getUserAutoUnlockKey(userId),
+            authDisk.getUserBiometricUnlockKey(userId),
+            authDisk.getUserBiometricInitVector(userId),
+        )
+        return pinValues.all { it == null } &&
+            keyValues.all { it == null } &&
+            authDisk.getShouldTrustDevice(userId) != true
     }
 
     private fun checkCompletionState(
@@ -1026,18 +1053,56 @@ class VaultKeyringFlowManager(
     /**
      * Wipes cached user key (if owned by [vaultUserUuid]) and removes the account kind record on
      * Tier 1 revocation/logout, leaving any other account and any in-flight native flow untouched.
+     *
+     * Returns `true` if the kind record commit succeeded; `false` if cleanup is pending retry.
      */
-    fun wipeForTier1(vaultUserUuid: String) {
-        synchronized(lock) {
-            accountWipeGenerations[vaultUserUuid] =
-                (accountWipeGenerations[vaultUserUuid] ?: 0L) + 1L
-            val issuer = accountStore.getAccountKind(vaultUserUuid)?.issuer
-            userKeyStore.wipeForAccount(
-                vaultUserUuid = vaultUserUuid,
-                issuer = issuer,
+    fun wipeForTier1(vaultUserUuid: String): Boolean = synchronized(lock) {
+        accountWipeGenerations[vaultUserUuid] =
+            (accountWipeGenerations[vaultUserUuid] ?: 0L) + 1L
+        val issuer = accountStore.getAccountKind(vaultUserUuid)?.issuer
+        userKeyStore.wipeForAccount(
+            vaultUserUuid = vaultUserUuid,
+            issuer = issuer,
+        )
+        val cleared = accountStore.clearAccount(vaultUserUuid)
+        if (cleared) {
+            authDiskSource?.storeKeyringAccountProvenance(
+                userId = vaultUserUuid,
+                isKeyring = false,
             )
-            accountStore.clearAccount(vaultUserUuid)
         }
+        cleared
+    }
+
+    /**
+     * Explicit recovery path when a keyring account encounters corrupted/missing kind metadata or
+     * corrupt/unowned cached keyring material.
+     *
+     * Wipes local corrupt/unowned keyring cache and stale metadata for [vaultUserUuid] without
+     * touching another validly owned account's cache, clears OAuth tokens so fresh Krotri sign-in
+     * is required, and keeps durable keyring provenance while the account remains in `userState`
+     * so it can never fall back to ordinary password, PIN, or legacy biometric unlock.
+     */
+    fun recoverKeyringAnomaly(vaultUserUuid: String): Boolean = synchronized(lock) {
+        accountWipeGenerations[vaultUserUuid] =
+            (accountWipeGenerations[vaultUserUuid] ?: 0L) + 1L
+        val issuer = accountStore.getAccountKind(vaultUserUuid)?.issuer
+        val accountRemainsLocal =
+            authDiskSource?.userState?.accounts?.containsKey(vaultUserUuid) == true
+        if (accountRemainsLocal) {
+            authDiskSource.storeKeyringAccountProvenance(
+                userId = vaultUserUuid,
+                isKeyring = true,
+            )
+        }
+        userKeyStore.wipeForAccount(
+            vaultUserUuid = vaultUserUuid,
+            issuer = issuer,
+        )
+        userKeyStore.wipeCorruptOrUnowned()
+        val clearedMeta = accountStore.clearAccount(vaultUserUuid)
+        authDiskSource?.storeAccountTokens(userId = vaultUserUuid, accountTokens = null)
+        clearedMeta
     }
 
     /**
@@ -1071,6 +1136,11 @@ class VaultKeyringFlowManager(
      */
     companion object {
         private const val NANOS_PER_MS = 1_000_000L
+        private const val DEFAULT_KEYRING_TIMEOUT_MINUTES = 15
+
+        /** Exact refusal message when an ordinary local account already exists for the UUID. */
+        const val EXISTING_ORDINARY_ACCOUNT_MESSAGE: String =
+            "This vault is already on this phone. Log out of it first, then sign in with Krotri."
 
         /**
          * Returns monotonic elapsed milliseconds via `SystemClock.elapsedRealtime()` on Android,

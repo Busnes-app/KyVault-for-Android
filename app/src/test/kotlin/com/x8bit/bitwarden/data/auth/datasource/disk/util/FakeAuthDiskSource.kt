@@ -75,6 +75,7 @@ class FakeAuthDiskSource : AuthDiskSource {
         mutableMapOf<String, MutableSharedFlow<String?>>()
     private val storedV2UpgradeTokens = mutableMapOf<String, V2UpgradeTokenJson?>()
     private val storedUserKeyIds = mutableMapOf<String, String?>()
+    private val storedKeyringAccountProvenance = mutableMapOf<String, Boolean>()
     private val storedV2EncryptedMigrationsGracePeriodStarts = mutableMapOf<String, Instant?>()
 
     override var userState: UserStateJson? = null
@@ -105,6 +106,7 @@ class FakeAuthDiskSource : AuthDiskSource {
         storedPinProtectedUserKeys.remove(userId)
         storedV2UpgradeTokens.remove(userId)
         storedUserKeyIds.remove(userId)
+        storedKeyringAccountProvenance.remove(userId)
 
         mutableShouldUseKeyConnectorFlowMap.remove(userId)
         mutableOrganizationsFlowMap.remove(userId)
@@ -175,6 +177,21 @@ class FakeAuthDiskSource : AuthDiskSource {
     }
 
     override fun getUserKeyId(userId: String): String? = storedUserKeyIds[userId]
+
+    override fun hasKeyringAccountProvenance(userId: String): Boolean =
+        storedKeyringAccountProvenance[userId] == true
+
+    override fun storeKeyringAccountProvenance(
+        userId: String,
+        isKeyring: Boolean,
+    ): Boolean {
+        if (isKeyring) {
+            storedKeyringAccountProvenance[userId] = true
+        } else {
+            storedKeyringAccountProvenance.remove(userId)
+        }
+        return true
+    }
 
     override fun storeUserKeyId(userId: String, userKeyId: String?) {
         storedUserKeyIds[userId] = userKeyId

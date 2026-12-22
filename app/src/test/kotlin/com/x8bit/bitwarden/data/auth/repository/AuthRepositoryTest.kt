@@ -150,6 +150,7 @@ import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -7798,6 +7799,119 @@ class AuthRepositoryTest {
                     organizationKeys = any(),
                 )
             }
+        }
+
+    @Test
+    fun `password login fails closed on provenance, corrupt cache, or wipe-pending`() =
+        runTest {
+            val keyringPrefs = FakeSharedPreferences()
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = keyringPrefs,
+                packageName = "org.kysecurity.vault",
+            )
+            val mockUserKeyStore = mockk<VaultUserKeyStore> {
+                every { hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns false
+            }
+            val guardedRepo = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+            setupPasswordLoginSuccess()
+
+            // 1. Durable provenance with missing kind record refuses password login.
+            fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, true)
+            assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+            fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, false)
+
+            // 2. Corrupt/unowned cache without valid kind refuses password login.
+            every { mockUserKeyStore.hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns true
+            assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+            every { mockUserKeyStore.hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns false
+
+            // 3. Legacy has_wrap=true without valid kind refuses password login.
+            keyringPrefs.edit().putBoolean("vault_kr_${USER_ID_1}_has_wrap", true).commit()
+            assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+
+            // 4. Active wipe-pending marker refuses password login until cleanup commits.
+            val failingEditor =
+                mockk<android.content.SharedPreferences.Editor>(relaxed = true) {
+                    every { commit() } returns false
+                }
+            val failingPrefs = mockk<android.content.SharedPreferences>(relaxed = true) {
+                every { edit() } returns failingEditor
+            }
+            val wipePendingStore = VaultKeyringAccountStore(
+                prefs = failingPrefs,
+                packageName = "org.kysecurity.vault",
+            )
+            assertFalse(wipePendingStore.clearAccount(USER_ID_1))
+            val wipePendingRepo = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = wipePendingStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+            assertTrue(wipePendingRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+            assertNull(fakeAuthDiskSource.userState)
+            assertNull(fakeAuthDiskSource.getAccountTokens(USER_ID_1))
         }
 
     private fun setupPasswordLoginSuccess() {

@@ -1750,6 +1750,28 @@ class AuthDiskSourceTest {
                 guardedAuthDiskSource.getDeviceKey(nonKeyringUserId),
             )
             assertNull(guardedAuthDiskSource.getEncryptedPin(nonKeyringUserId))
+
+            // Storing tokens for a keyring account synchronously commits durable provenance.
+            guardedAuthDiskSource.storeAccountTokens(
+                userId = keyringUserId,
+                accountTokens = AccountTokensJson(
+                    accessToken = "kr-access",
+                    refreshToken = "kr-refresh",
+                ),
+            )
+            assertTrue(guardedAuthDiskSource.hasKeyringAccountProvenance(keyringUserId))
+
+            // Even if keyring metadata is wiped, provenance still refuses legacy writes.
+            keyringStore.clearAccount(keyringUserId)
+            assertFalse(keyringStore.isKeyringAccount(keyringUserId))
+            guardedAuthDiskSource.storeEncryptedPin(keyringUserId, "should-refuse")
+            guardedAuthDiskSource.storeDeviceKey(keyringUserId, "should-refuse-dk")
+            assertNull(guardedAuthDiskSource.getEncryptedPin(keyringUserId))
+            assertNull(guardedAuthDiskSource.getDeviceKey(keyringUserId))
+
+            // Full clearData removes provenance.
+            guardedAuthDiskSource.clearData(keyringUserId)
+            assertFalse(guardedAuthDiskSource.hasKeyringAccountProvenance(keyringUserId))
         }
 }
 

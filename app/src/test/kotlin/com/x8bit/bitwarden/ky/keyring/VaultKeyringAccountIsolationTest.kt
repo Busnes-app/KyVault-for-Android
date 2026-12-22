@@ -1,20 +1,33 @@
 package com.x8bit.bitwarden.ky.keyring
 
 import android.content.SharedPreferences
+import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.network.model.KdfTypeJson
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
-import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager.ExistingAccountReplacementHooks
+import com.x8bit.bitwarden.data.auth.manager.UserLogoutManagerImpl
+import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
+import com.x8bit.bitwarden.data.platform.datasource.disk.util.FakeSettingsDiskSource
+import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
+import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager.FlowEvent
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager.UnlockWithKeyringOutcome
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.runs
+import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -33,7 +46,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
@@ -43,8 +55,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Unit and integration tests for keyring account isolation, immutable kind persistence,
- * existing-account replacement sequencing, process-death recovery, monotonic deadlines,
- * flow-epoch concurrency, and response validation.
+ * ordinary-account refusal, leftover credential cleanup, pending-logout synchronization,
+ * anomaly recovery, durable wipe-pending markers, monotonic deadlines, and transport guards.
  */
 @Suppress("LargeClass")
 class VaultKeyringAccountIsolationTest {
@@ -111,7 +123,7 @@ class VaultKeyringAccountIsolationTest {
     }
 
     @Test
-    fun `orphaned kinds are cleaned on startup reconciliation and corrupted records fail closed`() {
+    fun `orphaned kinds clean on reconcile and legacy has_wrap without kind fails closed`() {
         val prefs = ControllableSharedPreferences()
         val store = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
 
@@ -139,14 +151,79 @@ class VaultKeyringAccountIsolationTest {
         assertTrue(store.isKeyringAccount(activeUuid))
         assertTrue(store.isKeyringAccount(inFlightUuid))
 
-        // Corrupted keyring record fails closed (isKeyringAccount=true, validKind=false).
-        val corruptUuid = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
-        prefs.edit().putString("vault_kr_${corruptUuid}_kind", "keyring/1").commit()
-        assertTrue(store.isKeyringAccount(corruptUuid))
-        assertTrue(store.isKeyringRecordCorrupted(corruptUuid))
-        assertFalse(store.hasValidKindRecord(corruptUuid))
-        assertNull(store.getAccountKind(corruptUuid))
-        assertNull(store.getMetadata(corruptUuid))
+        // Legacy has_wrap=true with missing kind record must NOT be accepted as valid kind.
+        val legacyWrapUuid = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+        prefs.edit()
+            .putBoolean("vault_kr_${legacyWrapUuid}_has_wrap", true)
+            .putString("vault_kr_${legacyWrapUuid}_issuer", testIssuer)
+            .putString("vault_kr_${legacyWrapUuid}_org_id", testOrgId)
+            .putString("vault_kr_${legacyWrapUuid}_ky_user_id", testKyUserId)
+            .putInt("vault_kr_${legacyWrapUuid}_key_version", 1)
+            .commit()
+        assertTrue(store.isKeyringAccount(legacyWrapUuid))
+        assertTrue(store.isKeyringRecordCorrupted(legacyWrapUuid))
+        assertFalse(store.hasValidKindRecord(legacyWrapUuid))
+        assertNull(store.getAccountKind(legacyWrapUuid))
+        assertNull(store.getMetadata(legacyWrapUuid))
+    }
+
+    @Test
+    fun `clearAccount and clearAll persist durable wipe-pending marker on failed commit`() {
+        val prefs = ControllableSharedPreferences()
+        val markerDir = File(tempDir, "wipe-markers")
+        val store = VaultKeyringAccountStore(prefs, "org.kysecurity.vault", markerDir)
+
+        val metaA = VaultKeyringAccountStore.KeyringAccountMetadata(
+            vaultUserUuid = "user-A",
+            issuer = testIssuer,
+            orgId = testOrgId,
+            kyUserId = "ky-A",
+            keyVersion = 1,
+            hasMasterPassword = false,
+        )
+        val metaB = metaA.copy(vaultUserUuid = "user-B", kyUserId = "ky-B")
+        store.registerOrVerifyAccount(metaA)
+        store.registerOrVerifyAccount(metaB)
+
+        // 1. Failing clearAccount returns false, does not emit cleared, writes durable marker.
+        val revBefore = store.changesFlow.value
+        prefs.failNextCommit.set(true)
+        assertFalse(store.clearAccount("user-A"))
+        assertEquals(revBefore, store.changesFlow.value)
+        assertTrue(store.isWipePending("user-A"))
+        assertTrue(store.isKeyringAccount("user-A"))
+        assertFalse(store.hasValidKindRecord("user-A"))
+
+        // Simulated restart with fresh store reading same markerDir still fails closed.
+        val restartedStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault", markerDir)
+        assertTrue(restartedStore.isWipePending("user-A"))
+        assertTrue(restartedStore.isKeyringAccount("user-A"))
+        assertThrows(VaultKeyringException::class.java) {
+            restartedStore.registerOrVerifyAccount(metaA)
+        }
+
+        // Retry succeeds on restart, cleans metadata and removes durable marker.
+        val wipedUsers = mutableListOf<String>()
+        assertTrue(restartedStore.processPendingWipes(onUserWiped = { wipedUsers.add(it) }))
+        assertEquals(listOf("user-A"), wipedUsers)
+        assertFalse(restartedStore.isWipePending("user-A"))
+        assertFalse(restartedStore.isKeyringAccount("user-A"))
+        assertTrue(restartedStore.hasValidKindRecord("user-B"))
+
+        // 2. Failing clearAll returns false, persists wipe-all marker, and finishes on restart.
+        prefs.failNextCommit.set(true)
+        assertFalse(restartedStore.clearAll())
+        assertTrue(restartedStore.isWipePending("user-B"))
+        assertTrue(restartedStore.isWipePending("any-other-user"))
+
+        val restartedAll = VaultKeyringAccountStore(prefs, "org.kysecurity.vault", markerDir)
+        assertTrue(restartedAll.hasPendingWipes())
+        assertTrue(restartedAll.isKeyringAccount("user-B"))
+        val allWipedCalled = AtomicBoolean(false)
+        assertTrue(restartedAll.processPendingWipes(onAllWiped = { allWipedCalled.set(true) }))
+        assertTrue(allWipedCalled.get())
+        assertFalse(restartedAll.hasPendingWipes())
+        assertFalse(restartedAll.isKeyringAccount("user-B"))
     }
 
     @Test
@@ -171,10 +248,10 @@ class VaultKeyringAccountIsolationTest {
                     onAccountKindCommitted = { _, _ -> postCommitCalled.set(true) },
                 )
 
-                assertTrue(outcome is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed)
+                assertTrue(outcome is UnlockWithKeyringOutcome.Failed)
                 assertEquals(
                     VaultKeyringErrorCode.UNAVAILABLE,
-                    (outcome as VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed).code,
+                    (outcome as UnlockWithKeyringOutcome.Failed).code,
                 )
                 assertFalse(
                     postCommitCalled.get(),
@@ -187,14 +264,19 @@ class VaultKeyringAccountIsolationTest {
         }
 
     @Test
-    fun `existing non-keyring account requires key proof, online check, and confirmation`() =
+    fun `existing ordinary account refuses Krotri sign-in with exact message and no writes`() =
         runBlocking {
             val prefs = ControllableSharedPreferences()
             val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
             val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
             val authDiskSource = FakeAuthDiskSource().apply {
                 userState = createSingleAccountState(testVaultUserUuid)
+                storeAccountTokens(
+                    testVaultUserUuid,
+                    AccountTokensJson("orig-access", "orig-refresh"),
+                )
                 storeEncryptedPin(testVaultUserUuid, "existing-pin")
+                storeDeviceKey(testVaultUserUuid, "existing-device-key")
             }
             val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)
             harness.start()
@@ -204,285 +286,296 @@ class VaultKeyringAccountIsolationTest {
                     userKeyStore = userKeyStore,
                     authDiskSource = authDiskSource,
                 )
-
-                // 1. Missing hooks when account exists fails closed and keeps account untouched.
-                val epoch0 = harness.runStartAndCallback(flowManager)
-                val missingHooksOutcome = flowManager.completeKeyringUnlock(
+                val epoch = harness.runStartAndCallback(flowManager)
+                val commitHookCalled = AtomicBoolean(false)
+                val outcome = flowManager.completeKeyringUnlock(
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
-                    expectedFlowEpoch = epoch0,
+                    expectedFlowEpoch = epoch,
                     generateFirstOpenKeys = { error("not first open") },
+                    onAccountKindCommitted = { _, _ -> commitHookCalled.set(true) },
+                )
+
+                assertTrue(outcome is UnlockWithKeyringOutcome.Failed)
+                val failed = outcome as UnlockWithKeyringOutcome.Failed
+                assertEquals(VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT, failed.code)
+                assertEquals(
+                    "This vault is already on this phone. Log out of it first, " +
+                        "then sign in with Krotri.",
+                    failed.message,
+                )
+                // Existing ordinary account must remain 100% untouched.
+                assertFalse(commitHookCalled.get())
+                assertFalse(accountStore.isKeyringAccount(testVaultUserUuid))
+                assertFalse(authDiskSource.hasKeyringAccountProvenance(testVaultUserUuid))
+                assertFalse(userKeyStore.hasCachedRecord())
+                assertNotNull(authDiskSource.userState?.accounts?.get(testVaultUserUuid))
+                assertEquals("existing-pin", authDiskSource.getEncryptedPin(testVaultUserUuid))
+                assertEquals(
+                    "existing-device-key",
+                    authDiskSource.getDeviceKey(testVaultUserUuid),
                 )
                 assertEquals(
-                    VaultKeyringErrorCode.KEY_VERIFICATION_FAILED,
-                    (missingHooksOutcome as UnlockWithKeyringOutcome.Failed).code,
+                    "orig-access",
+                    authDiskSource.getAccountTokens(testVaultUserUuid)?.accessToken,
                 )
-                assertFalse(accountStore.isKeyringAccount(testVaultUserUuid))
-                assertEquals("existing-pin", authDiskSource.getEncryptedPin(testVaultUserUuid))
+            } finally {
+                harness.stop()
+            }
+        }
 
-                // 2. Key fails proof -> STOP before logout; existing account stays intact.
-                val logoutCalled = AtomicInteger(0)
-                val epoch1 = harness.runStartAndCallback(flowManager)
-                val badProofOutcome = flowManager.completeKeyringUnlock(
+    @Test
+    fun `fresh keyring registration scrubs leftover ordinary credentials and verifies cleanup`() =
+        runBlocking {
+            val prefs = ControllableSharedPreferences()
+            val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+            val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
+            val authDiskSource = FakeAuthDiskSource().apply {
+                // Simulate leftovers after an ordinary logout of the same UUID (no active account).
+                storeDeviceKey(testVaultUserUuid, "leftover-device-key")
+                storeShouldTrustDevice(testVaultUserUuid, true)
+                storeEncryptedPin(testVaultUserUuid, "leftover-pin")
+                storePinLength(testVaultUserUuid, 4)
+                @Suppress("DEPRECATION")
+                storePinProtectedUserKey(testVaultUserUuid, "leftover-legacy-pin")
+                storeEphemeralPinProtectedUserKeyEnvelope(testVaultUserUuid, "leftover-eph")
+                storePersistentPinProtectedUserKeyEnvelope(testVaultUserUuid, "leftover-per")
+                storeUserAutoUnlockKey(testVaultUserUuid, "leftover-auto-unlock")
+                storeUserBiometricUnlockKey(testVaultUserUuid, "leftover-bio-key")
+                storeUserBiometricInitVector(testVaultUserUuid, byteArrayOf(1, 2, 3))
+            }
+            val settingsDiskSource = FakeSettingsDiskSource().apply {
+                storeVaultTimeoutInMinutes(testVaultUserUuid, null)
+            }
+            val biometricsManager = mockk<BiometricsEncryptionManager> {
+                every { clearBiometrics(testVaultUserUuid) } just runs
+            }
+            val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)
+            harness.start()
+            try {
+                val flowManager = harness.createFlowManager(
+                    accountStore = accountStore,
+                    userKeyStore = userKeyStore,
+                    authDiskSource = authDiskSource,
+                    settingsDiskSource = settingsDiskSource,
+                    biometricsEncryptionManager = biometricsManager,
+                )
+                val epoch = harness.runStartAndCallback(flowManager)
+                val outcome = flowManager.completeKeyringUnlock(
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
-                    expectedFlowEpoch = epoch1,
+                    expectedFlowEpoch = epoch,
                     generateFirstOpenKeys = { error("not first open") },
-                    existingAccountReplacement = ExistingAccountReplacementHooks(
-                        isExistingNonKeyringAccount = { it == testVaultUserUuid },
-                        proveKeyOpensExistingVault = { false },
-                        isOnlineForReplacement = { true },
-                        confirmReplaceLocalAccount = { true },
-                        logoutExistingLocalAccount = { logoutCalled.incrementAndGet() },
-                    ),
                 )
-                assertEquals(
-                    VaultKeyringErrorCode.KEY_VERIFICATION_FAILED,
-                    (badProofOutcome as UnlockWithKeyringOutcome.Failed).code,
-                )
-                assertEquals(0, logoutCalled.get())
-                assertFalse(accountStore.isKeyringAccount(testVaultUserUuid))
-                assertEquals("existing-pin", authDiskSource.getEncryptedPin(testVaultUserUuid))
 
-                // 3. Offline -> refuses replacement before logout.
-                val epoch2 = harness.runStartAndCallback(flowManager)
-                val offlineOutcome = flowManager.completeKeyringUnlock(
+                assertTrue(outcome is UnlockWithKeyringOutcome.Unlocked)
+                (outcome as UnlockWithKeyringOutcome.Unlocked).verifiedKey.wipe()
+
+                // Every leftover ordinary credential must be removed and verified gone.
+                assertNull(authDiskSource.getDeviceKey(testVaultUserUuid))
+                assertNull(authDiskSource.getShouldTrustDevice(testVaultUserUuid))
+                assertNull(authDiskSource.getEncryptedPin(testVaultUserUuid))
+                assertNull(authDiskSource.getPinLength(testVaultUserUuid))
+                @Suppress("DEPRECATION")
+                assertNull(authDiskSource.getPinProtectedUserKey(testVaultUserUuid))
+                assertNull(
+                    authDiskSource.getEphemeralPinProtectedUserKeyEnvelope(testVaultUserUuid),
+                )
+                assertNull(
+                    authDiskSource.getPersistentPinProtectedUserKeyEnvelope(testVaultUserUuid),
+                )
+                assertNull(authDiskSource.getUserAutoUnlockKey(testVaultUserUuid))
+                assertNull(authDiskSource.getUserBiometricUnlockKey(testVaultUserUuid))
+                assertNull(authDiskSource.getUserBiometricInitVector(testVaultUserUuid))
+                assertEquals(15, settingsDiskSource.getVaultTimeoutInMinutes(testVaultUserUuid))
+                verify(exactly = 1) { biometricsManager.clearBiometrics(testVaultUserUuid) }
+                assertTrue(accountStore.hasValidKindRecord(testVaultUserUuid))
+                assertTrue(authDiskSource.hasKeyringAccountProvenance(testVaultUserUuid))
+
+                // If leftover credential cannot be cleared, registration fails closed without kind.
+                val stubbornDisk = mockk<AuthDiskSource>(relaxed = true) {
+                    every { userState } returns null
+                    every { hasKeyringAccountProvenance(any()) } returns false
+                    every { getDeviceKey(testVaultUserUuid) } returns "stuck-device-key"
+                }
+                val prefs2 = ControllableSharedPreferences()
+                val store2 = VaultKeyringAccountStore(prefs2, "org.kysecurity.vault")
+                val fm2 = harness.createFlowManager(
+                    accountStore = store2,
+                    userKeyStore = userKeyStore,
+                    authDiskSource = stubbornDisk,
+                )
+                val epoch2 = harness.runStartAndCallback(fm2)
+                val failOutcome = fm2.completeKeyringUnlock(
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch2,
                     generateFirstOpenKeys = { error("not first open") },
-                    existingAccountReplacement = ExistingAccountReplacementHooks(
-                        isExistingNonKeyringAccount = { it == testVaultUserUuid },
-                        proveKeyOpensExistingVault = { true },
-                        isOnlineForReplacement = { false },
-                        confirmReplaceLocalAccount = { true },
-                        logoutExistingLocalAccount = { logoutCalled.incrementAndGet() },
-                    ),
                 )
                 assertEquals(
-                    VaultKeyringErrorCode.OFFLINE_REPLACEMENT_REFUSED,
-                    (offlineOutcome as UnlockWithKeyringOutcome.Failed).code,
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    (failOutcome as UnlockWithKeyringOutcome.Failed).code,
                 )
-                assertEquals(0, logoutCalled.get())
-                assertFalse(accountStore.isKeyringAccount(testVaultUserUuid))
-
-                // 4. User declines confirmation -> refuses replacement before logout.
-                val epoch3 = harness.runStartAndCallback(flowManager)
-                val declinedOutcome = flowManager.completeKeyringUnlock(
-                    accessToken = mockJwtForSubject(testVaultUserUuid),
-                    vaultUserUuid = testVaultUserUuid,
-                    expectedFlowEpoch = epoch3,
-                    generateFirstOpenKeys = { error("not first open") },
-                    existingAccountReplacement = ExistingAccountReplacementHooks(
-                        isExistingNonKeyringAccount = { it == testVaultUserUuid },
-                        proveKeyOpensExistingVault = { true },
-                        isOnlineForReplacement = { true },
-                        confirmReplaceLocalAccount = { false },
-                        logoutExistingLocalAccount = { logoutCalled.incrementAndGet() },
-                    ),
-                )
-                assertEquals(
-                    VaultKeyringErrorCode.REPLACEMENT_CANCELLED,
-                    (declinedOutcome as UnlockWithKeyringOutcome.Failed).code,
-                )
-                assertEquals(0, logoutCalled.get())
-                assertFalse(accountStore.isKeyringAccount(testVaultUserUuid))
-
-                // 5. Proof + online + confirmed -> logout BEFORE kind write, then fresh account.
-                val steps = mutableListOf<String>()
-                val epoch4 = harness.runStartAndCallback(flowManager)
-                val successOutcome = flowManager.completeKeyringUnlock(
-                    accessToken = mockJwtForSubject(testVaultUserUuid),
-                    vaultUserUuid = testVaultUserUuid,
-                    expectedFlowEpoch = epoch4,
-                    generateFirstOpenKeys = { error("not first open") },
-                    existingAccountReplacement = ExistingAccountReplacementHooks(
-                        isExistingNonKeyringAccount = { it == testVaultUserUuid },
-                        proveKeyOpensExistingVault = { verifiedKey ->
-                            steps.add("prove")
-                            verifiedKey.vaultUserUuid == testVaultUserUuid &&
-                                verifiedKey.copyRawKeyBytes().contentEquals(harness.userKey)
-                        },
-                        isOnlineForReplacement = {
-                            steps.add("online")
-                            true
-                        },
-                        confirmReplaceLocalAccount = {
-                            steps.add("confirm")
-                            true
-                        },
-                        logoutExistingLocalAccount = { userId ->
-                            steps.add("logout")
-                            assertFalse(accountStore.isKeyringAccount(userId))
-                            authDiskSource.clearData(userId)
-                            authDiskSource.userState = null
-                        },
-                    ),
-                    onAccountKindCommitted = { _, _ ->
-                        steps.add("write-account")
-                        assertTrue(accountStore.hasValidKindRecord(testVaultUserUuid))
-                        authDiskSource.userState = createSingleAccountState(testVaultUserUuid)
-                    },
-                )
-                assertTrue(successOutcome is UnlockWithKeyringOutcome.Unlocked)
-                val unlocked = successOutcome as UnlockWithKeyringOutcome.Unlocked
-                assertEquals(listOf("prove", "online", "confirm", "logout", "write-account"), steps)
-                assertTrue(accountStore.hasValidKindRecord(testVaultUserUuid))
-                assertArrayEquals(harness.userKey, unlocked.userKey)
-                unlocked.verifiedKey.wipe()
+                assertFalse(store2.isKeyringAccount(testVaultUserUuid))
             } finally {
                 harness.stop()
             }
         }
 
     @Test
-    fun `process death between every step of account replacement recovers cleanly`() =
+    fun `keyring registration awaits in-flight async logout deletion before committing kind`() =
         runBlocking {
+            val prefs = ControllableSharedPreferences()
+            val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+            val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
+            val authDiskSource = FakeAuthDiskSource().apply {
+                userState = createSingleAccountState(testVaultUserUuid)
+                storeDeviceKey(testVaultUserUuid, "retained-on-ordinary-logout")
+            }
+            val deleteStarted = CompletableDeferred<Unit>()
+            val allowDeleteFinish = CompletableDeferred<Unit>()
+            val vaultDiskSource = mockk<VaultDiskSource> {
+                coEvery { deleteVaultData(testVaultUserUuid) } coAnswers {
+                    deleteStarted.complete(Unit)
+                    allowDeleteFinish.await()
+                }
+            }
+            val logoutManager = UserLogoutManagerImpl(
+                authDiskSource = authDiskSource,
+                generatorDiskSource = mockk(relaxed = true),
+                passwordHistoryDiskSource = mockk(relaxed = true),
+                pushDiskSource = mockk(relaxed = true),
+                settingsDiskSource = FakeSettingsDiskSource(),
+                toastManager = mockk(relaxed = true),
+                vaultDiskSource = vaultDiskSource,
+                vaultSdkSource = mockk(relaxed = true),
+                credentialExchangeRegistryManager = mockk(relaxed = true),
+                userNotificationPolicyManager = mockk(relaxed = true),
+                dispatcherManager = FakeDispatcherManager(),
+                vaultKeyringFlowManager = null,
+                vaultKeyringAccountStore = accountStore,
+            )
+
+            // Ordinary logout removes active account, retains DeviceKey, and starts async delete.
+            logoutManager.logout(testVaultUserUuid, LogoutReason.Click("test"))
+            deleteStarted.await()
+            assertEquals(
+                "retained-on-ordinary-logout",
+                authDiskSource.getDeviceKey(testVaultUserUuid),
+            )
+
             val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)
             harness.start()
             try {
-                // Crash 1: after proof, before logout -> old account intact, no kind written.
-                run {
-                    val prefs = ControllableSharedPreferences()
-                    val authDiskSource = FakeAuthDiskSource().apply {
-                        userState = createSingleAccountState(testVaultUserUuid)
-                        storeEncryptedPin(testVaultUserUuid, "legacy-pin")
-                    }
-                    val storeBeforeCrash = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
-                    val fm = harness.createFlowManager(
-                        storeBeforeCrash,
-                        VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
-                        authDiskSource,
-                    )
-                    val epoch = harness.runStartAndCallback(fm)
-                    val outcome = fm.completeKeyringUnlock(
+                val flowManager = harness.createFlowManager(
+                    accountStore = accountStore,
+                    userKeyStore = userKeyStore,
+                    authDiskSource = authDiskSource,
+                    awaitPendingLogoutCleanup = { logoutManager.awaitPendingCleanup(it) },
+                )
+                val epoch = harness.runStartAndCallback(flowManager)
+                val kindCommitted = AtomicBoolean(false)
+
+                val completion = async {
+                    flowManager.completeKeyringUnlock(
                         accessToken = mockJwtForSubject(testVaultUserUuid),
                         vaultUserUuid = testVaultUserUuid,
                         expectedFlowEpoch = epoch,
                         generateFirstOpenKeys = { error("not first open") },
-                        existingAccountReplacement = ExistingAccountReplacementHooks(
-                            isExistingNonKeyringAccount = { true },
-                            proveKeyOpensExistingVault = { true },
-                            isOnlineForReplacement = { true },
-                            confirmReplaceLocalAccount = { throw SimulatedProcessDeath() },
-                            logoutExistingLocalAccount = { error("must not reach logout") },
-                        ),
-                    )
-                    assertTrue(outcome is UnlockWithKeyringOutcome.Failed)
-                    val restartedStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
-                    assertFalse(restartedStore.isKeyringAccount(testVaultUserUuid))
-                    assertNotNull(authDiskSource.userState?.accounts?.get(testVaultUserUuid))
-                    assertEquals("legacy-pin", authDiskSource.getEncryptedPin(testVaultUserUuid))
-                }
-
-                // Crash 2: after logout, before kind write -> logged-out state, no kind record.
-                run {
-                    val prefs = ControllableSharedPreferences()
-                    val authDiskSource = FakeAuthDiskSource().apply {
-                        userState = createSingleAccountState(testVaultUserUuid)
-                    }
-                    val storeBeforeCrash = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
-                    val fm = harness.createFlowManager(
-                        storeBeforeCrash,
-                        VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
-                        authDiskSource,
-                    )
-                    val epoch = harness.runStartAndCallback(fm)
-                    val outcome = fm.completeKeyringUnlock(
-                        accessToken = mockJwtForSubject(testVaultUserUuid),
-                        vaultUserUuid = testVaultUserUuid,
-                        expectedFlowEpoch = epoch,
-                        generateFirstOpenKeys = { error("not first open") },
-                        existingAccountReplacement = ExistingAccountReplacementHooks(
-                            isExistingNonKeyringAccount = { true },
-                            proveKeyOpensExistingVault = { true },
-                            isOnlineForReplacement = { true },
-                            confirmReplaceLocalAccount = { true },
-                            logoutExistingLocalAccount = {
-                                authDiskSource.clearData(it)
-                                authDiskSource.userState = null
-                                throw SimulatedProcessDeath()
-                            },
-                        ),
-                    )
-                    assertTrue(outcome is UnlockWithKeyringOutcome.Failed)
-                    val restartedStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
-                    assertFalse(restartedStore.isKeyringAccount(testVaultUserUuid))
-                    assertNull(authDiskSource.userState)
-                }
-
-                // Crash 3: after kind commit, before account write -> startup cleans orphan kind.
-                run {
-                    val prefs = ControllableSharedPreferences()
-                    val authDiskSource = FakeAuthDiskSource()
-                    val storeBeforeCrash = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
-                    val fm = harness.createFlowManager(
-                        storeBeforeCrash,
-                        VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
-                        authDiskSource,
-                    )
-                    val epoch = harness.runStartAndCallback(fm)
-                    val outcome = fm.completeKeyringUnlock(
-                        accessToken = mockJwtForSubject(testVaultUserUuid),
-                        vaultUserUuid = testVaultUserUuid,
-                        expectedFlowEpoch = epoch,
-                        generateFirstOpenKeys = { error("not first open") },
-                        onAccountKindCommitted = { _, _ -> throw SimulatedProcessDeath() },
-                    )
-                    assertTrue(outcome is UnlockWithKeyringOutcome.Failed)
-                    assertTrue(storeBeforeCrash.hasValidKindRecord(testVaultUserUuid))
-
-                    // Restart: reconcileOrphanedAccounts sees no account and clears orphan kind.
-                    val restartedStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
-                    val removed = restartedStore.reconcileOrphanedAccounts(
-                        authDiskSource.userState?.accounts?.keys.orEmpty(),
-                    )
-                    assertEquals(setOf(testVaultUserUuid), removed)
-                    assertFalse(restartedStore.isKeyringAccount(testVaultUserUuid))
-                }
-
-                // Crash 4: after kind + account write, before cache save -> valid keyring account.
-                run {
-                    val prefs = ControllableSharedPreferences()
-                    val authDiskSource = FakeAuthDiskSource()
-                    val backend = FakeKeyStoreBackend()
-                    val keyStoreDir = File(tempDir, "crash4").apply { mkdirs() }
-                    val storeBeforeCrash = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
-                    val fm = harness.createFlowManager(
-                        storeBeforeCrash,
-                        VaultUserKeyStore(keyStoreDir, { true }, backend),
-                        authDiskSource,
-                    )
-                    val epoch = harness.runStartAndCallback(fm)
-                    val outcome = fm.completeKeyringUnlock(
-                        accessToken = mockJwtForSubject(testVaultUserUuid),
-                        vaultUserUuid = testVaultUserUuid,
-                        expectedFlowEpoch = epoch,
-                        generateFirstOpenKeys = { error("not first open") },
-                        onAccountKindCommitted = { _, _ ->
-                            authDiskSource.userState = createSingleAccountState(testVaultUserUuid)
-                        },
-                    )
-                    assertTrue(outcome is UnlockWithKeyringOutcome.Unlocked)
-                    (outcome as UnlockWithKeyringOutcome.Unlocked).verifiedKey.wipe()
-
-                    // Process dies before VaultUserKeyStore.commitSave runs.
-                    val restartedStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
-                    val restartedKeyStore = VaultUserKeyStore(keyStoreDir, { true }, backend)
-                    val activeIds = authDiskSource.userState!!.accounts.keys
-                    assertTrue(restartedStore.reconcileOrphanedAccounts(activeIds).isEmpty())
-                    assertTrue(restartedStore.hasValidKindRecord(testVaultUserUuid))
-                    assertFalse(
-                        restartedKeyStore.hasCachedKeyFor(testVaultUserUuid, harness.issuer),
+                        onAccountKindCommitted = { _, _ -> kindCommitted.set(true) },
                     )
                 }
+
+                // Wait until registration has reached the pending-logout barrier.
+                val enteredAwait = CompletableDeferred<Unit>()
+                val gateJob = async {
+                    logoutManager.awaitPendingCleanup(testVaultUserUuid)
+                    enteredAwait.complete(Unit)
+                }
+                assertFalse(completion.isCompleted)
+                assertFalse(kindCommitted.get())
+                assertFalse(accountStore.isKeyringAccount(testVaultUserUuid))
+
+                // Release the async vault deletion; registration proceeds and scrubs DeviceKey.
+                allowDeleteFinish.complete(Unit)
+                gateJob.await()
+                val outcome = completion.await()
+                assertTrue(outcome is UnlockWithKeyringOutcome.Unlocked)
+                (outcome as UnlockWithKeyringOutcome.Unlocked).verifiedKey.wipe()
+                assertTrue(kindCommitted.get())
+                assertTrue(accountStore.hasValidKindRecord(testVaultUserUuid))
+                assertNull(authDiskSource.getDeviceKey(testVaultUserUuid))
             } finally {
                 harness.stop()
             }
         }
 
     @Test
-    fun `cancel during in-flight startNativeFlow throws CANCELLED and leaves no pending flow`() {
+    fun `recoverKeyringAnomaly wipes corrupt state, preserves other account, and allows Krotri`() =
+        runBlocking {
+            val prefs = ControllableSharedPreferences()
+            val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+            val backend = FakeKeyStoreBackend()
+            val keyStoreDir = File(tempDir, "recover-ks").apply { mkdirs() }
+            val userKeyStore = VaultUserKeyStore(keyStoreDir, { true }, backend)
+            val authDiskSource = FakeAuthDiskSource().apply {
+                userState = createSingleAccountState(testVaultUserUuid)
+                storeAccountTokens(
+                    testVaultUserUuid,
+                    AccountTokensJson("stale-access", "stale-refresh"),
+                )
+            }
+            val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)
+            harness.start()
+            try {
+                // Seed another validly owned keyring account B in VaultUserKeyStore.
+                val scopeB = VaultUserKeyRecordFormat.Scope(
+                    packageName = "org.kysecurity.vault",
+                    issuer = harness.issuer,
+                    orgId = testOrgId,
+                    userId = "ky-B",
+                    vaultUserUuid = "other-keyring-uuid",
+                    keyVersion = 1,
+                )
+                val encB = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+                assertTrue(userKeyStore.commitSave(encB.cipher, ByteArray(64) { 0x33 }, scopeB))
+
+                // Seed corrupted metadata for testVaultUserUuid (legacy has_wrap without kind).
+                prefs.edit().putBoolean("vault_kr_${testVaultUserUuid}_has_wrap", true).commit()
+                assertTrue(accountStore.isKeyringRecordCorrupted(testVaultUserUuid))
+
+                val flowManager = harness.createFlowManager(
+                    accountStore = accountStore,
+                    userKeyStore = userKeyStore,
+                    authDiskSource = authDiskSource,
+                )
+
+                assertTrue(flowManager.recoverKeyringAnomaly(testVaultUserUuid))
+                // Account B's valid cache is completely untouched.
+                assertTrue(userKeyStore.hasCachedKeyFor("other-keyring-uuid", harness.issuer))
+                // Corrupted metadata and tokens are cleared, while durable provenance stays set.
+                assertFalse(accountStore.isKeyringRecordCorrupted(testVaultUserUuid))
+                assertNull(authDiskSource.getAccountTokens(testVaultUserUuid))
+                assertTrue(authDiskSource.hasKeyringAccountProvenance(testVaultUserUuid))
+
+                // Fresh Krotri sign-in now restores valid keyring kind for testVaultUserUuid.
+                val epoch = harness.runStartAndCallback(flowManager)
+                val outcome = flowManager.completeKeyringUnlock(
+                    accessToken = mockJwtForSubject(testVaultUserUuid),
+                    vaultUserUuid = testVaultUserUuid,
+                    expectedFlowEpoch = epoch,
+                    generateFirstOpenKeys = { error("not first open") },
+                )
+                assertTrue(outcome is UnlockWithKeyringOutcome.Unlocked)
+                (outcome as UnlockWithKeyringOutcome.Unlocked).verifiedKey.wipe()
+                assertTrue(accountStore.hasValidKindRecord(testVaultUserUuid))
+            } finally {
+                harness.stop()
+            }
+        }
+
+    @Test
+    fun `cancel during in-flight startNativeFlow throws SEED_MISSING and leaves no pending flow`() {
         val enteredStart = CountDownLatch(1)
         val releaseStart = CountDownLatch(1)
         val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion).apply {
@@ -518,7 +611,7 @@ class VaultKeyringAccountIsolationTest {
             val ex = thrown.get()
             assertTrue(ex is VaultKeyringException, "Expected VaultKeyringException, got $ex")
             assertEquals(VaultKeyringErrorCode.SEED_MISSING, (ex as VaultKeyringException).code)
-            assertEquals(VaultKeyringFlowManager.FlowEvent.Idle, flowManager.events.value)
+            assertEquals(FlowEvent.Idle, flowManager.events.value)
         } finally {
             worker.shutdownNow()
             harness.stop()
@@ -550,7 +643,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 assertEquals(
                     VaultKeyringErrorCode.INVALID_TRANSCRIPT,
-                    (wrongSub as VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed).code,
+                    (wrongSub as UnlockWithKeyringOutcome.Failed).code,
                 )
 
                 // Wrong epoch rejected without consuming callback.
@@ -562,7 +655,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 assertEquals(
                     VaultKeyringErrorCode.SEED_MISSING,
-                    (wrongEpoch as VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed).code,
+                    (wrongEpoch as UnlockWithKeyringOutcome.Failed).code,
                 )
 
                 // Two concurrent completions with valid epoch & JWT: exactly one succeeds.
@@ -576,24 +669,28 @@ class VaultKeyringAccountIsolationTest {
                 val done2 = CountDownLatch(1)
                 executor.execute {
                     firstOutcome.set(
-                        flowManager.completeKeyringUnlock(
-                            accessToken = mockJwtForSubject(testVaultUserUuid),
-                            vaultUserUuid = testVaultUserUuid,
-                            expectedFlowEpoch = epoch,
-                            generateFirstOpenKeys = { error("not first open") },
-                        ),
+                        runBlocking {
+                            flowManager.completeKeyringUnlock(
+                                accessToken = mockJwtForSubject(testVaultUserUuid),
+                                vaultUserUuid = testVaultUserUuid,
+                                expectedFlowEpoch = epoch,
+                                generateFirstOpenKeys = { error("not first open") },
+                            )
+                        },
                     )
                     done1.countDown()
                 }
                 assertTrue(enteredClaim.await(5, TimeUnit.SECONDS))
                 executor.execute {
                     secondOutcome.set(
-                        flowManager.completeKeyringUnlock(
-                            accessToken = mockJwtForSubject(testVaultUserUuid),
-                            vaultUserUuid = testVaultUserUuid,
-                            expectedFlowEpoch = epoch,
-                            generateFirstOpenKeys = { error("not first open") },
-                        ),
+                        runBlocking {
+                            flowManager.completeKeyringUnlock(
+                                accessToken = mockJwtForSubject(testVaultUserUuid),
+                                vaultUserUuid = testVaultUserUuid,
+                                expectedFlowEpoch = epoch,
+                                generateFirstOpenKeys = { error("not first open") },
+                            )
+                        },
                     )
                     done2.countDown()
                 }
@@ -640,16 +737,18 @@ class VaultKeyringAccountIsolationTest {
                 )
                 val epoch = harness.runStartAndCallback(flowManager)
 
-                val outcomeRef = AtomicReference<VaultKeyringFlowManager.UnlockWithKeyringOutcome>()
+                val outcomeRef = AtomicReference<UnlockWithKeyringOutcome>()
                 val done = CountDownLatch(1)
                 worker.execute {
                     outcomeRef.set(
-                        flowManager.completeKeyringUnlock(
-                            accessToken = mockJwtForSubject(testVaultUserUuid),
-                            vaultUserUuid = testVaultUserUuid,
-                            expectedFlowEpoch = epoch,
-                            generateFirstOpenKeys = { error("not first open") },
-                        ),
+                        runBlocking {
+                            flowManager.completeKeyringUnlock(
+                                accessToken = mockJwtForSubject(testVaultUserUuid),
+                                vaultUserUuid = testVaultUserUuid,
+                                expectedFlowEpoch = epoch,
+                                generateFirstOpenKeys = { error("not first open") },
+                            )
+                        },
                     )
                     done.countDown()
                 }
@@ -658,14 +757,14 @@ class VaultKeyringAccountIsolationTest {
                 // Advance monotonic clock past TTL while completion is blocked on HTTP I/O.
                 monotonicMs.addAndGet(200L)
                 val waitDeadline = System.currentTimeMillis() + 3_000L
-                while (flowManager.events.value !is VaultKeyringFlowManager.FlowEvent.Failed &&
+                while (flowManager.events.value !is FlowEvent.Failed &&
                     System.currentTimeMillis() < waitDeadline
                 ) {
                     kotlinx.coroutines.delay(20L)
                 }
                 val expiredEvent = flowManager.events.value
                 assertTrue(
-                    expiredEvent is VaultKeyringFlowManager.FlowEvent.Failed &&
+                    expiredEvent is FlowEvent.Failed &&
                         expiredEvent.code == VaultKeyringErrorCode.SEED_MISSING,
                     "Active expiry timer must fire while completion is blocked, got $expiredEvent",
                 )
@@ -673,10 +772,10 @@ class VaultKeyringAccountIsolationTest {
                 releaseGetKeyring.countDown()
                 assertTrue(done.await(5, TimeUnit.SECONDS))
                 val outcome = outcomeRef.get()
-                assertTrue(outcome is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed)
+                assertTrue(outcome is UnlockWithKeyringOutcome.Failed)
                 assertEquals(
                     VaultKeyringErrorCode.SEED_MISSING,
-                    (outcome as VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed).code,
+                    (outcome as UnlockWithKeyringOutcome.Failed).code,
                 )
                 assertFalse(accountStore.isKeyringAccount(testVaultUserUuid))
             } finally {
@@ -709,12 +808,14 @@ class VaultKeyringAccountIsolationTest {
                 val done = CountDownLatch(1)
                 worker.execute {
                     outcomeRef.set(
-                        flowManager.completeKeyringUnlock(
-                            accessToken = mockJwtForSubject(testVaultUserUuid),
-                            vaultUserUuid = testVaultUserUuid,
-                            expectedFlowEpoch = epoch1,
-                            generateFirstOpenKeys = { error("not first open") },
-                        ),
+                        runBlocking {
+                            flowManager.completeKeyringUnlock(
+                                accessToken = mockJwtForSubject(testVaultUserUuid),
+                                vaultUserUuid = testVaultUserUuid,
+                                expectedFlowEpoch = epoch1,
+                                generateFirstOpenKeys = { error("not first open") },
+                            )
+                        },
                     )
                     done.countDown()
                 }
@@ -772,7 +873,7 @@ class VaultKeyringAccountIsolationTest {
                     assertTrue(accepted)
                     val event = flowManager.events.value
                     assertTrue(
-                        event is VaultKeyringFlowManager.FlowEvent.Failed &&
+                        event is FlowEvent.Failed &&
                             event.code == VaultKeyringErrorCode.INVALID_TRANSCRIPT,
                         "Expected Failed(INVALID_TRANSCRIPT), got $event",
                     )
@@ -781,8 +882,6 @@ class VaultKeyringAccountIsolationTest {
                 harness.stop()
             }
         }
-
-    private class SimulatedProcessDeath : RuntimeException("simulated process death")
 
     private inner class KeyringTestServer(
         private val orgId: String,
@@ -878,10 +977,14 @@ class VaultKeyringAccountIsolationTest {
             serverExecutor.shutdownNow()
         }
 
+        @Suppress("LongParameterList")
         fun createFlowManager(
             accountStore: VaultKeyringAccountStore,
             userKeyStore: VaultUserKeyStore,
-            authDiskSource: FakeAuthDiskSource? = null,
+            authDiskSource: AuthDiskSource? = null,
+            settingsDiskSource: FakeSettingsDiskSource? = null,
+            biometricsEncryptionManager: BiometricsEncryptionManager? = null,
+            awaitPendingLogoutCleanup: (suspend (String) -> Unit)? = null,
             elapsedRealtimeMs: () -> Long = { System.nanoTime() / 1_000_000L },
             seedTtlMs: Long = VaultKeyringProtocol.SEED_TTL_MS,
         ): VaultKeyringFlowManager = VaultKeyringFlowManager(
@@ -897,6 +1000,9 @@ class VaultKeyringAccountIsolationTest {
             ioDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher(),
             seedTtlMs = seedTtlMs,
             authDiskSource = authDiskSource,
+            settingsDiskSource = settingsDiskSource,
+            biometricsEncryptionManager = biometricsEncryptionManager,
+            awaitPendingLogoutCleanup = awaitPendingLogoutCleanup,
         )
 
         suspend fun runStartAndCallback(flowManager: VaultKeyringFlowManager): Long {
@@ -1066,6 +1172,7 @@ class VaultKeyringAccountIsolationTest {
             override fun putBoolean(key: String?, value: Boolean) = apply {
                 if (key != null) pending[key] = value
             }
+
             override fun remove(key: String?) = apply { if (key != null) pending[key] = null }
             override fun clear() = apply { clearAll = true }
             override fun commit(): Boolean {

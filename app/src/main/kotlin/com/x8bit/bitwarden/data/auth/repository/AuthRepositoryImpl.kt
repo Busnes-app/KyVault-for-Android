@@ -132,6 +132,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultRefreshTierClassifier
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -183,6 +184,7 @@ internal class AuthRepositoryImpl(
     dispatcherManager: DispatcherManager,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
+    private val vaultUserKeyStore: VaultUserKeyStore? = null,
 ) : AuthRepository,
     AuthRequestManager by authRequestManager,
     AuthStateManager by authStateManager,
@@ -1534,7 +1536,7 @@ internal class AuthRepositoryImpl(
             ?.activeAccount
             ?.profile
             ?: return ValidatePinResult.Error(error = NoActiveUserException())
-        if (vaultKeyringAccountStore?.isKeyringAccount(activeAccount.userId) == true) {
+        if (isKeyringOrCorruptedAccount(activeAccount.userId)) {
             return ValidatePinResult.Error(
                 error = IllegalStateException("PIN unlock is disabled for keyring accounts."),
             )
@@ -1733,6 +1735,15 @@ internal class AuthRepositoryImpl(
             },
         )
 
+    private fun isKeyringOrCorruptedAccount(userId: String): Boolean {
+        if (authDiskSource.hasKeyringAccountProvenance(userId)) return true
+        val store = vaultKeyringAccountStore
+        if (store != null && store.isKeyringAccount(userId)) return true
+        val hasValidKind = store?.hasValidKindRecord(userId) == true
+        return !hasValidKind &&
+            vaultUserKeyStore?.hasUnprovableOrOwnedCacheForAccount(userId) == true
+    }
+
     /**
      * A helper method that processes the [GetTokenResponseJson.Success] when logging in.
      */
@@ -1757,7 +1768,7 @@ internal class AuthRepositoryImpl(
         )
         val profile = userStateJson.activeAccount.profile
         val userId = profile.userId
-        if (vaultKeyringAccountStore?.isKeyringAccount(userId) == true) {
+        if (isKeyringOrCorruptedAccount(userId)) {
             return@userStateTransaction LoginResult.Error(
                 errorMessage = "This account uses Krotri sign-in on this device. " +
                     "Please sign in with your Krotri account.",

@@ -460,4 +460,18 @@ interface AuthDiskSource : AppIdProvider {
         userId: String,
         gracePeriodStart: Instant?,
     )
+
+    /**
+     * Returns `true` when durable keyring account provenance is recorded for [userId].
+     */
+    fun hasKeyringAccountProvenance(userId: String): Boolean = false
+
+    /**
+     * Persists or clears the durable keyring account provenance marker for [userId] via
+     * synchronous `commit()`. Returns `true` if the write committed cleanly.
+     */
+    fun storeKeyringAccountProvenance(
+        userId: String,
+        isKeyring: Boolean,
+    ): Boolean = true
 }
