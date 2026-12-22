@@ -11,12 +11,21 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         // Source-built GPL-3.0-only bitwarden-uniffi SDK (`scripts/build-sdk.sh`).
-        // Never download prebuilt proprietary SDK binaries from GitHub Packages.
-        maven {
-            name = "KyLocalSdk"
-            url = uri(layout.rootDirectory.dir("build/local-sdk-repo"))
+        // Restrict KyLocalSdk and mavenLocal exclusively to this exact coordinate so neither
+        // local repository can ever satisfy any other dependency, and remote repositories can
+        // never satisfy the locally built SDK coordinate.
+        exclusiveContent {
+            forRepositories(
+                maven {
+                    name = "KyLocalSdk"
+                    url = uri(layout.rootDirectory.dir("build/local-sdk-repo"))
+                },
+                mavenLocal(),
+            )
+            filter {
+                includeVersion("com.bitwarden", "sdk-android", "4.0.0-10849-569e7756-ky")
+            }
         }
-        mavenLocal()
         google()
         mavenCentral()
     }
