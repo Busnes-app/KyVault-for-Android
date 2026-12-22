@@ -700,81 +700,104 @@ internal class AuthRepositoryImpl(
                     ?: IllegalStateException("Must be logged in.").asFailure()
             }
             .flatMap { refreshTokenResponse ->
-                val isKeyringAccount = vaultKeyringAccountStore?.hasKeyringWrap(userId) == true
                 when (refreshTokenResponse) {
                     is RefreshTokenResponseJson.Error -> {
-                        if (isKeyringAccount) {
-                            refreshTierHandled = true
-                            val tier = VaultRefreshTierClassifier.classifyParsed(
-                                statusCode = 400,
-                                error = refreshTokenResponse.error,
-                                kyError = refreshTokenResponse.kyError,
-                            )
-                            applyRefreshTier(
-                                userId = userId,
-                                tier = tier,
-                                reason = LogoutReason.InvalidGrant,
-                            )
-                        } else if (refreshTokenResponse.isInvalidGrant) {
-                            userLogoutManager.softLogout(
-                                userId = userId,
-                                reason = LogoutReason.InvalidGrant,
-                            )
+                        refreshTierHandled = true
+                        runIfRefreshFailureCurrent(
+                            userId = userId,
+                            refreshSessionSnapshot = refreshSessionSnapshot,
+                            refreshToken = refreshToken,
+                        ) {
+                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                                val tier = VaultRefreshTierClassifier.classifyParsed(
+                                    statusCode = 400,
+                                    error = refreshTokenResponse.error,
+                                    kyError = refreshTokenResponse.kyError,
+                                )
+                                applyRefreshTier(
+                                    userId = userId,
+                                    tier = tier,
+                                    reason = LogoutReason.InvalidGrant,
+                                )
+                            } else if (refreshTokenResponse.isInvalidGrant) {
+                                userLogoutManager.softLogout(
+                                    userId = userId,
+                                    reason = LogoutReason.InvalidGrant,
+                                )
+                            }
                         }
                         IllegalStateException(refreshTokenResponse.error).asFailure()
                     }
 
                     is RefreshTokenResponseJson.Forbidden -> {
-                        if (isKeyringAccount) {
-                            refreshTierHandled = true
-                            applyRefreshTier(
-                                userId = userId,
-                                tier = VaultRefreshTierClassifier.classify(
-                                    statusCode = 403,
-                                    responseBody = refreshTokenResponse.rawBody,
-                                ),
-                                reason = LogoutReason.RefreshForbidden,
-                            )
-                        } else {
-                            userLogoutManager.softLogout(
-                                userId = userId,
-                                reason = LogoutReason.RefreshForbidden,
-                            )
+                        refreshTierHandled = true
+                        runIfRefreshFailureCurrent(
+                            userId = userId,
+                            refreshSessionSnapshot = refreshSessionSnapshot,
+                            refreshToken = refreshToken,
+                        ) {
+                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                                applyRefreshTier(
+                                    userId = userId,
+                                    tier = VaultRefreshTierClassifier.classify(
+                                        statusCode = 403,
+                                        responseBody = refreshTokenResponse.rawBody,
+                                    ),
+                                    reason = LogoutReason.RefreshForbidden,
+                                )
+                            } else {
+                                userLogoutManager.softLogout(
+                                    userId = userId,
+                                    reason = LogoutReason.RefreshForbidden,
+                                )
+                            }
                         }
                         refreshTokenResponse.error.asFailure()
                     }
 
                     is RefreshTokenResponseJson.Unauthorized -> {
-                        if (isKeyringAccount) {
-                            refreshTierHandled = true
-                            applyRefreshTier(
-                                userId = userId,
-                                tier = VaultRefreshTierClassifier.classify(
-                                    statusCode = 401,
-                                    responseBody = refreshTokenResponse.rawBody,
-                                ),
-                                reason = LogoutReason.RefreshUnauthorized,
-                            )
-                        } else {
-                            userLogoutManager.softLogout(
-                                userId = userId,
-                                reason = LogoutReason.RefreshUnauthorized,
-                            )
+                        refreshTierHandled = true
+                        runIfRefreshFailureCurrent(
+                            userId = userId,
+                            refreshSessionSnapshot = refreshSessionSnapshot,
+                            refreshToken = refreshToken,
+                        ) {
+                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                                applyRefreshTier(
+                                    userId = userId,
+                                    tier = VaultRefreshTierClassifier.classify(
+                                        statusCode = 401,
+                                        responseBody = refreshTokenResponse.rawBody,
+                                    ),
+                                    reason = LogoutReason.RefreshUnauthorized,
+                                )
+                            } else {
+                                userLogoutManager.softLogout(
+                                    userId = userId,
+                                    reason = LogoutReason.RefreshUnauthorized,
+                                )
+                            }
                         }
                         refreshTokenResponse.error.asFailure()
                     }
 
                     is RefreshTokenResponseJson.HttpError -> {
-                        if (isKeyringAccount) {
-                            refreshTierHandled = true
-                            applyRefreshTier(
-                                userId = userId,
-                                tier = VaultRefreshTierClassifier.classify(
-                                    statusCode = refreshTokenResponse.statusCode,
-                                    responseBody = refreshTokenResponse.rawBody,
-                                ),
-                                reason = LogoutReason.InvalidGrant,
-                            )
+                        refreshTierHandled = true
+                        runIfRefreshFailureCurrent(
+                            userId = userId,
+                            refreshSessionSnapshot = refreshSessionSnapshot,
+                            refreshToken = refreshToken,
+                        ) {
+                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                                applyRefreshTier(
+                                    userId = userId,
+                                    tier = VaultRefreshTierClassifier.classify(
+                                        statusCode = refreshTokenResponse.statusCode,
+                                        responseBody = refreshTokenResponse.rawBody,
+                                    ),
+                                    reason = LogoutReason.InvalidGrant,
+                                )
+                            }
                         }
                         refreshTokenResponse.error.asFailure()
                     }
@@ -811,21 +834,51 @@ internal class AuthRepositoryImpl(
                 }
             }
             .onFailure { throwable ->
-                if (!refreshTierHandled && vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                if (!refreshTierHandled) {
                     val bitwardenError = throwable.toBitwardenError()
                     if (bitwardenError is BitwardenError.Http) {
-                        val tier = VaultRefreshTierClassifier.classify(
-                            statusCode = bitwardenError.code,
-                            responseBody = bitwardenError.responseBodyString,
-                        )
-                        applyRefreshTier(
+                        runIfRefreshFailureCurrent(
                             userId = userId,
-                            tier = tier,
-                            reason = LogoutReason.InvalidGrant,
-                        )
+                            refreshSessionSnapshot = refreshSessionSnapshot,
+                            refreshToken = refreshToken,
+                        ) {
+                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                                val tier = VaultRefreshTierClassifier.classify(
+                                    statusCode = bitwardenError.code,
+                                    responseBody = bitwardenError.responseBodyString,
+                                )
+                                applyRefreshTier(
+                                    userId = userId,
+                                    tier = tier,
+                                    reason = LogoutReason.InvalidGrant,
+                                )
+                            }
+                        }
                     }
                 }
             }
+    }
+
+    /**
+     * Runs [action] under [lifecycleGate] only if the failing refresh attempt still belongs to
+     * the account's current session (same session epoch and same refresh token). Ignores a token
+     * refresh failure that belongs to an earlier session.
+     */
+    private fun runIfRefreshFailureCurrent(
+        userId: String,
+        refreshSessionSnapshot: VaultKeyringLifecycleGate.SessionSnapshot,
+        refreshToken: String,
+        action: () -> Unit,
+    ) {
+        lifecycleGate.withGate {
+            val currentRefreshToken = authDiskSource.getAccountTokens(userId = userId)?.refreshToken
+            if (lifecycleGate.isSessionCurrent(refreshSessionSnapshot) &&
+                authDiskSource.userState?.accounts?.get(userId) != null &&
+                currentRefreshToken == refreshToken
+            ) {
+                action()
+            }
+        }
     }
 
     private fun applyRefreshTier(
