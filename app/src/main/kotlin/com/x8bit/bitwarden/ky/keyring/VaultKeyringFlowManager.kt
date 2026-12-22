@@ -266,10 +266,15 @@ class VaultKeyringFlowManager(
         val parsed: VaultCallbackParseResult
         synchronized(lock) {
             val active = pendingFlow
-            if (active == null || isExpired(active.expiresAtMonotonicMs)) {
+            if (active == null) {
+                // Keep expiryJob intact if an acceptedCallback or activeCompletion owns it.
+                result.complete(false)
+                return result
+            }
+            if (isExpired(active.expiresAtMonotonicMs)) {
                 expiryJob?.cancel()
                 expiryJob = null
-                active?.wipe()
+                active.wipe()
                 pendingFlow = null
                 result.complete(false)
                 return result

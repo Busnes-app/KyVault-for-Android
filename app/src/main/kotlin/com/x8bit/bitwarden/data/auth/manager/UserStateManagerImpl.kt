@@ -54,23 +54,22 @@ class UserStateManagerImpl(
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
 
     init {
+        val activeAccountIds = authDiskSource.userState?.accounts?.keys.orEmpty()
         vaultKeyringAccountStore?.reconcileOrphanedAccounts(
-            activeAccountIds = authDiskSource.userState?.accounts?.keys.orEmpty(),
+            activeAccountIds = activeAccountIds,
             onUserWiped = { wipedUserId ->
                 vaultUserKeyStore?.wipeForAccount(vaultUserUuid = wipedUserId, issuer = null)
-                authDiskSource.storeKeyringAccountProvenance(
-                    userId = wipedUserId,
-                    isKeyring = false,
-                )
-            },
-            onAllWiped = {
-                vaultUserKeyStore?.wipeAll()
-                authDiskSource.userState?.accounts?.keys?.forEach { accountId ->
+                // Retain durable keyring provenance while the account still exists in userState
+                // (e.g. after a failed anomaly-recovery commit) so it cannot downgrade to ordinary.
+                if (wipedUserId !in activeAccountIds) {
                     authDiskSource.storeKeyringAccountProvenance(
-                        userId = accountId,
+                        userId = wipedUserId,
                         isKeyring = false,
                     )
                 }
+            },
+            onAllWiped = {
+                vaultUserKeyStore?.wipeAll()
             },
         )
     }

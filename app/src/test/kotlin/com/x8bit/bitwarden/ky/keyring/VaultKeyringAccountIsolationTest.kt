@@ -883,6 +883,63 @@ class VaultKeyringAccountIsolationTest {
             }
         }
 
+    @Test
+    fun `stray callback after ReadyForTokenExchange does not cancel acceptedCallback TTL timer`() =
+        runBlocking {
+            val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)
+            harness.start()
+            try {
+                val prefs = ControllableSharedPreferences()
+                val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+                val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
+                val clock = AtomicLong(1_000L)
+                val flowManager = harness.createFlowManager(
+                    accountStore = accountStore,
+                    userKeyStore = userKeyStore,
+                    elapsedRealtimeMs = { clock.get() },
+                    seedTtlMs = 200L,
+                )
+
+                val epoch = harness.runStartAndCallback(flowManager)
+
+                // A duplicate or unrelated callback after pendingFlow was consumed must return
+                // false without cancelling the scheduled expiry timer for acceptedCallback.
+                val strayAccepted = flowManager.deliverCallback(
+                    rawUri = "${harness.redirectUri}?code=stray&state=wrong-state",
+                    allowLoopbackHttp = true,
+                ).await()
+                assertFalse(strayAccepted)
+
+                // Advance clock past TTL and wait for the still-armed expiry timer to fire.
+                clock.addAndGet(500L)
+                val deadlineMs = System.currentTimeMillis() + 3_000L
+                while (flowManager.events.value !is FlowEvent.Failed &&
+                    System.currentTimeMillis() < deadlineMs
+                ) {
+                    kotlinx.coroutines.delay(25L)
+                }
+
+                val event = flowManager.events.value
+                assertTrue(
+                    event is FlowEvent.Failed && event.code == VaultKeyringErrorCode.SEED_MISSING,
+                    "Expected TTL timer to expire acceptedCallback, got $event",
+                )
+                val outcome = flowManager.completeKeyringUnlock(
+                    accessToken = mockJwtForSubject(testVaultUserUuid),
+                    vaultUserUuid = testVaultUserUuid,
+                    expectedFlowEpoch = epoch,
+                    generateFirstOpenKeys = { error("not needed") },
+                )
+                assertTrue(
+                    outcome is UnlockWithKeyringOutcome.Failed &&
+                        outcome.code == VaultKeyringErrorCode.SEED_MISSING,
+                    "Expected SEED_MISSING after TTL timer fired, got $outcome",
+                )
+            } finally {
+                harness.stop()
+            }
+        }
+
     private inner class KeyringTestServer(
         private val orgId: String,
         private val kyUserId: String,

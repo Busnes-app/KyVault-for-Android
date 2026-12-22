@@ -551,6 +551,81 @@ class UserStateManagerTest {
             assertFalse(activeB.hasKeyringWrap)
             assertEquals(VaultUnlockType.PIN, activeB.vaultUnlockType)
         }
+
+    @Test
+    fun `pending wipe retry on startup keeps provenance for active account and clears removed`() {
+        fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+        fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, isKeyring = true)
+        fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_2, isKeyring = true)
+
+        var failCommit = false
+        val delegate = com.bitwarden.data.datasource.disk.base.FakeSharedPreferences()
+        val controllablePrefs = object : android.content.SharedPreferences by delegate {
+            override fun edit(): android.content.SharedPreferences.Editor {
+                val realEditor = delegate.edit()
+                return object : android.content.SharedPreferences.Editor by realEditor {
+                    override fun commit(): Boolean = if (failCommit) false else realEditor.commit()
+                }
+            }
+        }
+        val markerDir = java.nio.file.Files.createTempDirectory("usm-wipe-test").toFile()
+        try {
+            val initialStore = VaultKeyringAccountStore(
+                prefs = controllablePrefs,
+                packageName = "org.kysecurity.vault",
+                pendingWipeDir = markerDir,
+            )
+            initialStore.registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = USER_ID_1,
+                    issuer = "https://id.krotri.app",
+                    orgId = "org-1",
+                    kyUserId = "ky-1",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+            initialStore.registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = USER_ID_2,
+                    issuer = "https://id.krotri.app",
+                    orgId = "org-1",
+                    kyUserId = "ky-2",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+            // Simulate failed clearAccount commits (USER_ID_1 still in userState, USER_ID_2 gone).
+            failCommit = true
+            assertFalse(initialStore.clearAccount(USER_ID_1))
+            assertFalse(initialStore.clearAccount(USER_ID_2))
+            failCommit = false
+
+            // Simulate app restart with fresh store loading persisted wipe markers.
+            val restartedStore = VaultKeyringAccountStore(
+                prefs = controllablePrefs,
+                packageName = "org.kysecurity.vault",
+                pendingWipeDir = markerDir,
+            )
+            val manager = UserStateManagerImpl(
+                authDiskSource = fakeAuthDiskSource,
+                firstTimeActionManager = firstTimeActionManager,
+                vaultLockManager = vaultLockManager,
+                dispatcherManager = dispatcherManager,
+                policyManager = policyManager,
+                vaultKeyringAccountStore = restartedStore,
+            )
+
+            assertFalse(restartedStore.hasPendingWipes())
+            // USER_ID_1 is still in userState: provenance MUST remain true (fail closed).
+            assertTrue(fakeAuthDiskSource.hasKeyringAccountProvenance(USER_ID_1))
+            assertTrue(manager.userStateFlow.value!!.activeAccount.hasKeyringWrap)
+            // USER_ID_2 is no longer in userState: provenance IS cleared.
+            assertFalse(fakeAuthDiskSource.hasKeyringAccountProvenance(USER_ID_2))
+        } finally {
+            markerDir.deleteRecursively()
+        }
+    }
 }
 
 private const val EMAIL_1 = "test@bitwarden.com"
