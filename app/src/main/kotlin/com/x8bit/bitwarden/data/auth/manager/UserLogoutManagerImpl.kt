@@ -76,6 +76,7 @@ internal class UserLogoutManagerImpl(
             )
 
             if (!ableToSwitchToNewAccount) {
+                lifecycleGate.setActiveUserInsideGate(null)
                 // Update the user information and log out.
                 authDiskSource.userState = null
             }
@@ -91,12 +92,13 @@ internal class UserLogoutManagerImpl(
             } else {
                 true
             }
-            deletionEpoch = clearDataSynchronously(userId = userId)
+            deletionEpoch = clearAuthAndCryptoSynchronously(userId = userId)
             if (hasKeyringEvidence && !wipedKind) {
                 // Re-assert durable provenance when kind removal failed so the account stays closed.
                 authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
             }
         }
+        clearAuxiliaryDiskSources(userId = userId)
         if (!ableToSwitchToNewAccount) {
             // Unregister the application from CXP Export since there are no other accounts.
             ioScope.launch { credentialExchangeRegistryManager.unregister() }
@@ -156,11 +158,12 @@ internal class UserLogoutManagerImpl(
             if (hasKeyringEvidence) {
                 vaultKeyringFlowManager?.wipeForTier2(userId)
             }
-            deletionEpoch = clearDataSynchronously(userId = userId)
+            deletionEpoch = clearAuthAndCryptoSynchronously(userId = userId)
             if (hadKeyringProvenance) {
                 authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
             }
         }
+        clearAuxiliaryDiskSources(userId = userId)
         launchAsyncVaultDataDeletion(userId = userId, deletionEpoch = deletionEpoch)
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
 
@@ -197,14 +200,17 @@ internal class UserLogoutManagerImpl(
         }
     }
 
-    private fun clearDataSynchronously(userId: String): Long {
+    private fun clearAuthAndCryptoSynchronously(userId: String): Long {
         val deletionEpoch = vaultKeyringAccountStore?.currentRegistrationEpoch(userId) ?: 0L
         vaultSdkSource.clearCrypto(userId = userId)
         authDiskSource.clearData(userId = userId)
+        return deletionEpoch
+    }
+
+    private fun clearAuxiliaryDiskSources(userId: String) {
         generatorDiskSource.clearData(userId = userId)
         pushDiskSource.clearData(userId = userId)
         settingsDiskSource.clearData(userId = userId)
-        return deletionEpoch
     }
 
     private fun launchAsyncVaultDataDeletion(userId: String, deletionEpoch: Long) {
@@ -253,6 +259,9 @@ internal class UserLogoutManagerImpl(
                 .takeUnless { it == currentUserId }
                 ?: updatedAccounts.entries.first().key
 
+            // Update the gate's owned active user before writing userState so the switch observer
+            // recognizes this direct transition without invalidating the remaining active account.
+            lifecycleGate.setActiveUserInsideGate(updatedActiveUserId)
             // Update the user information and emit an updated token
             authDiskSource.userState = currentUserState.copy(
                 activeUserId = updatedActiveUserId,

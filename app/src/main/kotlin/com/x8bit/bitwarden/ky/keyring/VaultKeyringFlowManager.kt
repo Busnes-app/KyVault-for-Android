@@ -156,7 +156,7 @@ class VaultKeyringFlowManager(
                 KeyringVerifiedUserKey,
                 VaultKeyringAccountStore.KeyringAccountMetadata,
                 VaultKeyringLifecycleGate.AccountSnapshot,
-            ) -> Unit
+            ) -> VaultKeyringLifecycleGate.FlowSnapshot?
         )?,
     )
 
@@ -510,7 +510,7 @@ class VaultKeyringFlowManager(
                 KeyringVerifiedUserKey,
                 VaultKeyringAccountStore.KeyringAccountMetadata,
                 VaultKeyringLifecycleGate.AccountSnapshot,
-            ) -> Unit
+            ) -> VaultKeyringLifecycleGate.FlowSnapshot?
         )? = null,
     ): UnlockWithKeyringOutcome {
         val canonicalUserId = VaultKeyringUuid.canonicalize(vaultUserUuid)
@@ -910,30 +910,52 @@ class VaultKeyringFlowManager(
                             )
                         }
                         val targetAccountSnapshot = lifecycleGate.captureAccountSnapshot(userId)
+                        val hadProvenanceBefore =
+                            authDiskSource?.hasKeyringAccountProvenance(userId) == true
+                        val previousMetadata = accountStore.getMetadata(userId)
+                        val createdKindRecord = previousMetadata == null
                         val failure = persistKindAndProvenanceLocked(
                             metadata = metadata,
                             ctx = ctx,
-                            isFreshRegistration = isFreshRegistration,
+                            createdKindRecord = createdKindRecord,
+                            previousMetadata = previousMetadata,
                         )
                         if (failure != null) {
                             return@withGate failure
                         }
-                        try {
-                            ctx.onAccountKindCommitted?.invoke(
-                                verifiedKey,
-                                metadata,
-                                targetAccountSnapshot,
-                            )
-                            if (!lifecycleGate.isFlowCurrent(ctx.flowSnapshot) ||
-                                !lifecycleGate.isAccountCurrent(targetAccountSnapshot)
-                            ) {
-                                throw CancellationException(
-                                    "Keyring sign-in invalidated during account commit.",
+                        val postCommitSnapshot = try {
+                            val callback = ctx.onAccountKindCommitted
+                            if (callback != null) {
+                                callback.invoke(
+                                    verifiedKey,
+                                    metadata,
+                                    targetAccountSnapshot,
+                                ) ?: lifecycleGate.postCommitFlowSnapshot(
+                                    original = ctx.flowSnapshot,
+                                    committedTarget = targetAccountSnapshot,
+                                )
+                            } else {
+                                if (!lifecycleGate.isFlowCurrent(ctx.flowSnapshot) ||
+                                    !lifecycleGate.isAccountCurrent(targetAccountSnapshot)
+                                ) {
+                                    throw CancellationException(
+                                        "Keyring sign-in invalidated during account commit.",
+                                    )
+                                }
+                                lifecycleGate.postCommitFlowSnapshot(
+                                    original = ctx.flowSnapshot,
+                                    committedTarget = targetAccountSnapshot,
                                 )
                             }
                         } catch (e: Throwable) {
-                            if (isFreshRegistration) {
+                            // Restore exact pre-commit kind and provenance state: never delete
+                            // durable provenance or a kind record that this flow did not create.
+                            if (createdKindRecord) {
                                 accountStore.clearAccount(userId)
+                            } else if (previousMetadata != null) {
+                                accountStore.restoreMetadataOnRollback(previousMetadata)
+                            }
+                            if (!hadProvenanceBefore) {
                                 authDiskSource?.storeKeyringAccountProvenance(
                                     userId = userId,
                                     isKeyring = false,
@@ -947,10 +969,7 @@ class VaultKeyringFlowManager(
                             metadata = metadata,
                             wasFirstOpenInitialized = wasFirstOpenInitialized,
                             accountSnapshot = targetAccountSnapshot,
-                            postCommitFlowSnapshot = lifecycleGate.postCommitFlowSnapshot(
-                                original = ctx.flowSnapshot,
-                                committedTarget = targetAccountSnapshot,
-                            ),
+                            postCommitFlowSnapshot = postCommitSnapshot,
                         )
                     }
                 }
@@ -978,7 +997,8 @@ class VaultKeyringFlowManager(
     private fun persistKindAndProvenanceLocked(
         metadata: VaultKeyringAccountStore.KeyringAccountMetadata,
         ctx: CompletionContext,
-        isFreshRegistration: Boolean,
+        createdKindRecord: Boolean,
+        previousMetadata: VaultKeyringAccountStore.KeyringAccountMetadata?,
     ): UnlockWithKeyringOutcome.Failed? = synchronized(lock) {
         val checkFailure = checkCompletionStateLocked(
             ctx = ctx,
@@ -994,8 +1014,10 @@ class VaultKeyringFlowManager(
                     isKeyring = true,
                 ) ?: true
                 if (!provenanceCommitted) {
-                    if (isFreshRegistration) {
+                    if (createdKindRecord) {
                         accountStore.clearAccount(metadata.vaultUserUuid)
+                    } else if (previousMetadata != null) {
+                        accountStore.restoreMetadataOnRollback(previousMetadata)
                     }
                     UnlockWithKeyringOutcome.Failed(
                         VaultKeyringErrorCode.UNAVAILABLE,

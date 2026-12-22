@@ -223,6 +223,28 @@ class VaultKeyringAccountStore(
     }
 
     /**
+     * Restores exact pre-commit metadata when an atomic unlock commit rolls back after modifying
+     * an existing keyring account record. Never deletes the existing record.
+     */
+    internal fun restoreMetadataOnRollback(previous: KeyringAccountMetadata) {
+        synchronized(stateLock) {
+            val canonicalId = VaultKeyringUuid.canonicalize(previous.vaultUserUuid)
+            val storageId = resolveStoredIdLocked(canonicalId)
+            val committed = prefs.edit()
+                .putString(key(storageId, FIELD_KIND), KIND_KEYRING_V1)
+                .putString(key(storageId, FIELD_ISSUER), previous.issuer)
+                .putString(key(storageId, FIELD_ORG_ID), previous.orgId)
+                .putString(key(storageId, FIELD_KY_USER_ID), previous.kyUserId)
+                .putInt(key(storageId, FIELD_KEY_VERSION), previous.keyVersion)
+                .putBoolean(key(storageId, FIELD_HAS_MP), previous.hasMasterPassword)
+                .commit()
+            if (committed) {
+                _changesFlow.update { it + 1L }
+            }
+        }
+    }
+
+    /**
      * Advances the mutable `keyVersion` for an existing keyring account. Rejects downgrades and
      * fails if synchronous `commit()` returns `false`.
      */

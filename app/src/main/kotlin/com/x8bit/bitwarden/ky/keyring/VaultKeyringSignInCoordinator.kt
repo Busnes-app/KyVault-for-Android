@@ -198,6 +198,7 @@ class VaultKeyringSignInCoordinator(
             lifecycleGate.bumpSignInCancelledInsideGate()
             lifecycleGate.captureFlowSnapshot(
                 activeUserId = authDiskSource.userState?.activeUserId,
+                syncActiveUser = true,
             )
         }
         clearPendingBiometricSaveLocked(cancelStore = true)
@@ -288,59 +289,70 @@ class VaultKeyringSignInCoordinator(
 
     /**
      * Commits the staged verified user key into [VaultUserKeyStore] after the user authenticates
-     * with `BiometricPrompt.CryptoObject(cipher)`. Runs under [lifecycleGate] so a concurrent
-     * logout, account removal, revocation, lock, switch, or cancel prevents persisting the key
-     * (or wipes it immediately if invalidated mid-commit). Always wipes the staged key in
-     * `finally`.
+     * with `BiometricPrompt.CryptoObject(cipher)`.
+     *
+     * Biometric encryption (`Cipher.doFinal`), staging file write/fsync, directory fsync, and
+     * superseded Keystore alias cleanup run OUTSIDE [lifecycleGate]; only the final eligibility
+     * check and atomic pointer rename run inside [lifecycleGate] so a concurrent logout, account
+     * removal, revocation, lock, switch, or cancel prevents persisting the key without blocking
+     * the gate on Keystore IPC or disk I/O. Always wipes the staged key in `finally`.
      */
+    @Suppress("ReturnCount")
     fun commitBiometricCacheSave(cipher: Cipher): Boolean {
-        var pendingToWipe: PendingBiometricSave? = null
+        val pending = synchronized(stateLock) {
+            val current = pendingBiometricSave
+            pendingBiometricSave = null
+            current
+        } ?: return false
         return try {
-            lifecycleGate.withGate {
-                val pending = synchronized(stateLock) {
-                    val current = pendingBiometricSave
-                    pendingBiometricSave = null
-                    current
-                } ?: return@withGate false
-                pendingToWipe = pending
-
-                val userId = pending.verifiedKey.vaultUserUuid
-                if (!isBiometricSaveStillEligibleInsideGate(pending, userId)) {
-                    userKeyStore.cancelSave()
-                    return@withGate false
-                }
-                val rawKey = pending.verifiedKey.copyRawKeyBytes()
-                val saved = try {
-                    userKeyStore.commitSave(
-                        authenticatedCipher = cipher,
-                        userKey = rawKey,
-                        scope = pending.scope,
-                    )
-                } finally {
-                    rawKey.fill(0)
-                }
-                if (saved && !isBiometricSaveStillEligibleInsideGate(pending, userId)) {
-                    userKeyStore.wipeForAccount(
-                        vaultUserUuid = userId,
-                        issuer = pending.scope.issuer,
-                    )
-                    return@withGate false
-                }
-                saved
+            val userId = pending.verifiedKey.vaultUserUuid
+            if (!isBiometricSaveStillEligible(pending, userId)) {
+                userKeyStore.cancelSave()
+                return false
             }
+            val rawKey = pending.verifiedKey.copyRawKeyBytes()
+            val staged = try {
+                userKeyStore.stageSaveOutsideGate(
+                    authenticatedCipher = cipher,
+                    userKey = rawKey,
+                    scope = pending.scope,
+                )
+            } finally {
+                rawKey.fill(0)
+            } ?: return false
+
+            val published = lifecycleGate.withGate {
+                if (!isBiometricSaveStillEligible(pending, userId)) {
+                    false
+                } else {
+                    userKeyStore.publishStagedSaveInsideGate(staged)
+                }
+            }
+            if (!published) {
+                userKeyStore.abortStagedSaveOutsideGate(staged)
+                return false
+            }
+            userKeyStore.finishPublishedSaveOutsideGate(staged)
         } finally {
-            pendingToWipe?.wipeAndCancel()
+            pending.wipeAndCancel()
             if (_stateFlow.value is SignInState.OfferBiometricCacheSave) {
                 _stateFlow.value = SignInState.Idle
             }
         }
     }
 
-    private fun isBiometricSaveStillEligibleInsideGate(
+    private fun isBiometricSaveStillEligible(
         pending: PendingBiometricSave,
         userId: String,
     ): Boolean {
-        if (!lifecycleGate.isFlowCurrent(pending.flowSnapshot)) return false
+        if (!lifecycleGate.isFlowCurrent(
+                snapshot = pending.flowSnapshot,
+                currentActiveUserId = authDiskSource.userState?.activeUserId,
+                checkActiveUserUnchanged = true,
+            )
+        ) {
+            return false
+        }
         if (!lifecycleGate.isAccountCurrent(pending.accountSnapshot)) return false
         if (!accountStore.hasValidKindRecord(userId)) return false
         val hasAccount = authDiskSource.userState?.accounts?.keys?.any {
@@ -676,8 +688,9 @@ class VaultKeyringSignInCoordinator(
     /**
      * Must run inside [lifecycleGate.withGate] (invoked from
      * `VaultKeyringFlowManager.commitUnlockAtomically`). Checks the captured [flowSnapshot] and
-     * [targetAccountSnapshot] before and after writing so a concurrent cancel, account switch,
-     * logout, removal, revocation, or lock leaves zero persisted account/token state.
+     * [targetAccountSnapshot] before writing, updates the gate's owned active account atomically
+     * with the commit, and rolls back every written disk/repository field (including the gate's
+     * active account) if invalidated or if any persistence write throws mid-commit.
      */
     @Suppress("LongMethod", "LongParameterList")
     private fun commitAccountAndTokensInsideGateOrRollback(
@@ -691,7 +704,7 @@ class VaultKeyringSignInCoordinator(
         flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         targetAccountSnapshot: VaultKeyringLifecycleGate.AccountSnapshot,
         exchangeJob: Job?,
-    ) {
+    ): VaultKeyringLifecycleGate.FlowSnapshot {
         if (!lifecycleGate.isFlowCurrent(
                 snapshot = flowSnapshot,
                 currentActiveUserId = authDiskSource.userState?.activeUserId,
@@ -708,11 +721,17 @@ class VaultKeyringSignInCoordinator(
         val previousEnvironment = environmentRepository.environment
         val previousHasLoggedIn = settingsRepository.hasUserLoggedInOrCreatedAccount
         val previousPendingAddition = userStateManager.hasPendingAccountAddition
+        val previousGateActiveUserId = lifecycleGate.currentActiveUserIdInsideGate()
 
-        lifecycleGate.withExpectedFlowSwitchInsideGate(
+        val postCommitFlowSnapshot = lifecycleGate.commitActiveUserForFlowInsideGate(
             fromUserId = previousUserState?.activeUserId,
             toUserId = userId,
-        ) {
+            originalFlowSnapshot = flowSnapshot,
+            targetAccountSnapshot = targetAccountSnapshot,
+        )
+
+        var commitSucceeded = false
+        try {
             persistAccountAndTokens(
                 tokenResp = tokenResp,
                 userId = userId,
@@ -722,26 +741,43 @@ class VaultKeyringSignInCoordinator(
                 hasPremium = hasPremium,
                 hostedEnvUrlData = hostedEnvUrlData,
             )
-        }
 
-        if (!lifecycleGate.isFlowCurrent(flowSnapshot) ||
-            !lifecycleGate.isAccountCurrent(targetAccountSnapshot) ||
-            !VaultKeyringUuid.equalsCanonical(authDiskSource.userState?.activeUserId, userId) ||
-            exchangeJob?.isActive == false
-        ) {
-            authDiskSource.userState = previousUserState
-            authDiskSource.storeAccountTokens(
-                userId = userId,
-                accountTokens = previousTokens,
-            )
-            authDiskSource.storeAccountCryptographicState(
-                userId = userId,
-                accountCryptographicState = previousCryptoState,
-            )
-            environmentRepository.environment = previousEnvironment
-            settingsRepository.hasUserLoggedInOrCreatedAccount = previousHasLoggedIn
-            userStateManager.hasPendingAccountAddition = previousPendingAddition
-            throw CancellationException("Krotri sign-in invalidated during account commit.")
+            if (!lifecycleGate.isFlowCurrent(
+                    snapshot = postCommitFlowSnapshot,
+                    currentActiveUserId = authDiskSource.userState?.activeUserId,
+                    checkActiveUserUnchanged = true,
+                ) ||
+                !lifecycleGate.isAccountCurrent(targetAccountSnapshot) ||
+                exchangeJob?.isActive == false
+            ) {
+                throw CancellationException("Krotri sign-in invalidated during account commit.")
+            }
+            commitSucceeded = true
+            return postCommitFlowSnapshot
+        } finally {
+            if (!commitSucceeded) {
+                lifecycleGate.restoreActiveUserOnRollbackInsideGate(previousGateActiveUserId)
+                runCatching { authDiskSource.userState = previousUserState }
+                runCatching {
+                    authDiskSource.storeAccountTokens(
+                        userId = userId,
+                        accountTokens = previousTokens,
+                    )
+                }
+                runCatching {
+                    authDiskSource.storeAccountCryptographicState(
+                        userId = userId,
+                        accountCryptographicState = previousCryptoState,
+                    )
+                }
+                runCatching { environmentRepository.environment = previousEnvironment }
+                runCatching {
+                    settingsRepository.hasUserLoggedInOrCreatedAccount = previousHasLoggedIn
+                }
+                runCatching {
+                    userStateManager.hasPendingAccountAddition = previousPendingAddition
+                }
+            }
         }
     }
 

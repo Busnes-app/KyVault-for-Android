@@ -800,12 +800,14 @@ internal class VaultLockManagerImpl(
         previousActiveUserId: String,
         currentActiveUserId: String,
     ) {
-        // Synchronously invalidate any in-flight unlock for the switched-away user, and bump
-        // full switch epochs for any switch other than a sign-in flow's own expected commit.
+        // Synchronously compare observed active account against the gate's owned active account:
+        // matching transitions were already recorded by the committing or direct path; unmatched
+        // transitions matching disk state are external switches and raise switch epochs.
         lifecycleGate.withGate {
             lifecycleGate.onObservedUserSwitchInsideGate(
                 previousUserId = previousActiveUserId,
-                newActiveUserId = currentActiveUserId,
+                observedNewUserId = currentActiveUserId,
+                actualDiskActiveUserId = authDiskSource.userState?.activeUserId,
             )
         }
         // Make sure to clear the now-active user's timeout job.

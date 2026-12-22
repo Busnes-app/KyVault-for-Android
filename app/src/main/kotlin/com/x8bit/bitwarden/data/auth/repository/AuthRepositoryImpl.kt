@@ -298,12 +298,15 @@ internal class AuthRepositoryImpl(
             .syncOrgKeysFlow
             .onEach { userId ->
                 // This will force the next authenticated request to refresh the auth token.
-                authDiskSource.storeAccountTokens(
-                    userId = userId,
-                    accountTokens = authDiskSource
-                        .getAccountTokens(userId = userId)
-                        ?.copy(expiresAtSec = 0L),
-                )
+                lifecycleGate.withGate {
+                    val existingTokens = authDiskSource.getAccountTokens(userId = userId)
+                    if (existingTokens != null) {
+                        authDiskSource.storeAccountTokens(
+                            userId = userId,
+                            accountTokens = existingTokens.copy(expiresAtSec = 0L),
+                        )
+                    }
+                }
                 if (userId == activeUserId) {
                     // We just sync now to get the latest data
                     vaultRepository.sync(forced = true)
@@ -683,6 +686,7 @@ internal class AuthRepositoryImpl(
             .getAccountTokens(userId = userId)
             ?.refreshToken
             ?: return IllegalStateException("Must be logged in.").asFailure()
+        val refreshAccountSnapshot = lifecycleGate.captureAccountSnapshot(userId)
         var refreshTierHandled = false
         return identityService
             .refreshTokenSynchronously(refreshToken)
@@ -776,17 +780,32 @@ internal class AuthRepositoryImpl(
                     }
 
                     is RefreshTokenResponseJson.Success -> {
-                        // Store the new token information
-                        authDiskSource.storeAccountTokens(
-                            userId = userId,
-                            accountTokens = AccountTokensJson(
-                                accessToken = refreshTokenResponse.accessToken,
-                                refreshToken = refreshTokenResponse.refreshToken,
-                                expiresAtSec = clock.instant().epochSecond +
-                                    refreshTokenResponse.expiresIn,
-                            ),
-                        )
-                        refreshTokenResponse.accessToken.asSuccess()
+                        // Store the new token information only if the account was not logged out,
+                        // removed, or wiped while the refresh network call was in flight.
+                        val stored = lifecycleGate.withGate {
+                            if (!lifecycleGate.isAccountCurrent(refreshAccountSnapshot) ||
+                                authDiskSource.userState?.accounts?.get(userId) == null
+                            ) {
+                                false
+                            } else {
+                                authDiskSource.storeAccountTokens(
+                                    userId = userId,
+                                    accountTokens = AccountTokensJson(
+                                        accessToken = refreshTokenResponse.accessToken,
+                                        refreshToken = refreshTokenResponse.refreshToken,
+                                        expiresAtSec = clock.instant().epochSecond +
+                                            refreshTokenResponse.expiresIn,
+                                    ),
+                                )
+                                true
+                            }
+                        }
+                        if (stored) {
+                            refreshTokenResponse.accessToken.asSuccess()
+                        } else {
+                            IllegalStateException("Account invalidated during token refresh.")
+                                .asFailure()
+                        }
                     }
                 }
             }
@@ -904,7 +923,10 @@ internal class AuthRepositoryImpl(
     override fun switchAccount(userId: String): SwitchAccountResult {
         val initialUserState = authDiskSource.userState ?: return SwitchAccountResult.NoChange
         if (userId != initialUserState.activeUserId && userId in initialUserState.accounts.keys) {
-            lifecycleGate.requestAccountInvalidation(initialUserState.activeUserId)
+            lifecycleGate.requestAccountSwitch(
+                previousUserId = initialUserState.activeUserId,
+                newActiveUserId = userId,
+            )
         }
         return lifecycleGate.withGate {
             val currentUserState = authDiskSource.userState
@@ -1883,13 +1905,24 @@ internal class AuthRepositoryImpl(
                     authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
                     true
                 } else {
-                    val latestUserStateJson = loginResponse.toUserState(
-                        previousUserState = authDiskSource.userState,
-                        environmentUrlData = environmentUrlData,
-                        passwordPassesPolicy = passwordPassesPolicy,
-                    )
-                    settingsRepository.hasUserLoggedInOrCreatedAccount = true
-                    authDiskSource.userState = latestUserStateJson
+                    lifecycleGate.withGate {
+                        val previousActiveUserId = authDiskSource.userState?.activeUserId
+                        val latestUserStateJson = loginResponse.toUserState(
+                            previousUserState = authDiskSource.userState,
+                            environmentUrlData = environmentUrlData,
+                            passwordPassesPolicy = passwordPassesPolicy,
+                        )
+                        if (previousActiveUserId != latestUserStateJson.activeUserId) {
+                            lifecycleGate.bumpAccountSwitchInsideGate(
+                                previousUserId = previousActiveUserId,
+                                newActiveUserId = latestUserStateJson.activeUserId,
+                            )
+                        } else {
+                            lifecycleGate.setActiveUserInsideGate(latestUserStateJson.activeUserId)
+                        }
+                        settingsRepository.hasUserLoggedInOrCreatedAccount = true
+                        authDiskSource.userState = latestUserStateJson
+                    }
                     false
                 }
             }
