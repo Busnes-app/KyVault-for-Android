@@ -3,3 +3,4 @@
 #
 # Leave empty until the release signing key is provisioned; release.yml refuses
 # to sign when this file has no 64-hex SHA-256 value.
+6758c06940fadf759eaf1ca0d0b569ed880f76c796b909addaba4dac541697ad
