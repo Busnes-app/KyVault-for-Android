@@ -394,9 +394,9 @@ class KrotriBrandingTest {
         val repoRoot = locateRepoRoot()
         val requiredDrawables = listOf(
             "app/src/krotri/res/drawable/logo_bitwarden.xml",
-            "app/src/krotri/res/drawable-night/logo_bitwarden.xml",
             "app/src/krotri/res/drawable/logo_bitwarden_icon.xml",
             "app/src/krotri/res/drawable/logo_shield_icon.xml",
+            "app/src/krotri/res/drawable-night/logo_shield_icon.xml",
             "app/src/krotri/res/drawable/ic_notification.xml",
         )
         for (relPath in requiredDrawables) {
@@ -407,11 +407,19 @@ class KrotriBrandingTest {
                 xml.contains("#175DDC", ignoreCase = true),
                 "$relPath must not use Bitwarden blue",
             )
-            assertFalse(
-                xml.contains("android:name=\"logo\""),
-                "$relPath must not use Bitwarden logo tint",
-            )
         }
+        val wordmarkXml = File(repoRoot, "app/src/krotri/res/drawable/logo_bitwarden.xml")
+            .readText()
+        assertTrue(
+            wordmarkXml.contains("android:name=\"logo\"") &&
+                wordmarkXml.contains("android:name=\"logoTile\"") &&
+                wordmarkXml.contains("android:name=\"logoOnTile\""),
+            "logo_bitwarden.xml should use theme-aware Krotri logo tint slots",
+        )
+        assertFalse(
+            File(repoRoot, "app/src/krotri/res/drawable-night/logo_bitwarden.xml").exists(),
+            "logo_bitwarden.xml must not be split into drawable-night so in-app theme works",
+        )
     }
 
     private fun parseStringResources(file: File): Map<String, String> {
