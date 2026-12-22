@@ -1766,9 +1766,10 @@ internal class AuthRepositoryImpl(
         } else {
             true
         }
+        val environmentUrlData = environmentRepository.environment.environmentUrlData
         val userStateJson = loginResponse.toUserState(
             previousUserState = authDiskSource.userState,
-            environmentUrlData = environmentRepository.environment.environmentUrlData,
+            environmentUrlData = environmentUrlData,
             passwordPassesPolicy = passwordPassesPolicy,
         )
         val profile = userStateJson.activeAccount.profile
@@ -1856,7 +1857,7 @@ internal class AuthRepositoryImpl(
             } else {
                 val latestUserStateJson = loginResponse.toUserState(
                     previousUserState = authDiskSource.userState,
-                    environmentUrlData = environmentRepository.environment.environmentUrlData,
+                    environmentUrlData = environmentUrlData,
                     passwordPassesPolicy = passwordPassesPolicy,
                 )
                 settingsRepository.hasUserLoggedInOrCreatedAccount = true
