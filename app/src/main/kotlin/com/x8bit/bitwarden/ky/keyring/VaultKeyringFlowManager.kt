@@ -874,9 +874,6 @@ class VaultKeyringFlowManager(
                 }
 
                 val isFreshRegistration = !accountStore.hasValidKindRecord(userId)
-                // Advance the per-UUID registration epoch before purging or persisting so any
-                // queued asynchronous logout deletion job for this UUID cannot run afterward.
-                accountStore.advanceRegistrationEpoch(userId)
                 if (isFreshRegistration) {
                     val purged = try {
                         purgeLocalVaultData?.invoke(userId) ?: true
@@ -985,6 +982,10 @@ class VaultKeyringFlowManager(
                             }
                             throw e
                         }
+                        // Advance the per-UUID registration epoch only at the atomic commit point
+                        // (after kind, provenance, tokens, and userState have all committed) so a
+                        // failed or cancelled sign-in never skips a queued logout vault deletion.
+                        accountStore.advanceRegistrationEpoch(userId)
                         committed = true
                         UnlockWithKeyringOutcome.Unlocked(
                             verifiedKey = verifiedKey,

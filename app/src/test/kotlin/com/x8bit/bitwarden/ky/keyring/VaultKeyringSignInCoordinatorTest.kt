@@ -2706,6 +2706,215 @@ class VaultKeyringSignInCoordinatorTest {
             coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `queued logout vault deletion runs after failed or cancelled re-sign-in and skips only after committed sign-in`() =
+        runBlocking {
+            val expectedKey = ByteArray(64) { (0x51 + it).toByte() }
+            serverUserKey = expectedKey.clone()
+            serverPrivateKey = "2.web-created-encrypted-private-key"
+            val cases = listOf("failed", "cancelled", "succeeded")
+            for (mode in cases) {
+                val recordDir = Files.createTempDirectory("vault-reg-epoch-$mode-").toFile()
+                try {
+                    val prefs = InMemoryPrefs()
+                    val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+                    val userKeyStore = VaultUserKeyStore(recordDir, { true }, FakeKeyStoreBackend())
+                    val lifecycleGate = VaultKeyringLifecycleGate()
+                    val authDiskSource = FakeAuthDiskSource()
+                    val existingAccount = AccountJson(
+                        profile = AccountJson.Profile(
+                            userId = testUserUuid,
+                            email = "alice@example.com",
+                            isEmailVerified = true,
+                            isTwoFactorEnabled = false,
+                            name = "Alice",
+                            stamp = "stamp-old",
+                            organizationId = null,
+                            avatarColorHex = null,
+                            hasPremiumPersonally = false,
+                            hasPremiumFromOrganization = null,
+                            forcePasswordResetReason = null,
+                            kdfType = null,
+                            kdfIterations = null,
+                            kdfMemory = null,
+                            kdfParallelism = null,
+                            userDecryptionOptions = null,
+                            creationDate = null,
+                        ),
+                        settings = AccountJson.Settings(
+                            environmentUrlData = EnvironmentUrlDataJson(base = origin),
+                        ),
+                    )
+                    authDiskSource.userState = UserStateJson(
+                        activeUserId = testUserUuid,
+                        accounts = mapOf(testUserUuid to existingAccount),
+                    )
+                    authDiskSource.storeAccountTokens(
+                        userId = testUserUuid,
+                        accountTokens = AccountTokensJson("old-access", "old-refresh"),
+                    )
+                    accountStore.registerOrVerifyAccount(
+                        VaultKeyringAccountStore.KeyringAccountMetadata(
+                            vaultUserUuid = testUserUuid,
+                            issuer = issuerOrigin,
+                            orgId = testOrgId,
+                            kyUserId = testKyUserId,
+                            keyVersion = 1,
+                            hasMasterPassword = false,
+                        ),
+                    )
+                    authDiskSource.storeKeyringAccountProvenance(testUserUuid, true)
+
+                    // Simulate vault database + password history on disk for testUserUuid.
+                    val vaultDataPresent = java.util.concurrent.atomic.AtomicBoolean(true)
+                    val passwordHistoryPresent = java.util.concurrent.atomic.AtomicBoolean(true)
+                    val vaultDiskSource = mockk<com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource>(relaxed = true) {
+                        coEvery { deleteVaultData(userId = testUserUuid) } coAnswers {
+                            vaultDataPresent.set(false)
+                        }
+                    }
+                    val passwordHistoryDiskSource =
+                        mockk<com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource>(
+                            relaxed = true,
+                        ) {
+                            coEvery { clearPasswordHistories(userId = testUserUuid) } coAnswers {
+                                passwordHistoryPresent.set(false)
+                            }
+                        }
+
+                    val deletionScheduler = TestCoroutineScheduler()
+                    val pausedDeletionDispatcher = StandardTestDispatcher(deletionScheduler)
+                    val logoutDispatchers = object : DispatcherManager {
+                        override val main: MainCoroutineDispatcher = Dispatchers.Main
+                        override val default: CoroutineDispatcher = pausedDeletionDispatcher
+                        override val io: CoroutineDispatcher = pausedDeletionDispatcher
+                        override val unconfined: CoroutineDispatcher = pausedDeletionDispatcher
+                    }
+                    val coordinatorRef =
+                        java.util.concurrent.atomic.AtomicReference<VaultKeyringSignInCoordinator?>(null)
+                    val flowManager = VaultKeyringFlowManager(
+                        apiClient = VaultKeyringApiClient(),
+                        accountStore = accountStore,
+                        userKeyStore = userKeyStore,
+                        elapsedRealtimeMs = { clockMs.get() },
+                        isHostedBrand = true,
+                        hostedVaultOrigin = origin,
+                        hostedVaultHost = "127.0.0.1",
+                        hostedIssuerOrigin = issuerOrigin,
+                        authDiskSource = authDiskSource,
+                        // Simulate failure or cancellation right inside commitUnlockAtomically:
+                        // previously advanceRegistrationEpoch ran before this point and suppressed
+                        // the queued logout deletion.
+                        purgeLocalVaultData = {
+                            if (mode == "cancelled") {
+                                coordinatorRef.get()?.cancelSignIn()
+                            }
+                            mode != "failed"
+                        },
+                        lifecycleGate = lifecycleGate,
+                    )
+                    val logoutManager = com.x8bit.bitwarden.data.auth.manager.UserLogoutManagerImpl(
+                        authDiskSource = authDiskSource,
+                        generatorDiskSource = mockk(relaxed = true),
+                        passwordHistoryDiskSource = passwordHistoryDiskSource,
+                        pushDiskSource = mockk(relaxed = true),
+                        settingsDiskSource = mockk(relaxed = true),
+                        toastManager = mockk(relaxed = true),
+                        vaultDiskSource = vaultDiskSource,
+                        vaultSdkSource = mockk(relaxed = true),
+                        credentialExchangeRegistryManager = mockk(relaxed = true),
+                        userNotificationPolicyManager = mockk(relaxed = true),
+                        dispatcherManager = logoutDispatchers,
+                        vaultKeyringFlowManager = flowManager,
+                        vaultKeyringAccountStore = accountStore,
+                        vaultUserKeyStore = userKeyStore,
+                        lifecycleGate = lifecycleGate,
+                    )
+
+                    // 1. Log out X: async deletion coroutine is now queued on pausedDeletionDispatcher.
+                    logoutManager.logout(
+                        userId = testUserUuid,
+                        reason = com.x8bit.bitwarden.data.auth.repository.model.LogoutReason.Click("test"),
+                    )
+                    assertTrue(vaultDataPresent.get(), "deletion queued, not yet executed ($mode)")
+                    assertTrue(passwordHistoryPresent.get(), "history deletion queued ($mode)")
+
+                    // 2. Start a Krotri re-sign-in for the same X while deletion is waiting.
+                    val coordinator = VaultKeyringSignInCoordinator(
+                        flowManager = flowManager,
+                        apiClient = VaultKeyringApiClient(),
+                        accountStore = accountStore,
+                        userKeyStore = userKeyStore,
+                        authDiskSource = authDiskSource,
+                        authSdkSource = mockk(relaxed = true),
+                        vaultSdkSource = mockk(relaxed = true),
+                        environmentRepository = FakeEnvironmentRepository(),
+                        settingsRepository = mockk(relaxed = true),
+                        userStateManager = mockk(relaxed = true),
+                        vaultRepository = mockk(relaxed = true) {
+                            coEvery { unlockVaultWithKeyringKey(any(), any()) } returns
+                                VaultUnlockResult.Success
+                            coEvery { syncIfNecessary() } just runs
+                        },
+                        dispatcherManager = object : DispatcherManager {
+                            override val main: MainCoroutineDispatcher = Dispatchers.Main
+                            override val default: CoroutineDispatcher = Dispatchers.IO
+                            override val io: CoroutineDispatcher = Dispatchers.IO
+                            override val unconfined: CoroutineDispatcher = Dispatchers.Unconfined
+                        },
+                        clock = Clock.fixed(Instant.ofEpochSecond(1_700_000_000L), ZoneOffset.UTC),
+                        hostedVaultOrigin = origin,
+                        deviceNameProvider = { "Pixel-Test" },
+                        lifecycleGate = lifecycleGate,
+                    ).also { coordinatorRef.set(it) }
+
+                    coordinator.startSignIn(allowLoopbackHttp = true)
+                    assertTrue(
+                        flowManager.deliverCallback(
+                            buildCallbackUriWithHandoff(),
+                            allowLoopbackHttp = true,
+                        ).await(),
+                    )
+                    when (mode) {
+                        "failed" -> {
+                            withTimeout(5_000L) {
+                                coordinator.stateFlow.first {
+                                    it is VaultKeyringSignInCoordinator.SignInState.Error
+                                }
+                            }
+                            // Flush waiting logout deletion -> MUST delete vault data & history!
+                            deletionScheduler.advanceUntilIdle()
+                            assertFalse(vaultDataPresent.get(), "vault data must be deleted after failed sign-in")
+                            assertFalse(passwordHistoryPresent.get(), "password history must be cleared after failed sign-in")
+                        }
+                        "cancelled" -> {
+                            coordinator.awaitNextExchangeForTest()
+                            // Flush waiting logout deletion -> MUST delete vault data & history!
+                            deletionScheduler.advanceUntilIdle()
+                            assertFalse(vaultDataPresent.get(), "vault data must be deleted after cancelled sign-in")
+                            assertFalse(passwordHistoryPresent.get(), "password history must be cleared after cancelled sign-in")
+                        }
+                        "succeeded" -> {
+                            withTimeout(5_000L) {
+                                coordinator.stateFlow.first {
+                                    it is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                                }
+                            }
+                            // Re-populate new session's vault data, then flush old queued deletion -> MUST keep new data!
+                            vaultDataPresent.set(true)
+                            passwordHistoryPresent.set(true)
+                            deletionScheduler.advanceUntilIdle()
+                            assertTrue(vaultDataPresent.get(), "new session vault data must be kept after committed sign-in")
+                            assertTrue(passwordHistoryPresent.get(), "new session password history must be kept after committed sign-in")
+                        }
+                    }
+                } finally {
+                    recordDir.deleteRecursively()
+                }
+            }
+        }
+
     private fun encodeUrl(raw: String): String =
         URLEncoder.encode(raw, StandardCharsets.UTF_8.name())
 
