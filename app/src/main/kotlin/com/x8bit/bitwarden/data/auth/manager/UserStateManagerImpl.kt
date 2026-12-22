@@ -55,7 +55,7 @@ class UserStateManagerImpl(
 
     init {
         val activeAccountIds = authDiskSource.userState?.accounts?.keys.orEmpty()
-        vaultKeyringAccountStore?.reconcileOrphanedAccounts(
+        val removedOrphans = vaultKeyringAccountStore?.reconcileOrphanedAccounts(
             activeAccountIds = activeAccountIds,
             onUserWiped = { wipedUserId ->
                 vaultUserKeyStore?.wipeForAccount(vaultUserUuid = wipedUserId, issuer = null)
@@ -72,6 +72,15 @@ class UserStateManagerImpl(
                 vaultUserKeyStore?.wipeAll()
             },
         )
+        removedOrphans?.forEach { orphanId ->
+            vaultUserKeyStore?.wipeForAccount(vaultUserUuid = orphanId, issuer = null)
+            if (orphanId !in activeAccountIds) {
+                authDiskSource.storeKeyringAccountProvenance(
+                    userId = orphanId,
+                    isKeyring = false,
+                )
+            }
+        }
     }
 
     //region Pending Account Addition

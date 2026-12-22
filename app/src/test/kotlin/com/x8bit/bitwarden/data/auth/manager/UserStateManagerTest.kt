@@ -28,6 +28,7 @@ import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -624,6 +625,43 @@ class UserStateManagerTest {
             assertFalse(fakeAuthDiskSource.hasKeyringAccountProvenance(USER_ID_2))
         } finally {
             markerDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `startup orphan reconciliation wipes cached user key and durable provenance for orphan`() {
+        fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+        fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_2, isKeyring = true)
+        val keyringStore = VaultKeyringAccountStore(
+            prefs = com.bitwarden.data.datasource.disk.base.FakeSharedPreferences(),
+            packageName = "org.kysecurity.vault",
+        )
+        keyringStore.registerOrVerifyAccount(
+            VaultKeyringAccountStore.KeyringAccountMetadata(
+                vaultUserUuid = USER_ID_2,
+                issuer = "https://id.krotri.app",
+                orgId = "org-1",
+                kyUserId = "ky-2",
+                keyVersion = 1,
+                hasMasterPassword = false,
+            ),
+        )
+        val mockUserKeyStore = mockk<VaultUserKeyStore>(relaxed = true)
+
+        UserStateManagerImpl(
+            authDiskSource = fakeAuthDiskSource,
+            firstTimeActionManager = firstTimeActionManager,
+            vaultLockManager = vaultLockManager,
+            dispatcherManager = dispatcherManager,
+            policyManager = policyManager,
+            vaultKeyringAccountStore = keyringStore,
+            vaultUserKeyStore = mockUserKeyStore,
+        )
+
+        assertFalse(keyringStore.isKeyringAccount(USER_ID_2))
+        assertFalse(fakeAuthDiskSource.hasKeyringAccountProvenance(USER_ID_2))
+        verify(exactly = 1) {
+            mockUserKeyStore.wipeForAccount(vaultUserUuid = USER_ID_2, issuer = null)
         }
     }
 }

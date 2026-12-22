@@ -234,7 +234,7 @@ kotlin {
     }
 }
 
-tasks.matching { it.name == "testKrotriPlayDebugUnitTest" }.configureEach {
+tasks.matching { it.name.startsWith("testKrotri") && it.name.endsWith("UnitTest") }.configureEach {
     dependsOn(
         "packageKrotriPlayDebugResources",
         "packageKrotriPlayReleaseResources",
