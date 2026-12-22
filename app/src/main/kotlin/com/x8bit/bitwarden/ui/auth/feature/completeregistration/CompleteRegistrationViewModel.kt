@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.bitwarden.core.data.manager.model.FlagKey
 import com.bitwarden.core.data.manager.toast.ToastManager
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.base.util.isValidEmail
 import com.bitwarden.ui.platform.resource.BitwardenPlurals
@@ -212,6 +213,7 @@ class CompleteRegistrationViewModel @AssistedInject constructor(
                     val loginResult = authRepository.login(
                         email = state.userEmail,
                         password = state.passwordInput,
+                        environment = action.environment,
                     )
                     sendAction(
                         Internal.ReceiveLoginResult(
@@ -388,6 +390,7 @@ class CompleteRegistrationViewModel @AssistedInject constructor(
         viewModelScope.launch {
             // Update region accordingly to a user email
             environmentRepository.loadEnvironmentForEmail(state.userEmail)
+            val environment = environmentRepository.environment
             val result = authRepository.register(
                 shouldCheckDataBreaches = shouldCheckForDataBreaches,
                 isMasterPasswordStrong = shouldIgnorePasswordStrength ||
@@ -396,10 +399,12 @@ class CompleteRegistrationViewModel @AssistedInject constructor(
                 email = state.userEmail,
                 masterPassword = state.passwordInput,
                 masterPasswordHint = state.passwordHintInput.ifBlank { null },
+                environment = environment,
             )
             sendAction(
                 Internal.ReceiveRegisterResult(
                     registerResult = result,
+                    environment = environment,
                 ),
             )
         }
@@ -603,6 +608,7 @@ sealed class CompleteRegistrationAction {
          */
         data class ReceiveRegisterResult(
             val registerResult: RegisterResult,
+            val environment: Environment,
         ) : Internal()
 
         /**

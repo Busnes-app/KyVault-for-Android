@@ -241,6 +241,8 @@ internal class AuthRepositoryImpl(
 
     override var twoFactorResponse: GetTokenResponseJson.TwoFactorRequired? = null
 
+    override val pendingLoginEnvironment: Environment? get() = identityTokenAuthModel?.environment
+
     override val ssoOrganizationIdentifier: String? get() = organizationIdentifier
     override val activeUserId: String? get() = authDiskSource.userState?.activeUserId
 
@@ -552,18 +554,9 @@ internal class AuthRepositoryImpl(
     override suspend fun login(
         email: String,
         password: String,
-    ): LoginResult = loginWithPassword(
-        email = email,
-        password = password,
-        environment = environmentRepository.environment,
-    )
-
-    private suspend fun loginWithPassword(
-        email: String,
-        password: String,
         environment: Environment,
     ): LoginResult = if (featureFlagManager.getFeatureFlag(key = FlagKey.SdkPreLogin)) {
-        authSdkSource.preLogin(email = email)
+        authSdkSource.preLogin(email = email, environment = environment)
     } else {
         identityService
             .preLogin(email = email, baseIdentityUrl = environment.baseIdentityUrlOrNull)
@@ -592,7 +585,10 @@ internal class AuthRepositoryImpl(
             onFailure = { throwable ->
                 when {
                     throwable.isSslHandShakeError() -> LoginResult.CertificateError
-                    else -> LoginResult.Error(error = throwable)
+                    else -> LoginResult.Error(
+                        errorMessage = throwable.incompleteEnvironmentMessageOrNull(),
+                        error = throwable,
+                    )
                 }
             },
             onSuccess = { it },
@@ -605,9 +601,10 @@ internal class AuthRepositoryImpl(
         asymmetricalKey: String,
         requestPrivateKey: String,
         masterPasswordHash: String?,
+        environment: Environment,
     ): LoginResult =
         loginCommon(
-            environment = environmentRepository.environment,
+            environment = environment,
             email = email,
             authModel = IdentityTokenAuthModel.AuthRequest(
                 username = email,
@@ -688,8 +685,9 @@ internal class AuthRepositoryImpl(
         ssoCodeVerifier: String,
         ssoRedirectUri: String,
         organizationIdentifier: String,
+        environment: Environment,
     ): LoginResult = loginCommon(
-        environment = environmentRepository.environment,
+        environment = environment,
         email = email,
         authModel = IdentityTokenAuthModel.SingleSignOn(
             ssoCode = ssoCode,
@@ -1070,6 +1068,7 @@ internal class AuthRepositoryImpl(
         emailVerificationToken: String,
         shouldCheckDataBreaches: Boolean,
         isMasterPasswordStrong: Boolean,
+        environment: Environment,
     ): RegisterResult {
         if (shouldCheckDataBreaches) {
             haveIBeenPwnedService
@@ -1098,6 +1097,7 @@ internal class AuthRepositoryImpl(
                     masterPassword = masterPassword,
                     masterPasswordHint = masterPasswordHint,
                     emailVerificationToken = emailVerificationToken,
+                    environment = environment,
                 )
                 .fold(
                     onSuccess = { RegisterResult.Success },
@@ -1127,6 +1127,7 @@ internal class AuthRepositoryImpl(
                         masterPasswordAuthenticationHash = registerKeyResponse.masterPasswordHash,
                         masterKeyWrappedUserKey = registerKeyResponse.encryptedUserKey,
                     ),
+                    baseIdentityUrl = environment.baseIdentityUrlOrNull,
                 )
             }
             .fold(
@@ -1509,9 +1510,11 @@ internal class AuthRepositoryImpl(
 
     override suspend fun getVerifiedOrganizationDomainSsoDetails(
         email: String,
+        environment: Environment,
     ): VerifiedOrganizationDomainSsoDetailsResult = organizationService
         .getVerifiedOrganizationDomainSsoDetails(
             email = email,
+            baseApiUrl = environment.baseApiUrlOrNull,
         )
         .fold(
             onSuccess = {
@@ -1524,9 +1527,11 @@ internal class AuthRepositoryImpl(
 
     override suspend fun prevalidateSso(
         organizationIdentifier: String,
+        environment: Environment,
     ): PrevalidateSsoResult = identityService
         .prevalidateSso(
             organizationIdentifier = organizationIdentifier,
+            baseIdentityUrl = environment.baseIdentityUrlOrNull,
         )
         .fold(
             onSuccess = { response ->
@@ -1545,7 +1550,12 @@ internal class AuthRepositoryImpl(
                     }
                 }
             },
-            onFailure = { PrevalidateSsoResult.Failure(error = it) },
+            onFailure = {
+                PrevalidateSsoResult.Failure(
+                    message = it.incompleteEnvironmentMessageOrNull(),
+                    error = it,
+                )
+            },
         )
 
     override fun setSsoCallbackResult(result: SsoCallbackResult) {
@@ -1570,11 +1580,15 @@ internal class AuthRepositoryImpl(
                 },
             )
 
-    override suspend fun getIsKnownDevice(emailAddress: String): KnownDeviceResult =
+    override suspend fun getIsKnownDevice(
+        emailAddress: String,
+        environment: Environment,
+    ): KnownDeviceResult =
         devicesService
             .getIsKnownDevice(
                 emailAddress = emailAddress,
                 deviceId = authDiskSource.uniqueAppId,
+                baseApiUrl = environment.baseApiUrlOrNull,
             )
             .fold(
                 onFailure = { KnownDeviceResult.Error(error = it) },
@@ -1819,8 +1833,8 @@ internal class AuthRepositoryImpl(
         .fold(
             onFailure = { throwable ->
                 when {
-                    throwable.findMissingBaseUrlExceptionOrNull() != null -> LoginResult.Error(
-                        errorMessage = INCOMPLETE_ENVIRONMENT_ERROR_MESSAGE,
+                    throwable.incompleteEnvironmentMessageOrNull() != null -> LoginResult.Error(
+                        errorMessage = throwable.incompleteEnvironmentMessageOrNull(),
                         error = throwable,
                     )
 
@@ -1951,6 +1965,17 @@ internal class AuthRepositoryImpl(
         }
 
         try {
+            // The account is not stored until after the unlock, so until then the SDK client cannot
+            // look up its server.
+            authSdkSource
+                .prepareClient(userId = userId, environment = environment)
+                .onFailure {
+                    authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+                    return@userStateTransaction LoginResult.Error(
+                        errorMessage = it.incompleteEnvironmentMessageOrNull(),
+                        error = it,
+                    )
+                }
             checkForVaultUnlockError(
                 onVaultUnlockError = { vaultUnlockError ->
                     authDiskSource.storeAccountTokens(userId = profile.userId, accountTokens = null)
@@ -1995,7 +2020,7 @@ internal class AuthRepositoryImpl(
                         keyConnectorUrl = keyConnectorUrl,
                         orgIdentifier = orgIdentifier,
                         loginResponse = loginResponse,
-                        baseApiUrl = environment.baseApiUrlOrNull,
+                        environment = environment,
                     )
                 } else {
                     unlockVaultWithPasswordOnLoginSuccess(
@@ -2156,7 +2181,7 @@ internal class AuthRepositoryImpl(
         keyConnectorUrl: String,
         orgIdentifier: String,
         loginResponse: GetTokenResponseJson.Success,
-        baseApiUrl: String?,
+        environment: Environment,
     ): VaultUnlockResult? {
         val key = loginResponse.key
         val privateKey = loginResponse.privateKeyOrNull()
@@ -2190,7 +2215,7 @@ internal class AuthRepositoryImpl(
                     kdfMemory = loginResponse.kdfMemory,
                     kdfParallelism = loginResponse.kdfParallelism,
                     organizationIdentifier = orgIdentifier,
-                    baseApiUrl = baseApiUrl,
+                    environment = environment,
                 )
                 .map { keyConnector ->
                     val accountCryptographicState = keyConnector.accountCryptographicState
@@ -2430,11 +2455,7 @@ private data class StartedOn<T>(
 private const val INCOMPLETE_ENVIRONMENT_ERROR_MESSAGE: String =
     "Enter a Server URL, or fill in all custom service URLs (Web Vault, API, Identity, and Icons)."
 
-private fun Throwable.findMissingBaseUrlExceptionOrNull(): MissingBaseUrlException? {
-    var current: Throwable? = this
-    while (current != null) {
-        if (current is MissingBaseUrlException) return current
-        current = current.cause
+private fun Throwable.incompleteEnvironmentMessageOrNull(): String? =
+    INCOMPLETE_ENVIRONMENT_ERROR_MESSAGE.takeIf {
+        generateSequence(this) { it.cause }.any { it is MissingBaseUrlException }
     }
-    return null
-}

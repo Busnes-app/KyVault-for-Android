@@ -12,6 +12,7 @@ import com.bitwarden.core.RegisterKeyResponse
 import com.bitwarden.core.RegisterTdeKeyResponse
 import com.bitwarden.crypto.HashPurpose
 import com.bitwarden.crypto.Kdf
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.policies.OrganizationUserPolicyContext
 import com.bitwarden.policies.Policy
 import com.bitwarden.policies.PolicyType
@@ -23,9 +24,22 @@ import com.x8bit.bitwarden.data.auth.datasource.sdk.model.PasswordStrength
 @Suppress("TooManyFunctions")
 interface AuthSdkSource {
     /**
-     * Performs the pre-login request for the given email address.
+     * Performs the pre-login request for the given email address on the [environment] where the
+     * sign-in started.
      */
-    suspend fun preLogin(email: String): Result<PasswordPreloginResponse>
+    suspend fun preLogin(
+        email: String,
+        environment: Environment,
+    ): Result<PasswordPreloginResponse>
+
+    /**
+     * Prepares the SDK client of a [userId] that is signing in and has no stored account yet, so
+     * that it keeps using the [environment] where the sign-in started.
+     */
+    suspend fun prepareClient(
+        userId: String,
+        environment: Environment,
+    ): Result<Unit>
 
     /**
      * Enrolls the user to master password unlock.
@@ -50,6 +64,7 @@ interface AuthSdkSource {
         accessToken: String,
         keyConnectorUrl: String,
         ssoOrganizationIdentifier: String,
+        environment: Environment,
     ): Result<KeyConnectorRegistrationResult>
 
     /**
@@ -66,12 +81,14 @@ interface AuthSdkSource {
     /**
      * Enrolls the user for password unlock.
      */
+    @Suppress("LongParameterList")
     suspend fun postKeysForUserPasswordRegistration(
         email: String,
         salt: String,
         masterPassword: String,
         masterPasswordHint: String?,
         emailVerificationToken: String,
+        environment: Environment,
     ): Result<UserMasterPasswordRegistrationResponse>
 
     /**

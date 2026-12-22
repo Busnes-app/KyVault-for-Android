@@ -5,6 +5,7 @@ import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.core.data.util.concurrentMapOf
 import com.bitwarden.core.util.isBuildVersionAtLeast
 import com.bitwarden.data.manager.NativeLibraryManager
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.sdk.Client
 import com.bitwarden.sdk.ManagedSettingsBindingClient
 import com.bitwarden.sdk.initLogger
@@ -30,13 +31,14 @@ internal class SdkClientManagerImpl(
     private val clientProvider: suspend (
         userId: String?,
         accessToken: String?,
-    ) -> Client = { userId, accessToken ->
+        environment: Environment?,
+    ) -> Client = { userId, accessToken, environment ->
         Client(
             tokenProvider = sdkRepoFactory.getClientManagedTokens(
                 userId = userId,
                 accessToken = accessToken,
             ),
-            settings = sdkRepoFactory.getClientSettings(userId = userId),
+            settings = sdkRepoFactory.getClientSettings(userId = userId, environment = environment),
             // There is no unified endpoint management source on Android, so a fresh handle is
             // passed here and no setting reads as administrator-forced.
             managedSettings = ManagedSettingsBindingClient(),
@@ -73,7 +75,7 @@ internal class SdkClientManagerImpl(
             platformLogger = false,
         )
         // Initialize this now, so that we can access it synchronously later on.
-        globalClientDeferred = ioScope.async { clientProvider(null, null) }
+        globalClientDeferred = ioScope.async { clientProvider(null, null, null) }
     }
 
     override val globalClient: Client
@@ -81,13 +83,21 @@ internal class SdkClientManagerImpl(
 
     override suspend fun getOrCreateClient(
         userId: String,
-    ): Client = userIdToClientMap.getOrPut(key = userId) { clientProvider(userId, null) }
+    ): Client = userIdToClientMap.getOrPut(key = userId) { clientProvider(userId, null, null) }
+
+    override suspend fun getOrCreateClient(
+        userId: String,
+        environment: Environment,
+    ): Client = userIdToClientMap.getOrPut(key = userId) {
+        clientProvider(userId, null, environment)
+    }
 
     override suspend fun <T> singleUseClient(
         userId: String?,
         accessToken: String?,
+        environment: Environment?,
         block: suspend Client.() -> T,
-    ): T = clientProvider(userId, accessToken).use { it.block() }
+    ): T = clientProvider(userId, accessToken, environment).use { it.block() }
 
     override fun destroyClient(
         userId: String?,

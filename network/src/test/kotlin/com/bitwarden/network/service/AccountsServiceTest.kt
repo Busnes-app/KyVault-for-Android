@@ -277,6 +277,7 @@ class AccountsServiceTest : BaseServiceTest() {
                     encryptedPrivateKey = "private",
                 ),
             ),
+            baseApiUrl = null,
         )
         assertTrue(result.isSuccess)
     }

@@ -6,6 +6,9 @@ import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.core.data.util.flatMap
 import com.bitwarden.data.manager.appstate.AppStateManager
 import com.bitwarden.data.manager.appstate.model.AppForegroundState
+import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.baseApiUrlOrNull
+import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
 import com.bitwarden.network.model.AuthRequestTypeJson
 import com.bitwarden.network.service.AuthRequestsService
 import com.bitwarden.network.service.NewAuthRequestService
@@ -86,10 +89,21 @@ class AuthRequestManagerImpl(
     override fun createAuthRequestWithUpdates(
         email: String,
         authRequestType: AuthRequestType,
+        environment: Environment,
     ): Flow<CreateAuthRequestResult> = flow {
+        val requestEnvironment = if (authRequestType.isSso) {
+            authDiskSource
+                .userState
+                ?.activeAccount
+                ?.let { it.settings.environmentUrlData.toEnvironmentUrlsOrDefault() }
+        } else {
+            environment
+        }
+        val baseApiUrl = requestEnvironment?.baseApiUrlOrNull
         val initialResult = createNewAuthRequestIfNecessary(
             email = email,
             authRequestType = authRequestType.toAuthRequestTypeJson(),
+            baseApiUrl = baseApiUrl,
         )
             .getOrElse {
                 emit(CreateAuthRequestResult.Error(error = it))
@@ -109,6 +123,7 @@ class AuthRequestManagerImpl(
                     requestId = authRequest.id,
                     accessCode = initialResult.accessCode,
                     isSso = authRequestType.isSso,
+                    baseApiUrl = baseApiUrl,
                 )
                 .map { request ->
                     request.toAuthRequest(
@@ -358,6 +373,7 @@ class AuthRequestManagerImpl(
     private suspend fun createNewAuthRequestIfNecessary(
         email: String,
         authRequestType: AuthRequestTypeJson,
+        baseApiUrl: String?,
     ): Result<NewAuthRequestData> {
         return if (authRequestType == AuthRequestTypeJson.ADMIN_APPROVAL) {
             authDiskSource
@@ -380,11 +396,16 @@ class AuthRequestManagerImpl(
                         }
                         .getOrNull()
                 }
-                ?: createNewAuthRequest(email = email, authRequestType = authRequestType)
+                ?: createNewAuthRequest(
+                    email = email,
+                    authRequestType = authRequestType,
+                    baseApiUrl = baseApiUrl,
+                )
         } else {
             createNewAuthRequest(
                 email = email,
                 authRequestType = authRequestType,
+                baseApiUrl = baseApiUrl,
             )
         }
     }
@@ -396,6 +417,7 @@ class AuthRequestManagerImpl(
     private suspend fun createNewAuthRequest(
         email: String,
         authRequestType: AuthRequestTypeJson,
+        baseApiUrl: String?,
     ): Result<NewAuthRequestData> =
         authSdkSource
             .getNewAuthRequest(email)
@@ -408,6 +430,7 @@ class AuthRequestManagerImpl(
                         accessCode = authRequestResponse.accessCode,
                         fingerprint = authRequestResponse.fingerprint,
                         authRequestType = authRequestType,
+                        baseApiUrl = baseApiUrl,
                     )
                     .onSuccess {
                         if (authRequestType == AuthRequestTypeJson.ADMIN_APPROVAL) {

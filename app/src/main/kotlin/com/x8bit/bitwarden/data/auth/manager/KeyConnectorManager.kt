@@ -1,6 +1,7 @@
 package com.x8bit.bitwarden.data.auth.manager
 
 import com.bitwarden.crypto.Kdf
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.network.model.AccountKeysJson
 import com.bitwarden.network.model.KdfTypeJson
 import com.x8bit.bitwarden.data.auth.manager.model.MigrateExistingUserToKeyConnectorResult
@@ -24,7 +25,7 @@ interface KeyConnectorManager {
     ): Result<MigrateExistingUserToKeyConnectorResult>
 
     /**
-     * Migrates a new user to use the key connector.
+     * Migrates a new user to use the key connector, on the [environment] where the sign-in started.
      */
     @Suppress("LongParameterList")
     suspend fun migrateNewUserToKeyConnector(
@@ -37,6 +38,6 @@ interface KeyConnectorManager {
         kdfMemory: Int?,
         kdfParallelism: Int?,
         organizationIdentifier: String,
-        baseApiUrl: String? = null,
+        environment: Environment,
     ): Result<MigrateNewUserToKeyConnectorResult>
 }

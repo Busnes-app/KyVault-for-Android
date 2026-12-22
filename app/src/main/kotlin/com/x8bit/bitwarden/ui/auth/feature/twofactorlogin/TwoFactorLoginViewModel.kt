@@ -6,6 +6,7 @@ import androidx.annotation.DrawableRes
 import androidx.core.net.toUri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.baseWebVaultUrlOrDefault
 import com.bitwarden.network.model.TwoFactorAuthMethod
 import com.bitwarden.network.model.TwoFactorDataModel
@@ -91,9 +92,16 @@ class TwoFactorLoginViewModel @AssistedInject constructor(
         fun create(route: AuthGraph.TwoFactorLoginRoute): TwoFactorLoginViewModel
     }
 
+    /**
+     * The server this sign-in started on. The selected server only matters if no
+     * sign-in is pending.
+     */
+    private val environment: Environment
+        get() = authRepository.pendingLoginEnvironment ?: environmentRepository.environment
+
     private val recover2faUri: Uri
         get() {
-            val baseUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
+            val baseUrl = environment.baseWebVaultUrlOrDefault
             return "$baseUrl/#/recover-2fa".toUri()
         }
 
@@ -216,7 +224,7 @@ class TwoFactorLoginViewModel @AssistedInject constructor(
                 sendEvent(
                     event = TwoFactorLoginEvent.NavigateToDuo(
                         uri = it,
-                        authTabData = environmentRepository.environment.duoAuthTabData,
+                        authTabData = environment.duoAuthTabData,
                     ),
                 )
             }
@@ -243,7 +251,6 @@ class TwoFactorLoginViewModel @AssistedInject constructor(
                 ?.authMethodsData
                 ?.get(TwoFactorAuthMethod.WEB_AUTH)
                 ?.let {
-                    val environment = environmentRepository.environment
                     val authTabData = environment.webAuthnAuthTabData
                     val uri = generateUriForWebAuth(
                         baseUrl = environment.baseWebVaultUrlOrDefault,

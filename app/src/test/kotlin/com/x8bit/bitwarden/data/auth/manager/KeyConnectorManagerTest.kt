@@ -8,6 +8,7 @@ import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.crypto.Kdf
 import com.bitwarden.crypto.RsaKeyPair
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.network.model.KdfTypeJson
 import com.bitwarden.network.model.KeyConnectorKeyRequestJson
 import com.bitwarden.network.model.KeysJson
@@ -212,6 +213,7 @@ class KeyConnectorManagerTest {
                 kdfMemory = KDF_MEMORY,
                 kdfParallelism = KDF_PARALLELISM,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(expectedResult, result)
@@ -249,6 +251,7 @@ class KeyConnectorManagerTest {
                 kdfMemory = KDF_MEMORY,
                 kdfParallelism = KDF_PARALLELISM,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(expectedResult, result)
@@ -292,6 +295,7 @@ class KeyConnectorManagerTest {
                         kdfParallelism = KDF_PARALLELISM,
                         organizationIdentifier = ORGANIZATION_IDENTIFIER,
                     ),
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returns expectedResult
 
@@ -305,6 +309,7 @@ class KeyConnectorManagerTest {
                 kdfMemory = KDF_MEMORY,
                 kdfParallelism = KDF_PARALLELISM,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(expectedResult, result)
@@ -345,6 +350,7 @@ class KeyConnectorManagerTest {
                     kdfParallelism = KDF_PARALLELISM,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
                 ),
+                baseApiUrl = "https://api.bitwarden.com",
             )
         } returns Unit.asSuccess()
 
@@ -358,6 +364,7 @@ class KeyConnectorManagerTest {
             kdfMemory = KDF_MEMORY,
             kdfParallelism = KDF_PARALLELISM,
             organizationIdentifier = ORGANIZATION_IDENTIFIER,
+            environment = Environment.Prod.Us,
         )
 
         assertEquals(
@@ -382,6 +389,7 @@ class KeyConnectorManagerTest {
                 accessToken = ACCESS_TOKEN,
                 keyConnectorUrl = URL,
                 ssoOrganizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
         } returns expected
 
@@ -395,6 +403,7 @@ class KeyConnectorManagerTest {
             kdfMemory = KDF_MEMORY,
             kdfParallelism = KDF_PARALLELISM,
             organizationIdentifier = ORGANIZATION_IDENTIFIER,
+            environment = Environment.Prod.Us,
         )
 
         assertEquals(expected, result)
@@ -420,6 +429,7 @@ class KeyConnectorManagerTest {
                 accessToken = ACCESS_TOKEN,
                 keyConnectorUrl = URL,
                 ssoOrganizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
         } returns keyConnectorRegistrationResult.asSuccess()
 
@@ -433,6 +443,7 @@ class KeyConnectorManagerTest {
             kdfMemory = KDF_MEMORY,
             kdfParallelism = KDF_PARALLELISM,
             organizationIdentifier = ORGANIZATION_IDENTIFIER,
+            environment = Environment.Prod.Us,
         )
 
         assertEquals(

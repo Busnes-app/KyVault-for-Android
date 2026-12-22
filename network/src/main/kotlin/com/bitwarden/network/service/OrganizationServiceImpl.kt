@@ -2,6 +2,7 @@ package com.bitwarden.network.service
 
 import com.bitwarden.network.api.AuthenticatedOrganizationApi
 import com.bitwarden.network.api.UnauthenticatedOrganizationApi
+import com.bitwarden.network.interceptor.ExplicitBaseUrlTag
 import com.bitwarden.network.model.OrganizationAutoEnrollStatusResponseJson
 import com.bitwarden.network.model.OrganizationKeysResponseJson
 import com.bitwarden.network.model.OrganizationResetPasswordEnrollRequestJson
@@ -50,11 +51,13 @@ internal class OrganizationServiceImpl(
 
     override suspend fun getVerifiedOrganizationDomainSsoDetails(
         email: String,
+        baseApiUrl: String?,
     ): Result<VerifiedOrganizationDomainSsoDetailsResponse> = unauthenticatedOrganizationApi
         .getVerifiedOrganizationDomainsByEmail(
             body = VerifiedOrganizationDomainSsoDetailsRequest(
                 email = email,
             ),
+            baseUrlTag = ExplicitBaseUrlTag(baseApiUrl),
         )
         .toResult()
 

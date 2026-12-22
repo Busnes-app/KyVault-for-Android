@@ -5,8 +5,10 @@ import com.bitwarden.core.AuthRequestResponse
 import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.core.data.util.asSuccess
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.manager.appstate.FakeAppStateManager
 import com.bitwarden.data.manager.appstate.model.AppForegroundState
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.network.model.AuthRequestTypeJson
 import com.bitwarden.network.model.AuthRequestsResponseJson
 import com.bitwarden.network.model.KdfTypeJson
@@ -78,6 +80,83 @@ class AuthRequestManagerTest {
         appStateManager = fakeAppStateManager,
     )
 
+    @Test
+    fun `createAuthRequestWithUpdates should create and poll on the given server`() = runTest {
+        setupApprovedAuthRequest(isSso = false, baseApiUrl = "https://started.example/api")
+
+        repository
+            .createAuthRequestWithUpdates(
+                email = EMAIL,
+                authRequestType = AuthRequestType.OTHER_DEVICE,
+                environment = STARTED_ENVIRONMENT,
+            )
+            .test {
+                assertTrue(awaitItem() is CreateAuthRequestResult.Update)
+                assertTrue(awaitItem() is CreateAuthRequestResult.Success)
+                awaitComplete()
+            }
+    }
+
+    @Test
+    fun `createAuthRequestWithUpdates for SSO should use the server of the signed-in account`() =
+        runTest {
+            fakeAuthDiskSource.userState = mockk {
+                every { activeUserId } returns "userId"
+                every { activeAccount.settings.environmentUrlData } returns
+                    EnvironmentUrlDataJson(base = "https://account.example")
+            }
+            setupApprovedAuthRequest(isSso = true, baseApiUrl = "https://account.example/api")
+
+            repository
+                .createAuthRequestWithUpdates(
+                    email = EMAIL,
+                    authRequestType = AuthRequestType.SSO_OTHER_DEVICE,
+                    environment = STARTED_ENVIRONMENT,
+                )
+                .test {
+                    assertTrue(awaitItem() is CreateAuthRequestResult.Update)
+                    assertTrue(awaitItem() is CreateAuthRequestResult.Success)
+                    awaitComplete()
+                }
+        }
+
+    private fun setupApprovedAuthRequest(isSso: Boolean, baseApiUrl: String) {
+        val authRequest = AuthRequestsResponseJson.AuthRequest(
+            id = "1",
+            publicKey = PUBLIC_KEY,
+            platform = "Android",
+            ipAddress = "192.168.0.1",
+            key = "public",
+            masterPasswordHash = "verySecureHash",
+            creationDate = Instant.parse("2024-09-13T00:00:00Z"),
+            responseDate = null,
+            requestApproved = false,
+            originUrl = "www.bitwarden.com",
+        )
+        coEvery {
+            authSdkSource.getNewAuthRequest(email = EMAIL)
+        } returns AUTH_REQUEST_RESPONSE.asSuccess()
+        coEvery {
+            newAuthRequestService.createAuthRequest(
+                email = EMAIL,
+                publicKey = AUTH_REQUEST_RESPONSE.publicKey,
+                deviceId = fakeAuthDiskSource.uniqueAppId,
+                accessCode = AUTH_REQUEST_RESPONSE.accessCode,
+                fingerprint = AUTH_REQUEST_RESPONSE.fingerprint,
+                authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
+                baseApiUrl = baseApiUrl,
+            )
+        } returns authRequest.asSuccess()
+        coEvery {
+            newAuthRequestService.getAuthRequestUpdate(
+                requestId = authRequest.id,
+                accessCode = AUTH_REQUEST_RESPONSE.accessCode,
+                isSso = isSso,
+                baseApiUrl = baseApiUrl,
+            )
+        } returns authRequest.copy(requestApproved = true).asSuccess()
+    }
+
     @Suppress("MaxLineLength")
     @Test
     fun `createAuthRequestWithUpdates with newAuthRequestService createAuthRequest error should emit Error`() =
@@ -96,6 +175,7 @@ class AuthRequestManagerTest {
                     accessCode = authRequestResponse.accessCode,
                     fingerprint = authRequestResponse.fingerprint,
                     authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returns error.asFailure()
 
@@ -103,6 +183,7 @@ class AuthRequestManagerTest {
                 .createAuthRequestWithUpdates(
                     email = email,
                     authRequestType = AuthRequestType.OTHER_DEVICE,
+                    environment = Environment.Prod.Us,
                 )
                 .test {
                     assertEquals(CreateAuthRequestResult.Error(error = error), awaitItem())
@@ -155,6 +236,7 @@ class AuthRequestManagerTest {
                     accessCode = authRequestResponse.accessCode,
                     fingerprint = authRequestResponse.fingerprint,
                     authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returns authRequestResponseJson.asSuccess()
             coEvery {
@@ -162,6 +244,7 @@ class AuthRequestManagerTest {
                     requestId = authRequest.id,
                     accessCode = authRequestResponse.accessCode,
                     isSso = false,
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returnsMany listOf(
                 authRequestResponseJson.asSuccess(),
@@ -172,6 +255,7 @@ class AuthRequestManagerTest {
                 .createAuthRequestWithUpdates(
                     email = email,
                     authRequestType = AuthRequestType.OTHER_DEVICE,
+                    environment = Environment.Prod.Us,
                 )
                 .test {
                     assertEquals(CreateAuthRequestResult.Update(authRequest), awaitItem())
@@ -231,6 +315,7 @@ class AuthRequestManagerTest {
                     accessCode = authRequestResponse.accessCode,
                     fingerprint = authRequestResponse.fingerprint,
                     authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returns pendingJson.asSuccess()
             coEvery {
@@ -238,6 +323,7 @@ class AuthRequestManagerTest {
                     requestId = authRequest.id,
                     accessCode = authRequestResponse.accessCode,
                     isSso = false,
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returns pendingJson.copy(requestApproved = true).asSuccess()
 
@@ -245,6 +331,7 @@ class AuthRequestManagerTest {
                 .createAuthRequestWithUpdates(
                     email = email,
                     authRequestType = AuthRequestType.OTHER_DEVICE,
+                    environment = Environment.Prod.Us,
                 )
                 .test {
                     assertEquals(CreateAuthRequestResult.Update(authRequest), awaitItem())
@@ -253,7 +340,7 @@ class AuthRequestManagerTest {
                     testScheduler.advanceTimeBy(delayTimeMillis = 60_000L)
                     testScheduler.runCurrent()
                     coVerify(exactly = 0) {
-                        newAuthRequestService.getAuthRequestUpdate(any(), any(), any())
+                        newAuthRequestService.getAuthRequestUpdate(any(), any(), any(), any())
                     }
                     expectNoEvents()
 
@@ -325,6 +412,7 @@ class AuthRequestManagerTest {
                     requestId = authRequest.id,
                     accessCode = authRequestResponse.accessCode,
                     isSso = true,
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returnsMany listOf(
                 authRequestResponseJson.asSuccess(),
@@ -335,6 +423,7 @@ class AuthRequestManagerTest {
                 .createAuthRequestWithUpdates(
                     email = email,
                     authRequestType = AuthRequestType.SSO_ADMIN_APPROVAL,
+                    environment = Environment.Prod.Us,
                 )
                 .test {
                     assertEquals(CreateAuthRequestResult.Update(authRequest), awaitItem())
@@ -397,6 +486,7 @@ class AuthRequestManagerTest {
                     accessCode = authRequestResponse.accessCode,
                     fingerprint = authRequestResponse.fingerprint,
                     authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returns authRequestResponseJson.asSuccess()
             coEvery {
@@ -404,6 +494,7 @@ class AuthRequestManagerTest {
                     requestId = authRequest.id,
                     accessCode = authRequestResponse.accessCode,
                     isSso = false,
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returns updatedAuthRequestResponseJson.asSuccess()
 
@@ -411,6 +502,7 @@ class AuthRequestManagerTest {
                 .createAuthRequestWithUpdates(
                     email = email,
                     authRequestType = AuthRequestType.OTHER_DEVICE,
+                    environment = Environment.Prod.Us,
                 )
                 .test {
                     assertEquals(CreateAuthRequestResult.Update(authRequest), awaitItem())
@@ -465,6 +557,7 @@ class AuthRequestManagerTest {
                     accessCode = authRequestResponse.accessCode,
                     fingerprint = authRequestResponse.fingerprint,
                     authRequestType = AuthRequestTypeJson.ADMIN_APPROVAL,
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returns authRequestResponseJson.asSuccess()
             coEvery {
@@ -472,6 +565,7 @@ class AuthRequestManagerTest {
                     requestId = authRequest.id,
                     accessCode = authRequestResponse.accessCode,
                     isSso = true,
+                    baseApiUrl = "https://api.bitwarden.com",
                 )
             } returns updatedAuthRequestResponseJson.asSuccess()
 
@@ -479,6 +573,7 @@ class AuthRequestManagerTest {
                 .createAuthRequestWithUpdates(
                     email = email,
                     authRequestType = AuthRequestType.SSO_ADMIN_APPROVAL,
+                    environment = Environment.Prod.Us,
                 )
                 .test {
                     assertEquals(CreateAuthRequestResult.Update(authRequest), awaitItem())
@@ -514,6 +609,7 @@ class AuthRequestManagerTest {
                 .createAuthRequestWithUpdates(
                     email = email,
                     authRequestType = AuthRequestType.OTHER_DEVICE,
+                    environment = Environment.Prod.Us,
                 )
                 .test {
                     assertEquals(CreateAuthRequestResult.Error(error = error), awaitItem())
@@ -1498,4 +1594,8 @@ private val AUTH_REQUEST_RESPONSE: AuthRequestResponse = AuthRequestResponse(
 private val PASSWORDLESS_REQUEST_DATA: PasswordlessRequestData = PasswordlessRequestData(
     loginRequestId = REQUEST_ID,
     userId = USER_ID,
+)
+
+private val STARTED_ENVIRONMENT = Environment.SelfHosted(
+    environmentUrlData = EnvironmentUrlDataJson(base = "https://started.example"),
 )

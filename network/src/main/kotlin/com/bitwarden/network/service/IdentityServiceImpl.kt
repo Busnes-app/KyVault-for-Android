@@ -89,9 +89,11 @@ internal class IdentityServiceImpl(
 
     override suspend fun prevalidateSso(
         organizationIdentifier: String,
+        baseIdentityUrl: String?,
     ): Result<PrevalidateSsoResponseJson> = unauthenticatedIdentityApi
         .prevalidateSso(
             organizationIdentifier = organizationIdentifier,
+            baseUrlTag = ExplicitBaseUrlTag(baseIdentityUrl),
         )
         .toResult()
         .recoverCatching { throwable ->
@@ -151,9 +153,10 @@ internal class IdentityServiceImpl(
 
     override suspend fun registerFinish(
         body: RegisterFinishRequestJson,
+        baseIdentityUrl: String?,
     ): Result<RegisterResponseJson> =
         unauthenticatedIdentityApi
-            .registerFinish(body)
+            .registerFinish(body = body, baseUrlTag = ExplicitBaseUrlTag(baseIdentityUrl))
             .toResult()
             .recoverCatching { throwable ->
                 val bitwardenError = throwable.toBitwardenError()

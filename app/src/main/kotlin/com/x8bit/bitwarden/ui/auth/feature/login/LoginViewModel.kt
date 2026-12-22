@@ -5,6 +5,7 @@ package com.x8bit.bitwarden.ui.auth.feature.login
 import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.baseWebVaultUrlOrNull
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.components.account.model.AccountSummary
@@ -18,6 +19,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.util.toUriOrNull
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.signin.getOrSaveSignInEnvironment
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toAccountSummaries
 import dagger.assisted.Assisted
@@ -40,7 +42,7 @@ private const val KEY_STATE = "state"
 class LoginViewModel @AssistedInject constructor(
     @Assisted route: AuthGraph.LoginRoute,
     savedStateHandle: SavedStateHandle,
-    private val environmentRepository: EnvironmentRepository,
+    environmentRepository: EnvironmentRepository,
     private val authRepository: AuthRepository,
     private val vaultRepository: VaultRepository,
 ) : BaseViewModel<LoginState, LoginEvent, LoginAction>(
@@ -49,7 +51,9 @@ class LoginViewModel @AssistedInject constructor(
         emailAddress = route.emailAddress,
         isLoginButtonEnabled = false,
         passwordInput = "",
-        environmentLabel = environmentRepository.environment.label,
+        environmentLabel = savedStateHandle
+            .getOrSaveSignInEnvironment { environmentRepository.environment }
+            .label,
         dialogState = LoginState.DialogState.Loading(BitwardenString.loading.asText()),
         accountSummaries = authRepository
             .userStateFlow
@@ -71,11 +75,21 @@ class LoginViewModel @AssistedInject constructor(
         fun create(route: AuthGraph.LoginRoute): LoginViewModel
     }
 
+    /**
+     * The server shown on this screen, used for every request made from it.
+     */
+    private val environment: Environment = savedStateHandle.getOrSaveSignInEnvironment {
+        environmentRepository.environment
+    }
+
     init {
         viewModelScope.launch {
             trySendAction(
                 LoginAction.Internal.ReceiveKnownDeviceResult(
-                    knownDeviceResult = authRepository.getIsKnownDevice(state.emailAddress),
+                    knownDeviceResult = authRepository.getIsKnownDevice(
+                        emailAddress = state.emailAddress,
+                        environment = environment,
+                    ),
                 ),
             )
         }
@@ -154,7 +168,7 @@ class LoginViewModel @AssistedInject constructor(
     private fun handleReceiveLoginResult(action: LoginAction.Internal.ReceiveLoginResult) {
         when (val loginResult = action.loginResult) {
             is LoginResult.EncryptionKeyMigrationRequired -> {
-                val vaultUrl = environmentRepository.environment.baseWebVaultUrlOrNull
+                val vaultUrl = environment.baseWebVaultUrlOrNull
 
                 mutableStateFlow.update {
                     it.copy(
@@ -265,6 +279,7 @@ class LoginViewModel @AssistedInject constructor(
             val result = authRepository.login(
                 email = state.emailAddress,
                 password = state.passwordInput,
+                environment = environment,
             )
             sendAction(
                 LoginAction.Internal.ReceiveLoginResult(

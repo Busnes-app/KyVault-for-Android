@@ -32,6 +32,7 @@ import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.datasource.disk.model.ServerConfig
 import com.bitwarden.data.datasource.disk.util.FakeConfigDiskSource
 import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.network.exception.MissingBaseUrlException
 import com.bitwarden.network.model.BitwardenError
 import com.bitwarden.network.model.ConfigResponseJson
 import com.bitwarden.network.model.toBitwardenError
@@ -155,6 +156,7 @@ import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -213,8 +215,11 @@ class AuthRepositoryTest {
         every { storeUserHasLoggedInValue(any()) } just runs
     }
     private val authSdkSource = mockk<AuthSdkSource> {
+        coEvery { prepareClient(userId = any(), environment = any()) } returns Unit.asSuccess()
         coEvery { getNewAuthRequest(email = EMAIL) } returns AUTH_REQUEST_RESPONSE.asSuccess()
-        coEvery { preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+        coEvery {
+            preLogin(email = EMAIL, environment = Environment.Prod.Us)
+        } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             hashPassword(
                 salt = EMAIL,
@@ -2312,10 +2317,16 @@ class AuthRepositoryTest {
     @Test
     fun `login when pre login fails should return Error with no message`() = runTest {
         val error = RuntimeException()
-        coEvery { authSdkSource.preLogin(email = EMAIL) } returns error.asFailure()
-        val result = repository.login(email = EMAIL, password = PASSWORD)
+        coEvery {
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+        } returns error.asFailure()
+        val result = repository.login(
+            email = EMAIL,
+            password = PASSWORD,
+            environment = Environment.Prod.Us,
+        )
         assertEquals(LoginResult.Error(error = error), result)
-        coVerify { authSdkSource.preLogin(email = EMAIL) }
+        coVerify { authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us) }
     }
 
     @Test
@@ -2324,7 +2335,7 @@ class AuthRepositoryTest {
             val salt = "salt@bitwarden.com"
             val kdf = Kdf.Argon2id(iterations = 3u, memory = 64u, parallelism = 4u)
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PasswordPreloginResponse(salt = salt, kdf = kdf).asSuccess()
             coEvery {
                 authSdkSource.hashPassword(
@@ -2347,10 +2358,10 @@ class AuthRepositoryTest {
                 )
             } returns RuntimeException().asFailure()
 
-            repository.login(email = EMAIL, password = PASSWORD)
+            repository.login(email = EMAIL, password = PASSWORD, environment = Environment.Prod.Us)
 
             coVerify(exactly = 1) {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
                 authSdkSource.hashPassword(
                     salt = salt,
                     password = PASSWORD,
@@ -2380,7 +2391,7 @@ class AuthRepositoryTest {
                 )
             } returns RuntimeException().asFailure()
 
-            repository.login(email = EMAIL, password = PASSWORD)
+            repository.login(email = EMAIL, password = PASSWORD, environment = Environment.Prod.Us)
 
             coVerify(exactly = 1) {
                 identityService.preLogin(email = EMAIL, baseIdentityUrl = BASE_IDENTITY_URL)
@@ -2391,7 +2402,9 @@ class AuthRepositoryTest {
                     purpose = HashPurpose.SERVER_AUTHORIZATION,
                 )
             }
-            coVerify(exactly = 0) { authSdkSource.preLogin(email = EMAIL) }
+            coVerify(exactly = 0) {
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+            }
         }
 
     @Suppress("MaxLineLength")
@@ -2404,13 +2417,19 @@ class AuthRepositoryTest {
                 identityService.preLogin(email = EMAIL, baseIdentityUrl = BASE_IDENTITY_URL)
             } returns error.asFailure()
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
 
             assertEquals(LoginResult.Error(error = error), result)
             coVerify(exactly = 1) {
                 identityService.preLogin(email = EMAIL, baseIdentityUrl = BASE_IDENTITY_URL)
             }
-            coVerify(exactly = 0) { authSdkSource.preLogin(email = EMAIL) }
+            coVerify(exactly = 0) {
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+            }
         }
 
     @Suppress("MaxLineLength")
@@ -2419,7 +2438,7 @@ class AuthRepositoryTest {
         runTest {
             val error = RuntimeException()
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -2433,10 +2452,14 @@ class AuthRepositoryTest {
                     deeplinkScheme = DEEPLINK_SCHEME,
                 )
             } returns error.asFailure()
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
             assertEquals(LoginResult.Error(error = error), result)
             coVerify(exactly = 1) {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
@@ -2456,7 +2479,7 @@ class AuthRepositoryTest {
         runTest {
             configDiskSource.serverConfig = SERVER_CONFIG_UNOFFICIAL
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -2470,9 +2493,15 @@ class AuthRepositoryTest {
                     deeplinkScheme = DEEPLINK_SCHEME,
                 )
             } returns RuntimeException().asFailure()
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
             assertEquals(LoginResult.UnofficialServerError, result)
-            coVerify(exactly = 1) { authSdkSource.preLogin(email = EMAIL) }
+            coVerify(exactly = 1) {
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+            }
         }
 
     @Suppress("MaxLineLength")
@@ -2480,7 +2509,7 @@ class AuthRepositoryTest {
     fun `login get token fails should return CertificateError when SSLHandshakeException is thrown`() =
         runTest {
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -2494,26 +2523,38 @@ class AuthRepositoryTest {
                     deeplinkScheme = DEEPLINK_SCHEME,
                 )
             } returns SSLHandshakeException("error").asFailure()
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
             assertEquals(LoginResult.CertificateError, result)
-            coVerify(exactly = 1) { authSdkSource.preLogin(email = EMAIL) }
+            coVerify(exactly = 1) {
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+            }
         }
 
     @Test
     fun `prelogin fails should return CertificateError when SSLHandshakeException is thrown`() =
         runTest {
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns SSLHandshakeException("error").asFailure()
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
             assertEquals(LoginResult.CertificateError, result)
-            coVerify(exactly = 1) { authSdkSource.preLogin(email = EMAIL) }
+            coVerify(exactly = 1) {
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+            }
         }
 
     @Test
     fun `login get token returns Invalid should return Error with correct message`() = runTest {
         coEvery {
-            authSdkSource.preLogin(email = EMAIL)
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
         } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.getToken(
@@ -2534,10 +2575,14 @@ class AuthRepositoryTest {
             )
             .asSuccess()
 
-        val result = repository.login(email = EMAIL, password = PASSWORD)
+        val result = repository.login(
+            email = EMAIL,
+            password = PASSWORD,
+            environment = Environment.Prod.Us,
+        )
         assertEquals(LoginResult.Error(errorMessage = "mock_error_message", error = null), result)
         coVerify(exactly = 1) {
-            authSdkSource.preLogin(email = EMAIL)
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             identityService.getToken(
                 baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
@@ -2556,7 +2601,7 @@ class AuthRepositoryTest {
     fun `login get token should return InvalidType NewDeviceVerification when message is new device verification needed`() =
         runTest {
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -2577,7 +2622,11 @@ class AuthRepositoryTest {
                 )
                 .asSuccess()
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
             assertEquals(
                 LoginResult.NewDeviceVerification(errorMessage = "new device verification required"),
                 result,
@@ -2590,7 +2639,7 @@ class AuthRepositoryTest {
         runTest {
             val successResponse = GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -2625,14 +2674,18 @@ class AuthRepositoryTest {
                     passwordPassesPolicy = true,
                 )
             } returns SINGLE_USER_STATE_1
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertAccountCryptographicState(
                 userId = USER_ID_1,
                 accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE_V2,
             )
             coVerify(exactly = 1) {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
@@ -2685,7 +2738,11 @@ class AuthRepositoryTest {
                 GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.asSuccess()
             }
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
 
             assertEquals(LoginResult.Success, result)
             assertEquals(
@@ -2737,10 +2794,11 @@ class AuthRepositoryTest {
 
         assertEquals(
             LoginResult.TwoFactorRequired,
-            repository.login(email = EMAIL, password = PASSWORD),
+            repository.login(email = EMAIL, password = PASSWORD, environment = Environment.Prod.Us),
         )
         fakeEnvironmentRepository.environment = Environment.Prod.Eu
 
+        assertEquals(Environment.Prod.Us, repository.pendingLoginEnvironment)
         assertEquals(ResendEmailResult.Success, repository.resendVerificationCodeEmail())
         assertEquals(
             LoginResult.Success,
@@ -2756,6 +2814,207 @@ class AuthRepositoryTest {
             fakeAuthDiskSource.userState?.activeAccount?.settings?.environmentUrlData,
         )
     }
+
+    @Test
+    fun `SSO steps use the server the login started on when another server is selected`() =
+        runTest {
+            fakeEnvironmentRepository.environment = Environment.Prod.Eu
+            coEvery {
+                organizationService.getVerifiedOrganizationDomainSsoDetails(
+                    email = EMAIL,
+                    baseApiUrl = "https://api.bitwarden.com",
+                )
+            } returns VerifiedOrganizationDomainSsoDetailsResponse(emptyList()).asSuccess()
+            coEvery {
+                identityService.prevalidateSso(
+                    organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    baseIdentityUrl = BASE_IDENTITY_URL,
+                )
+            } returns PrevalidateSsoResponseJson.Success(token = "token").asSuccess()
+            coEvery {
+                identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
+                    email = EMAIL,
+                    authModel = IdentityTokenAuthModel.SingleSignOn(
+                        ssoCode = SSO_CODE,
+                        ssoCodeVerifier = SSO_CODE_VERIFIER,
+                        ssoRedirectUri = SSO_REDIRECT_URI,
+                    ),
+                    uniqueAppId = UNIQUE_APP_ID,
+                    deeplinkScheme = DEEPLINK_SCHEME,
+                )
+            } returns GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.asSuccess()
+            coEvery { vaultRepository.syncIfNecessary() } just runs
+            every {
+                GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.toUserState(
+                    previousUserState = null,
+                    environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,
+                    passwordPassesPolicy = true,
+                )
+            } returns SINGLE_USER_STATE_1
+
+            assertEquals(
+                VerifiedOrganizationDomainSsoDetailsResult.Success(emptyList()),
+                repository.getVerifiedOrganizationDomainSsoDetails(
+                    email = EMAIL,
+                    environment = Environment.Prod.Us,
+                ),
+            )
+            assertEquals(
+                PrevalidateSsoResult.Success(token = "token"),
+                repository.prevalidateSso(
+                    organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    environment = Environment.Prod.Us,
+                ),
+            )
+            assertEquals(
+                LoginResult.Success,
+                repository.login(
+                    email = EMAIL,
+                    ssoCode = SSO_CODE,
+                    ssoCodeVerifier = SSO_CODE_VERIFIER,
+                    ssoRedirectUri = SSO_REDIRECT_URI,
+                    organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    environment = Environment.Prod.Us,
+                ),
+            )
+            assertEquals(
+                EnvironmentUrlDataJson.DEFAULT_US,
+                fakeAuthDiskSource.userState?.activeAccount?.settings?.environmentUrlData,
+            )
+        }
+
+    @Test
+    fun `login with device uses the server it started on when another server is selected`() =
+        runTest {
+            fakeEnvironmentRepository.environment = Environment.Prod.Eu
+            coEvery {
+                identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
+                    email = EMAIL,
+                    authModel = IdentityTokenAuthModel.AuthRequest(
+                        username = EMAIL,
+                        authRequestId = DEVICE_REQUEST_ID,
+                        accessCode = DEVICE_ACCESS_CODE,
+                    ),
+                    uniqueAppId = UNIQUE_APP_ID,
+                    deeplinkScheme = DEEPLINK_SCHEME,
+                )
+            } returns GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.asSuccess()
+            coEvery {
+                vaultRepository.unlockVault(
+                    accountCryptographicState = any(),
+                    userId = USER_ID_1,
+                    email = EMAIL,
+                    kdf = any(),
+                    initUserCryptoMethod = any(),
+                    organizationKeys = null,
+                )
+            } returns VaultUnlockResult.Success
+            coEvery { vaultRepository.syncIfNecessary() } just runs
+            every {
+                GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.toUserState(
+                    previousUserState = null,
+                    environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,
+                    passwordPassesPolicy = true,
+                )
+            } returns SINGLE_USER_STATE_1
+
+            val result = repository.login(
+                email = EMAIL,
+                requestId = DEVICE_REQUEST_ID,
+                accessCode = DEVICE_ACCESS_CODE,
+                asymmetricalKey = DEVICE_ASYMMETRICAL_KEY,
+                requestPrivateKey = DEVICE_REQUEST_PRIVATE_KEY,
+                masterPasswordHash = PASSWORD_HASH,
+                environment = Environment.Prod.Us,
+            )
+
+            assertEquals(LoginResult.Success, result)
+            assertEquals(
+                EnvironmentUrlDataJson.DEFAULT_US,
+                fakeAuthDiskSource.userState?.activeAccount?.settings?.environmentUrlData,
+            )
+        }
+
+    @Test
+    fun `login with SDK pre-login stays on the server it started on`() = runTest {
+        setupPasswordLoginSuccess()
+        every { featureFlagManager.getFeatureFlag(FlagKey.SdkPreLogin) } returns true
+        coEvery {
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+        } coAnswers {
+            fakeEnvironmentRepository.environment = Environment.Prod.Eu
+            PRE_LOGIN_SDK_SUCCESS.asSuccess()
+        }
+
+        val result = repository.login(
+            email = EMAIL,
+            password = PASSWORD,
+            environment = Environment.Prod.Us,
+        )
+
+        assertEquals(LoginResult.Success, result)
+        coVerifyOrder {
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+            // The SDK client must know the server before the account is stored.
+            authSdkSource.prepareClient(userId = USER_ID_1, environment = Environment.Prod.Us)
+            vaultRepository.unlockVault(
+                accountCryptographicState = any(),
+                userId = USER_ID_1,
+                email = EMAIL,
+                kdf = any(),
+                initUserCryptoMethod = any(),
+                organizationKeys = null,
+            )
+        }
+        assertEquals(
+            EnvironmentUrlDataJson.DEFAULT_US,
+            fakeAuthDiskSource.userState?.activeAccount?.settings?.environmentUrlData,
+        )
+    }
+
+    @Test
+    fun `login with SDK pre-login and missing server URLs should return a server error`() =
+        runTest {
+            val error = MissingBaseUrlException()
+            val environment = Environment.SelfHosted(
+                environmentUrlData = EnvironmentUrlDataJson(base = ""),
+            )
+            every { featureFlagManager.getFeatureFlag(FlagKey.SdkPreLogin) } returns true
+            coEvery {
+                authSdkSource.preLogin(email = EMAIL, environment = environment)
+            } returns error.asFailure()
+
+            assertEquals(
+                LoginResult.Error(
+                    errorMessage = "Enter a Server URL, or fill in all custom service URLs " +
+                        "(Web Vault, API, Identity, and Icons).",
+                    error = error,
+                ),
+                repository.login(email = EMAIL, password = PASSWORD, environment = environment),
+            )
+        }
+
+    @Test
+    fun `login should fail without storing the account when the SDK client cannot be prepared`() =
+        runTest {
+            val error = MissingBaseUrlException()
+            setupPasswordLoginSuccess()
+            coEvery {
+                authSdkSource.prepareClient(userId = USER_ID_1, environment = Environment.Prod.Us)
+            } returns error.asFailure()
+
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
+
+            assertEquals(error, (result as LoginResult.Error).error)
+            assertNull(fakeAuthDiskSource.userState)
+            fakeAuthDiskSource.assertAccountTokens(userId = USER_ID_1, accountTokens = null)
+        }
 
     @Test
     fun `new device code resend stays on the server the login started on`() = runTest {
@@ -2785,7 +3044,7 @@ class AuthRepositoryTest {
             )
         } returns VerificationOtpResponseJson.Success.asSuccess()
 
-        repository.login(email = EMAIL, password = PASSWORD)
+        repository.login(email = EMAIL, password = PASSWORD, environment = Environment.Prod.Us)
         fakeEnvironmentRepository.environment = Environment.Prod.Eu
 
         assertEquals(ResendEmailResult.Success, repository.resendNewDeviceOtp())
@@ -2796,7 +3055,11 @@ class AuthRepositoryTest {
         runTest {
             setupPasswordLoginSuccess()
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
 
             assertEquals(LoginResult.Success, result)
             verify(exactly = 1) {
@@ -2808,7 +3071,7 @@ class AuthRepositoryTest {
     fun `login for the first account should update the user's KDF after saving it`() =
         runTest {
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -2851,7 +3114,11 @@ class AuthRepositoryTest {
                 UpdateKdfMinimumsResult.Success
             }
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
 
             assertEquals(LoginResult.Success, result)
             // The logging in user must already be saved as the active user when the KDF is
@@ -2866,7 +3133,7 @@ class AuthRepositoryTest {
     fun `login get token succeeds when the KDF update fails should still return Success`() =
         runTest {
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -2905,7 +3172,11 @@ class AuthRepositoryTest {
                 kdfManager.updateKdfToMinimumsIfNeeded(userId = USER_ID_1, password = PASSWORD)
             } returns UpdateKdfMinimumsResult.Error(error = Throwable("Fail"))
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
 
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertUserState(userState = SINGLE_USER_STATE_1)
@@ -2921,7 +3192,7 @@ class AuthRepositoryTest {
             fakeAuthDiskSource.userState = SINGLE_USER_STATE_2
             repository.hasPendingAccountAddition = true
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -2968,7 +3239,11 @@ class AuthRepositoryTest {
                 UpdateKdfMinimumsResult.Success
             }
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
 
             assertEquals(LoginResult.Success, result)
             // The previously active user is still active on disk while the new user's vault is
@@ -3010,7 +3285,7 @@ class AuthRepositoryTest {
                 )
             } returns false
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -3046,7 +3321,11 @@ class AuthRepositoryTest {
                 )
             } returns weakPasswordUserState
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
 
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertUserState(weakPasswordUserState)
@@ -3072,7 +3351,7 @@ class AuthRepositoryTest {
                 )
             } returns true
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -3108,7 +3387,11 @@ class AuthRepositoryTest {
                 )
             } returns SINGLE_USER_STATE_1
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
 
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertUserState(SINGLE_USER_STATE_1)
@@ -3125,7 +3408,7 @@ class AuthRepositoryTest {
     fun `login get token succeeds without master password policy options should not check the password against any policy`() =
         runTest {
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -3161,7 +3444,11 @@ class AuthRepositoryTest {
                 )
             } returns SINGLE_USER_STATE_1
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
 
             assertEquals(LoginResult.Success, result)
             verify(exactly = 0) {
@@ -3207,6 +3494,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.Success, result)
@@ -3230,7 +3518,7 @@ class AuthRepositoryTest {
                 privateKey = "mockWrappedPrivateKey-1",
             )
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -3265,14 +3553,18 @@ class AuthRepositoryTest {
                     passwordPassesPolicy = true,
                 )
             } returns SINGLE_USER_STATE_1
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertAccountCryptographicState(
                 userId = USER_ID_1,
                 accountCryptographicState = accountCryptographicState,
             )
             coVerify(exactly = 1) {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
@@ -3311,7 +3603,7 @@ class AuthRepositoryTest {
             val expectedErrorMessage = "crypto key failure"
 
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -3350,7 +3642,11 @@ class AuthRepositoryTest {
                     passwordPassesPolicy = true,
                 )
             } returns SINGLE_USER_STATE_1
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
             assertEquals(
                 LoginResult.Error(errorMessage = expectedErrorMessage, error = error),
                 result,
@@ -3364,7 +3660,7 @@ class AuthRepositoryTest {
                 passwordHash = null,
             )
             coVerify(exactly = 1) {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
@@ -3413,7 +3709,7 @@ class AuthRepositoryTest {
                 ),
             )
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -3438,10 +3734,11 @@ class AuthRepositoryTest {
             val result = repository.login(
                 email = EMAIL,
                 password = PASSWORD,
+                environment = Environment.Prod.Us,
             )
             assertEquals(LoginResult.Success, result)
             coVerify(exactly = 1) {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
@@ -3483,7 +3780,7 @@ class AuthRepositoryTest {
             // Set up login for User 1
             val successResponse = GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -3531,7 +3828,11 @@ class AuthRepositoryTest {
                 )
             } returns MULTI_USER_STATE
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
 
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertAccountCryptographicState(
@@ -3539,7 +3840,7 @@ class AuthRepositoryTest {
                 accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE_V2,
             )
             coVerify(exactly = 1) {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
@@ -3575,7 +3876,9 @@ class AuthRepositoryTest {
 
     @Test
     fun `login get token returns two factor request should return TwoFactorRequired`() = runTest {
-        coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+        coEvery {
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+        } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.getToken(
                 baseIdentityUrl = BASE_IDENTITY_URL,
@@ -3594,7 +3897,11 @@ class AuthRepositoryTest {
                 twoFactorProviders = null,
             )
             .asSuccess()
-        val result = repository.login(email = EMAIL, password = PASSWORD)
+        val result = repository.login(
+            email = EMAIL,
+            password = PASSWORD,
+            environment = Environment.Prod.Us,
+        )
         assertEquals(LoginResult.TwoFactorRequired, result)
         assertEquals(
             repository.twoFactorResponse,
@@ -3605,7 +3912,7 @@ class AuthRepositoryTest {
             ),
         )
         coVerify(exactly = 1) {
-            authSdkSource.preLogin(email = EMAIL)
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             identityService.getToken(
                 baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
@@ -3623,7 +3930,9 @@ class AuthRepositoryTest {
     fun `login two factor with remember saves two factor auth token`() = runTest {
         // Attempt a normal login with a two factor error first, so that the auth
         // data will be cached.
-        coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+        coEvery {
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+        } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.getToken(
                 baseIdentityUrl = BASE_IDENTITY_URL,
@@ -3642,10 +3951,14 @@ class AuthRepositoryTest {
                 twoFactorProviders = null,
             )
             .asSuccess()
-        val firstResult = repository.login(email = EMAIL, password = PASSWORD)
+        val firstResult = repository.login(
+            email = EMAIL,
+            password = PASSWORD,
+            environment = Environment.Prod.Us,
+        )
         assertEquals(LoginResult.TwoFactorRequired, firstResult)
         coVerify(exactly = 1) {
-            authSdkSource.preLogin(email = EMAIL)
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             identityService.getToken(
                 baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
@@ -3724,7 +4037,9 @@ class AuthRepositoryTest {
             )
             // Attempt a normal login with a two factor error first, so that the auth
             // data will be cached.
-            coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+            coEvery {
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+            } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
@@ -3741,11 +4056,12 @@ class AuthRepositoryTest {
             val firstResult = repository.login(
                 email = EMAIL,
                 password = PASSWORD,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.TwoFactorRequired, firstResult)
             coVerify(exactly = 1) {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
@@ -3825,7 +4141,7 @@ class AuthRepositoryTest {
         )
         val successResponse = GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS
         coEvery {
-            authSdkSource.preLogin(email = EMAIL)
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
         } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.getToken(
@@ -3861,14 +4177,18 @@ class AuthRepositoryTest {
                 passwordPassesPolicy = true,
             )
         } returns SINGLE_USER_STATE_1
-        val result = repository.login(email = EMAIL, password = PASSWORD)
+        val result = repository.login(
+            email = EMAIL,
+            password = PASSWORD,
+            environment = Environment.Prod.Us,
+        )
         assertEquals(LoginResult.Success, result)
         fakeAuthDiskSource.assertAccountCryptographicState(
             userId = USER_ID_1,
             accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE_V2,
         )
         coVerify(exactly = 1) {
-            authSdkSource.preLogin(email = EMAIL)
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             identityService.getToken(
                 baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
@@ -3919,7 +4239,9 @@ class AuthRepositoryTest {
     @Suppress("MaxLineLength")
     fun `login get token returns invalid request should return EncryptionKeyMigrationRequired`() =
         runTest {
-            coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+            coEvery {
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+            } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
@@ -3940,10 +4262,14 @@ class AuthRepositoryTest {
                 )
                 .asSuccess()
 
-            val result = repository.login(email = EMAIL, password = PASSWORD)
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
             assertEquals(LoginResult.EncryptionKeyMigrationRequired, result)
             coVerify(exactly = 1) {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
@@ -3980,6 +4306,7 @@ class AuthRepositoryTest {
             asymmetricalKey = DEVICE_ASYMMETRICAL_KEY,
             requestPrivateKey = DEVICE_REQUEST_PRIVATE_KEY,
             masterPasswordHash = PASSWORD_HASH,
+            environment = Environment.Prod.Us,
         )
         assertEquals(LoginResult.Error(error = error), result)
         coVerify {
@@ -4027,6 +4354,7 @@ class AuthRepositoryTest {
                 asymmetricalKey = DEVICE_ASYMMETRICAL_KEY,
                 requestPrivateKey = DEVICE_REQUEST_PRIVATE_KEY,
                 masterPasswordHash = PASSWORD_HASH,
+                environment = Environment.Prod.Us,
             )
             assertEquals(
                 LoginResult.Error(errorMessage = "mock_error_message", error = null),
@@ -4096,6 +4424,7 @@ class AuthRepositoryTest {
                 asymmetricalKey = DEVICE_ASYMMETRICAL_KEY,
                 requestPrivateKey = DEVICE_REQUEST_PRIVATE_KEY,
                 masterPasswordHash = PASSWORD_HASH,
+                environment = Environment.Prod.Us,
             )
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertAccountCryptographicState(
@@ -4187,6 +4516,7 @@ class AuthRepositoryTest {
                 asymmetricalKey = DEVICE_ASYMMETRICAL_KEY,
                 requestPrivateKey = DEVICE_REQUEST_PRIVATE_KEY,
                 masterPasswordHash = PASSWORD_HASH,
+                environment = Environment.Prod.Us,
             )
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertAccountCryptographicState(
@@ -4257,6 +4587,7 @@ class AuthRepositoryTest {
                 asymmetricalKey = DEVICE_ASYMMETRICAL_KEY,
                 requestPrivateKey = DEVICE_REQUEST_PRIVATE_KEY,
                 masterPasswordHash = PASSWORD_HASH,
+                environment = Environment.Prod.Us,
             )
             assertEquals(LoginResult.TwoFactorRequired, result)
             assertEquals(
@@ -4312,6 +4643,7 @@ class AuthRepositoryTest {
             asymmetricalKey = DEVICE_ASYMMETRICAL_KEY,
             requestPrivateKey = DEVICE_REQUEST_PRIVATE_KEY,
             masterPasswordHash = PASSWORD_HASH,
+            environment = Environment.Prod.Us,
         )
         assertEquals(LoginResult.TwoFactorRequired, firstResult)
         coVerify {
@@ -4409,6 +4741,7 @@ class AuthRepositoryTest {
             ssoCodeVerifier = SSO_CODE_VERIFIER,
             ssoRedirectUri = SSO_REDIRECT_URI,
             organizationIdentifier = ORGANIZATION_IDENTIFIER,
+            environment = Environment.Prod.Us,
         )
         assertEquals(LoginResult.Error(error = error), result)
         coVerify {
@@ -4454,6 +4787,7 @@ class AuthRepositoryTest {
             ssoCodeVerifier = SSO_CODE_VERIFIER,
             ssoRedirectUri = SSO_REDIRECT_URI,
             organizationIdentifier = ORGANIZATION_IDENTIFIER,
+            environment = Environment.Prod.Us,
         )
         assertEquals(LoginResult.Error(errorMessage = "mock_error_message", error = null), result)
         coVerify {
@@ -4503,6 +4837,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertAccountCryptographicState(
@@ -4572,6 +4907,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertAccountCryptographicState(
@@ -4654,6 +4990,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.Error(error = error), result)
@@ -4743,6 +5080,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.Success, result)
@@ -4840,6 +5178,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.Success, result)
@@ -4921,7 +5260,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
-                    baseApiUrl = any(),
+                    environment = Environment.Prod.Us,
                 )
             } returns error.asFailure()
             every {
@@ -4938,6 +5277,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.ConfirmKeyConnectorDomain(keyConnectorUrl), result)
@@ -4973,7 +5313,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
-                    baseApiUrl = any(),
+                    environment = Environment.Prod.Us,
                 )
             }
         }
@@ -5027,7 +5367,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
-                    baseApiUrl = any(),
+                    environment = Environment.Prod.Us,
                 )
             } returns keyConnectorResult.asSuccess()
             coEvery {
@@ -5057,6 +5397,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.ConfirmKeyConnectorDomain(keyConnectorUrl), result)
@@ -5092,7 +5433,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
-                    baseApiUrl = any(),
+                    environment = Environment.Prod.Us,
                 )
                 vaultRepository.unlockVault(
                     accountCryptographicState = keyConnectorResult.accountCryptographicState,
@@ -5157,6 +5498,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
             assertEquals(LoginResult.ConfirmKeyConnectorDomain(keyConnectorUrl), result)
         }
@@ -5221,7 +5563,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
-                    baseApiUrl = any(),
+                    environment = Environment.Prod.Us,
                 )
             } returns keyConnectorResult.asSuccess()
 
@@ -5245,6 +5587,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
             assertEquals(LoginResult.ConfirmKeyConnectorDomain(keyConnectorUrl), loginResult)
 
@@ -5326,6 +5669,7 @@ class AuthRepositoryTest {
                 asymmetricalKey = DEVICE_ASYMMETRICAL_KEY,
                 requestPrivateKey = DEVICE_REQUEST_PRIVATE_KEY,
                 masterPasswordHash = null,
+                environment = Environment.Prod.Us,
             )
             assertEquals(LoginResult.Success, result)
             fakeAuthDiskSource.assertAccountCryptographicState(
@@ -5404,6 +5748,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.Success, result)
@@ -5492,6 +5837,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.Success, result)
@@ -5596,6 +5942,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.Success, result)
@@ -5673,6 +6020,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(LoginResult.Success, result)
@@ -5731,6 +6079,7 @@ class AuthRepositoryTest {
                 ssoCodeVerifier = SSO_CODE_VERIFIER,
                 ssoRedirectUri = SSO_REDIRECT_URI,
                 organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                environment = Environment.Prod.Us,
             )
             assertEquals(LoginResult.TwoFactorRequired, result)
             assertEquals(
@@ -5786,6 +6135,7 @@ class AuthRepositoryTest {
             ssoCodeVerifier = SSO_CODE_VERIFIER,
             ssoRedirectUri = SSO_REDIRECT_URI,
             organizationIdentifier = ORGANIZATION_IDENTIFIER,
+            environment = Environment.Prod.Us,
         )
         assertEquals(LoginResult.TwoFactorRequired, firstResult)
         coVerify {
@@ -5882,6 +6232,7 @@ class AuthRepositoryTest {
             ssoCodeVerifier = SSO_CODE_VERIFIER,
             ssoRedirectUri = SSO_REDIRECT_URI,
             organizationIdentifier = ORGANIZATION_IDENTIFIER,
+            environment = Environment.Prod.Us,
         )
         assertEquals(LoginResult.Success, result)
         fakeAuthDiskSource.storeAccountCryptographicState(
@@ -5924,6 +6275,7 @@ class AuthRepositoryTest {
                 emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
                 shouldCheckDataBreaches = true,
                 isMasterPasswordStrong = true,
+                environment = Environment.Prod.Us,
             )
             assertEquals(RegisterResult.DataBreachFound, result)
         }
@@ -5942,6 +6294,7 @@ class AuthRepositoryTest {
                 emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
                 shouldCheckDataBreaches = true,
                 isMasterPasswordStrong = false,
+                environment = Environment.Prod.Us,
             )
             assertEquals(RegisterResult.DataBreachAndWeakPassword, result)
         }
@@ -5960,6 +6313,7 @@ class AuthRepositoryTest {
                 emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
                 shouldCheckDataBreaches = true,
                 isMasterPasswordStrong = false,
+                environment = Environment.Prod.Us,
             )
             assertEquals(RegisterResult.WeakPassword, result)
         }
@@ -5973,6 +6327,7 @@ class AuthRepositoryTest {
                 masterPassword = PASSWORD,
                 masterPasswordHint = null,
                 emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
+                environment = Environment.Prod.Us,
             )
         } returns mockk<UserMasterPasswordRegistrationResponse>().asSuccess()
 
@@ -5983,6 +6338,7 @@ class AuthRepositoryTest {
             emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
             shouldCheckDataBreaches = false,
             isMasterPasswordStrong = true,
+            environment = Environment.Prod.Us,
         )
 
         assertEquals(RegisterResult.Success, result)
@@ -5993,6 +6349,7 @@ class AuthRepositoryTest {
                 masterPassword = PASSWORD,
                 masterPasswordHint = null,
                 emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
+                environment = Environment.Prod.Us,
             )
         }
     }
@@ -6000,7 +6357,9 @@ class AuthRepositoryTest {
     @Test
     fun `register with email token Success should return Success with v1 encryption`() = runTest {
         every { featureFlagManager.getFeatureFlag(FlagKey.V2EncryptionPassword) } returns false
-        coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+        coEvery {
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+        } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.registerFinish(
                 body = RegisterFinishRequestJson(
@@ -6021,6 +6380,7 @@ class AuthRepositoryTest {
                     masterPasswordAuthenticationHash = PASSWORD_HASH,
                     masterKeyWrappedUserKey = ENCRYPTED_USER_KEY,
                 ),
+                baseIdentityUrl = BASE_IDENTITY_URL,
             )
         } returns RegisterResponseJson.Success.asSuccess()
 
@@ -6031,6 +6391,7 @@ class AuthRepositoryTest {
             emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
             shouldCheckDataBreaches = false,
             isMasterPasswordStrong = true,
+            environment = Environment.Prod.Us,
         )
         assertEquals(RegisterResult.Success, result)
     }
@@ -6045,6 +6406,7 @@ class AuthRepositoryTest {
                 masterPassword = PASSWORD,
                 masterPasswordHint = null,
                 emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
+                environment = Environment.Prod.Us,
             )
         } returns mockk<UserMasterPasswordRegistrationResponse>().asSuccess()
 
@@ -6055,6 +6417,7 @@ class AuthRepositoryTest {
             emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
             shouldCheckDataBreaches = false,
             isMasterPasswordStrong = true,
+            environment = Environment.Prod.Us,
         )
 
         assertEquals(RegisterResult.Success, result)
@@ -6065,6 +6428,7 @@ class AuthRepositoryTest {
                 masterPassword = PASSWORD,
                 masterPasswordHint = null,
                 emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
+                environment = Environment.Prod.Us,
             )
         }
     }
@@ -6100,7 +6464,7 @@ class AuthRepositoryTest {
             masterKeyWrappedUserKey = ENCRYPTED_USER_KEY,
         )
         coEvery {
-            identityService.registerFinish(body = request)
+            identityService.registerFinish(body = request, baseIdentityUrl = BASE_IDENTITY_URL)
         } returns RegisterResponseJson.Success.asSuccess()
 
         val result = repository.register(
@@ -6110,10 +6474,13 @@ class AuthRepositoryTest {
             emailVerificationToken = EMAIL_VERIFICATION_TOKEN,
             shouldCheckDataBreaches = false,
             isMasterPasswordStrong = true,
+            environment = Environment.Prod.Us,
         )
 
         assertEquals(RegisterResult.Success, result)
-        coVerify(exactly = 1) { identityService.registerFinish(body = request) }
+        coVerify(exactly = 1) {
+            identityService.registerFinish(body = request, baseIdentityUrl = BASE_IDENTITY_URL)
+        }
     }
 
     @Test
@@ -7341,7 +7708,10 @@ class AuthRepositoryTest {
     fun `getVerifiedOrganizationDomainSsoDetails Success should return Success`() = runTest {
         val email = "test@gmail.com"
         coEvery {
-            organizationService.getVerifiedOrganizationDomainSsoDetails(email)
+            organizationService.getVerifiedOrganizationDomainSsoDetails(
+                email,
+                baseApiUrl = "https://api.bitwarden.com",
+            )
         } returns VerifiedOrganizationDomainSsoDetailsResponse(
             verifiedOrganizationDomainSsoDetails = listOf(
                 VerifiedOrganizationDomainSsoDetailsResponse.VerifiedOrganizationDomainSsoDetail(
@@ -7351,7 +7721,10 @@ class AuthRepositoryTest {
                 ),
             ),
         ).asSuccess()
-        val result = repository.getVerifiedOrganizationDomainSsoDetails(email)
+        val result = repository.getVerifiedOrganizationDomainSsoDetails(
+            email,
+            environment = Environment.Prod.Us,
+        )
         assertEquals(
             VerifiedOrganizationDomainSsoDetailsResult.Success(
                 verifiedOrganizationDomainSsoDetails = listOf(
@@ -7372,9 +7745,15 @@ class AuthRepositoryTest {
         val email = "test@gmail.com"
         val throwable = Throwable("Fail!")
         coEvery {
-            organizationService.getVerifiedOrganizationDomainSsoDetails(email)
+            organizationService.getVerifiedOrganizationDomainSsoDetails(
+                email,
+                baseApiUrl = "https://api.bitwarden.com",
+            )
         } returns throwable.asFailure()
-        val result = repository.getVerifiedOrganizationDomainSsoDetails(email)
+        val result = repository.getVerifiedOrganizationDomainSsoDetails(
+            email,
+            environment = Environment.Prod.Us,
+        )
         assertEquals(VerifiedOrganizationDomainSsoDetailsResult.Failure(error = throwable), result)
     }
 
@@ -7383,9 +7762,9 @@ class AuthRepositoryTest {
         val organizationId = "organizationid"
         val throwable = Throwable()
         coEvery {
-            identityService.prevalidateSso(organizationId)
+            identityService.prevalidateSso(organizationId, baseIdentityUrl = BASE_IDENTITY_URL)
         } returns throwable.asFailure()
-        val result = repository.prevalidateSso(organizationId)
+        val result = repository.prevalidateSso(organizationId, environment = Environment.Prod.Us)
         assertEquals(PrevalidateSsoResult.Failure(error = throwable), result)
     }
 
@@ -7393,9 +7772,9 @@ class AuthRepositoryTest {
     fun `prevalidateSso Failure response should return Failure with message`() = runTest {
         val organizationId = "organizationid"
         coEvery {
-            identityService.prevalidateSso(organizationId)
+            identityService.prevalidateSso(organizationId, baseIdentityUrl = BASE_IDENTITY_URL)
         } returns PrevalidateSsoResponseJson.Error(message = "Fail").asSuccess()
-        val result = repository.prevalidateSso(organizationId)
+        val result = repository.prevalidateSso(organizationId, environment = Environment.Prod.Us)
         assertEquals(PrevalidateSsoResult.Failure(message = "Fail", error = null), result)
     }
 
@@ -7403,9 +7782,9 @@ class AuthRepositoryTest {
     fun `prevalidateSso Success with a blank token should return Failure`() = runTest {
         val organizationId = "organizationid"
         coEvery {
-            identityService.prevalidateSso(organizationId)
+            identityService.prevalidateSso(organizationId, baseIdentityUrl = BASE_IDENTITY_URL)
         } returns PrevalidateSsoResponseJson.Success(token = "").asSuccess()
-        val result = repository.prevalidateSso(organizationId)
+        val result = repository.prevalidateSso(organizationId, environment = Environment.Prod.Us)
         assertEquals(
             PrevalidateSsoResult.Failure(error = MissingPropertyException("Token")),
             result,
@@ -7416,9 +7795,9 @@ class AuthRepositoryTest {
     fun `prevalidateSso Success with a valid token should return Success`() = runTest {
         val organizationId = "organizationid"
         coEvery {
-            identityService.prevalidateSso(organizationId)
+            identityService.prevalidateSso(organizationId, baseIdentityUrl = BASE_IDENTITY_URL)
         } returns PrevalidateSsoResponseJson.Success(token = "token").asSuccess()
-        val result = repository.prevalidateSso(organizationId)
+        val result = repository.prevalidateSso(organizationId, environment = Environment.Prod.Us)
         assertEquals(PrevalidateSsoResult.Success(token = "token"), result)
     }
 
@@ -7490,7 +7869,9 @@ class AuthRepositoryTest {
     fun `resendVerificationCodeEmail uses cached request data to make api call`() = runTest {
         // Attempt a normal login with a two factor error first, so that the necessary
         // data will be cached.
-        coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+        coEvery {
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+        } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.getToken(
                 baseIdentityUrl = BASE_IDENTITY_URL,
@@ -7509,10 +7890,14 @@ class AuthRepositoryTest {
                 twoFactorProviders = null,
             )
             .asSuccess()
-        val firstResult = repository.login(email = EMAIL, password = PASSWORD)
+        val firstResult = repository.login(
+            email = EMAIL,
+            password = PASSWORD,
+            environment = Environment.Prod.Us,
+        )
         assertEquals(LoginResult.TwoFactorRequired, firstResult)
         coVerify(exactly = 1) {
-            authSdkSource.preLogin(email = EMAIL)
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             identityService.getToken(
                 baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
@@ -7556,7 +7941,7 @@ class AuthRepositoryTest {
             // Attempt a normal login with a two factor error first, so that the necessary
             // data will be cached.
             coEvery {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
@@ -7576,10 +7961,14 @@ class AuthRepositoryTest {
                     twoFactorProviders = null,
                 )
                 .asSuccess()
-            val firstResult = repository.login(email = EMAIL, password = PASSWORD)
+            val firstResult = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
             assertEquals(LoginResult.TwoFactorRequired, firstResult)
             coVerify(exactly = 1) {
-                authSdkSource.preLogin(email = EMAIL)
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
                 identityService.getToken(
                     baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
@@ -7758,13 +8147,21 @@ class AuthRepositoryTest {
     fun `getIsKnownDevice should return failure when service returns failure`() = runTest {
         val error = Throwable("Fail!")
         coEvery {
-            devicesService.getIsKnownDevice(EMAIL, UNIQUE_APP_ID)
+            devicesService.getIsKnownDevice(
+                EMAIL,
+                UNIQUE_APP_ID,
+                baseApiUrl = "https://api.bitwarden.com",
+            )
         } returns error.asFailure()
 
-        val result = repository.getIsKnownDevice(EMAIL)
+        val result = repository.getIsKnownDevice(EMAIL, environment = Environment.Prod.Us)
 
         coVerify(exactly = 1) {
-            devicesService.getIsKnownDevice(EMAIL, UNIQUE_APP_ID)
+            devicesService.getIsKnownDevice(
+                EMAIL,
+                UNIQUE_APP_ID,
+                baseApiUrl = "https://api.bitwarden.com",
+            )
         }
         assertEquals(KnownDeviceResult.Error(error = error), result)
     }
@@ -7773,13 +8170,21 @@ class AuthRepositoryTest {
     fun `getIsKnownDevice should return success when service returns success`() = runTest {
         val isKnownDevice = true
         coEvery {
-            devicesService.getIsKnownDevice(EMAIL, UNIQUE_APP_ID)
+            devicesService.getIsKnownDevice(
+                EMAIL,
+                UNIQUE_APP_ID,
+                baseApiUrl = "https://api.bitwarden.com",
+            )
         } returns isKnownDevice.asSuccess()
 
-        val result = repository.getIsKnownDevice(EMAIL)
+        val result = repository.getIsKnownDevice(EMAIL, environment = Environment.Prod.Us)
 
         coVerify(exactly = 1) {
-            devicesService.getIsKnownDevice(EMAIL, UNIQUE_APP_ID)
+            devicesService.getIsKnownDevice(
+                EMAIL,
+                UNIQUE_APP_ID,
+                baseApiUrl = "https://api.bitwarden.com",
+            )
         }
         assertEquals(KnownDeviceResult.Success(isKnownDevice), result)
     }
@@ -8466,6 +8871,7 @@ class AuthRepositoryTest {
             val result = guardedRepo.login(
                 email = EMAIL,
                 password = PASSWORD,
+                environment = Environment.Prod.Us,
             )
 
             assertTrue(result is LoginResult.Error)
@@ -8536,21 +8942,33 @@ class AuthRepositoryTest {
 
             // 1. Durable provenance with missing kind record refuses password login.
             fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, true)
-            assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+            assertTrue(guardedRepo.login(
+                EMAIL,
+                PASSWORD,
+                environment = Environment.Prod.Us,
+            ) is LoginResult.Error)
             fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, false)
 
             // 2. Owned cached keyring key without valid kind refuses password login.
             every { mockUserKeyStore.hasCachedRecordForAccount(USER_ID_1) } returns true
             every { mockUserKeyStore.inspectOwnershipForAccount(USER_ID_1) } returns
                 VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER
-            assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+            assertTrue(guardedRepo.login(
+                EMAIL,
+                PASSWORD,
+                environment = Environment.Prod.Us,
+            ) is LoginResult.Error)
             every { mockUserKeyStore.hasCachedRecordForAccount(USER_ID_1) } returns false
             every { mockUserKeyStore.inspectOwnershipForAccount(USER_ID_1) } returns
                 VaultUserKeyStore.CacheOwnershipState.NONE
 
             // 3. Legacy has_wrap=true without valid kind refuses password login.
             keyringPrefs.edit().putBoolean("vault_kr_${USER_ID_1}_has_wrap", true).commit()
-            assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+            assertTrue(guardedRepo.login(
+                EMAIL,
+                PASSWORD,
+                environment = Environment.Prod.Us,
+            ) is LoginResult.Error)
 
             // 4. Active wipe-pending marker refuses password login until cleanup commits.
             val failingEditor =
@@ -8601,7 +9019,11 @@ class AuthRepositoryTest {
                 vaultKeyringAccountStore = wipePendingStore,
                 vaultUserKeyStore = mockUserKeyStore,
             )
-            assertTrue(wipePendingRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+            assertTrue(wipePendingRepo.login(
+                EMAIL,
+                PASSWORD,
+                environment = Environment.Prod.Us,
+            ) is LoginResult.Error)
             assertNull(fakeAuthDiskSource.userState)
             assertNull(fakeAuthDiskSource.getAccountTokens(USER_ID_1))
         }
@@ -8680,7 +9102,7 @@ class AuthRepositoryTest {
             keyringEntered.await()
 
             val ordinaryLoginJob = async {
-                guardedRepo.login(EMAIL, PASSWORD)
+                guardedRepo.login(EMAIL, PASSWORD, environment = Environment.Prod.Us)
             }
             testScheduler.runCurrent()
             assertFalse(ordinaryLoginJob.isCompleted)
@@ -8718,7 +9140,7 @@ class AuthRepositoryTest {
             }
 
             val winningOrdinaryJob = async {
-                guardedRepo.login(EMAIL, PASSWORD)
+                guardedRepo.login(EMAIL, PASSWORD, environment = Environment.Prod.Us)
             }
             enteredUnlock.await()
 
@@ -8851,6 +9273,7 @@ class AuthRepositoryTest {
                     ssoCodeVerifier = SSO_CODE_VERIFIER,
                     ssoRedirectUri = SSO_REDIRECT_URI,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    environment = Environment.Prod.Us,
                 ),
             )
 
@@ -8867,7 +9290,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
-                    baseApiUrl = any(),
+                    environment = Environment.Prod.Us,
                 )
             } coAnswers {
                 stalledInKeyConnector.complete(Unit)
@@ -9038,6 +9461,7 @@ class AuthRepositoryTest {
                     ssoCodeVerifier = SSO_CODE_VERIFIER,
                     ssoRedirectUri = SSO_REDIRECT_URI,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    environment = Environment.Prod.Us,
                 ),
             )
 
@@ -9054,7 +9478,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
-                    baseApiUrl = any(),
+                    environment = Environment.Prod.Us,
                 )
             } coAnswers {
                 stalledInKeyConnector.complete(Unit)
@@ -9162,7 +9586,11 @@ class AuthRepositoryTest {
         )
         setupPasswordLoginSuccess()
 
-        assertEquals(LoginResult.Success, guardedRepo.login(EMAIL, PASSWORD))
+        assertEquals(LoginResult.Success, guardedRepo.login(
+            EMAIL,
+            PASSWORD,
+            environment = Environment.Prod.Us,
+        ))
         assertEquals(SINGLE_USER_STATE_1, fakeAuthDiskSource.userState)
     }
 

@@ -1,5 +1,6 @@
 package com.x8bit.bitwarden.data.auth.manager
 
+import com.bitwarden.data.repository.model.Environment
 import com.x8bit.bitwarden.data.auth.manager.model.AuthRequest
 import com.x8bit.bitwarden.data.auth.manager.model.AuthRequestResult
 import com.x8bit.bitwarden.data.auth.manager.model.AuthRequestType
@@ -14,11 +15,14 @@ import kotlinx.coroutines.flow.Flow
  */
 interface AuthRequestManager {
     /**
-     * Creates a new authentication request and then continues to emit updates over time.
+     * Creates a new authentication request and then continues to emit updates over time. All of it
+     * uses the [environment] where the sign-in started, except for the SSO types: these belong to
+     * the signed-in account and use the server of that account.
      */
     fun createAuthRequestWithUpdates(
         email: String,
         authRequestType: AuthRequestType,
+        environment: Environment,
     ): Flow<CreateAuthRequestResult>
 
     /**

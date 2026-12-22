@@ -4,6 +4,8 @@ import com.bitwarden.core.ClientSettings
 import com.bitwarden.core.DeviceType
 import com.bitwarden.data.datasource.disk.ConfigDiskSource
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.network.exception.MissingBaseUrlException
 import com.bitwarden.network.interceptor.BaseUrlsProvider
 import com.bitwarden.network.model.BitwardenServiceClientConfig
 import com.bitwarden.network.provider.AppIdProvider
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import org.junit.jupiter.api.assertThrows
 
 class SdkRepositoryFactoryTests {
 
@@ -134,7 +137,7 @@ class SdkRepositoryFactoryTests {
                 bitwardenClientVersion = CLIENT_VERSION,
                 bitwardenPackageType = null,
             ),
-            sdkRepoFactory.getClientSettings(),
+            sdkRepoFactory.getClientSettings(userId = null, environment = null),
         )
     }
 
@@ -162,8 +165,38 @@ class SdkRepositoryFactoryTests {
                 bitwardenClientVersion = CLIENT_VERSION,
                 bitwardenPackageType = null,
             ),
-            sdkRepoFactory.getClientSettings(userId = "user-a"),
+            sdkRepoFactory.getClientSettings(userId = "user-a", environment = null),
         )
+    }
+
+    @Test
+    fun `getClientSettings with an environment uses it instead of the selected server`() {
+        val clientSettings = sdkRepoFactory.getClientSettings(
+            userId = null,
+            environment = Environment.SelfHosted(
+                environmentUrlData = EnvironmentUrlDataJson(base = "https://started.example"),
+            ),
+        )
+
+        assertEquals("https://started.example/identity", clientSettings.identityUrl)
+        assertEquals("https://started.example/api", clientSettings.apiUrl)
+    }
+
+    @Test
+    fun `getClientSettings with an environment without API or identity URL throws`() {
+        listOf(
+            EnvironmentUrlDataJson(base = ""),
+            EnvironmentUrlDataJson(base = "", api = "https://api.started.example"),
+            EnvironmentUrlDataJson(base = "", identity = "https://identity.started.example"),
+        )
+            .forEach {
+                assertThrows<MissingBaseUrlException> {
+                    sdkRepoFactory.getClientSettings(
+                        userId = null,
+                        environment = Environment.SelfHosted(environmentUrlData = it),
+                    )
+                }
+            }
     }
 
     @Test

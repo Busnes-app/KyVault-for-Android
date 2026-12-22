@@ -223,7 +223,7 @@ class IdentityServiceTest : BaseServiceTest() {
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody(PREVALIDATE_SSO_SUCCESS_JSON),
             )
-            val result = identityService.prevalidateSso(organizationId)
+            val result = identityService.prevalidateSso(organizationId, baseIdentityUrl = null)
             assertEquals(PREVALIDATE_SSO_SUCCESS_BODY.asSuccess(), result)
         }
 
@@ -233,7 +233,7 @@ class IdentityServiceTest : BaseServiceTest() {
         runTest {
             val organizationId = "organizationId"
             server.enqueue(MockResponse().setResponseCode(400).setBody(PREVALIDATE_SSO_ERROR_JSON))
-            val result = identityService.prevalidateSso(organizationId)
+            val result = identityService.prevalidateSso(organizationId, baseIdentityUrl = null)
             assertEquals(PREVALIDATE_SSO_ERROR_BODY.asSuccess(), result)
         }
 
@@ -294,7 +294,7 @@ class IdentityServiceTest : BaseServiceTest() {
         server.enqueue(response)
         assertEquals(
             expectedResponse.asSuccess(),
-            identityService.registerFinish(registerFinishRequestBody),
+            identityService.registerFinish(registerFinishRequestBody, baseIdentityUrl = null),
         )
     }
 
@@ -304,7 +304,10 @@ class IdentityServiceTest : BaseServiceTest() {
             INVALID_MODEL_STATE_EMAIL_TAKEN_ERROR_JSON,
         )
         server.enqueue(response)
-        val result = identityService.registerFinish(registerFinishRequestBody)
+        val result = identityService.registerFinish(
+            registerFinishRequestBody,
+            baseIdentityUrl = null,
+        )
         assertEquals(
             RegisterResponseJson.Invalid(
                 invalidMessage = "The model state is invalid.",
@@ -318,7 +321,10 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `registerFinish failure with Error json should return Error`() = runTest {
         val response = MockResponse().setResponseCode(429).setBody(TOO_MANY_REQUEST_ERROR_JSON)
         server.enqueue(response)
-        val result = identityService.registerFinish(registerFinishRequestBody)
+        val result = identityService.registerFinish(
+            registerFinishRequestBody,
+            baseIdentityUrl = null,
+        )
         assertEquals(
             RegisterResponseJson.Invalid(
                 invalidMessage = "Slow down! Too many requests. Try again soon.",

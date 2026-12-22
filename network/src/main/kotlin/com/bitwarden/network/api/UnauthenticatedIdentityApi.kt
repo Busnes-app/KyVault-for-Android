@@ -54,6 +54,7 @@ internal interface UnauthenticatedIdentityApi {
     @GET("/sso/prevalidate")
     suspend fun prevalidateSso(
         @Query("domainHint") organizationIdentifier: String,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<PrevalidateSsoResponseJson.Success>
 
     /**
@@ -78,6 +79,7 @@ internal interface UnauthenticatedIdentityApi {
     @POST("/accounts/register/finish")
     suspend fun registerFinish(
         @Body body: RegisterFinishRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<RegisterResponseJson.Success>
 
     @POST("/accounts/register/send-verification-email")

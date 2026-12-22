@@ -171,7 +171,7 @@ internal class AccountsServiceImpl(
             .setKeyConnectorKey(
                 body = body,
                 bearerToken = "$HEADER_VALUE_BEARER_PREFIX$accessToken",
-                baseUrlTag = baseApiUrl?.let(::ExplicitBaseUrlTag),
+                baseUrlTag = ExplicitBaseUrlTag(baseApiUrl),
             )
             .toResult()
 

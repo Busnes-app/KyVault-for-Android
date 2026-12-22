@@ -2,6 +2,7 @@ package com.x8bit.bitwarden.ui.auth.feature.enterprisesignon
 
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import app.cash.turbine.test
 import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
@@ -23,6 +24,7 @@ import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
 import com.x8bit.bitwarden.data.tools.generator.repository.GeneratorRepository
 import com.x8bit.bitwarden.data.tools.generator.repository.util.FakeGeneratorRepository
+import com.x8bit.bitwarden.ky.signin.recreate
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import io.mockk.awaits
 import io.mockk.coEvery
@@ -33,6 +35,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.runs
 import io.mockk.unmockkStatic
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -48,9 +51,11 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
         every { rememberedOrgIdentifier } returns null
         every { rememberedOrgIdentifier = "Bitwarden" } just runs
         coEvery {
-            getVerifiedOrganizationDomainSsoDetails(any())
+            getVerifiedOrganizationDomainSsoDetails(any(), environment = any())
         } returns VerifiedOrganizationDomainSsoDetailsResult.Success(emptyList())
-        coEvery { prevalidateSso(any()) } returns PrevalidateSsoResult.Success(token = "mockToken")
+        coEvery {
+            prevalidateSso(any(), environment = any())
+        } returns PrevalidateSsoResult.Success(token = "mockToken")
     }
 
     private val environmentRepository: EnvironmentRepository = FakeEnvironmentRepository()
@@ -113,7 +118,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                 authRepository.rememberedOrgIdentifier
             } returns organizationId
             coEvery {
-                authRepository.prevalidateSso(organizationId)
+                authRepository.prevalidateSso(organizationId, environment = any())
             } returns PrevalidateSsoResult.Failure(error = error)
 
             val viewModel = createViewModel(state)
@@ -154,7 +159,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                 authRepository.rememberedOrgIdentifier
             } returns organizationId
             coEvery {
-                authRepository.prevalidateSso(organizationId)
+                authRepository.prevalidateSso(organizationId, environment = any())
             } returns PrevalidateSsoResult.Success(token = "token")
 
             val ssoUri: Uri = mockk()
@@ -268,7 +273,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
     fun `DialogDismiss should clear the active dialog when DialogState is Loading`() {
         // Just hang on this request; login is tested elsewhere
         coEvery {
-            authRepository.getVerifiedOrganizationDomainSsoDetails(any())
+            authRepository.getVerifiedOrganizationDomainSsoDetails(any(), environment = any())
         } just awaits
         val viewModel = createViewModel(
             dismissInitialDialog = false,
@@ -332,7 +337,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             val orgIdentifier = "Bitwarden"
             val error = Throwable("Fail!")
             coEvery {
-                authRepository.login(any(), any(), any(), any(), any())
+                authRepository.login(any(), any(), any(), any(), any(), any())
             } returns LoginResult.Error(error = error)
 
             val viewModel = createViewModel(
@@ -389,6 +394,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                     ssoCodeVerifier = "def",
                     ssoRedirectUri = "https://bitwarden.com/sso-callback",
                     organizationIdentifier = orgIdentifier,
+                    environment = any(),
                 )
             }
         }
@@ -399,7 +405,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
         runTest {
             val orgIdentifier = "Bitwarden"
             coEvery {
-                authRepository.login(any(), any(), any(), any(), any())
+                authRepository.login(any(), any(), any(), any(), any(), any())
             } returns LoginResult.NewDeviceVerification(errorMessage = "new device verification required")
 
             val viewModel = createViewModel(
@@ -455,6 +461,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                     ssoCodeVerifier = "def",
                     ssoRedirectUri = "https://bitwarden.com/sso-callback",
                     organizationIdentifier = orgIdentifier,
+                    environment = any(),
                 )
             }
         }
@@ -465,7 +472,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
         runTest {
             val orgIdentifier = "Bitwarden"
             coEvery {
-                authRepository.login(any(), any(), any(), any(), any())
+                authRepository.login(any(), any(), any(), any(), any(), any())
             } returns LoginResult.EncryptionKeyMigrationRequired
 
             environmentRepository.environment = Environment.SelfHosted(
@@ -529,6 +536,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                     ssoCodeVerifier = "def",
                     ssoRedirectUri = "bitwarden://sso-callback",
                     organizationIdentifier = orgIdentifier,
+                    environment = any(),
                 )
             }
         }
@@ -539,7 +547,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
         runTest {
             val orgIdentifier = "Bitwarden"
             coEvery {
-                authRepository.login(any(), any(), any(), any(), any())
+                authRepository.login(any(), any(), any(), any(), any(), any())
             } returns LoginResult.EncryptionKeyMigrationRequired
 
             environmentRepository.environment = Environment.SelfHosted(
@@ -603,6 +611,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                     ssoCodeVerifier = "def",
                     ssoRedirectUri = "bitwarden://sso-callback",
                     organizationIdentifier = orgIdentifier,
+                    environment = any(),
                 )
             }
         }
@@ -613,7 +622,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
         runTest {
             val orgIdentifier = "Bitwarden"
             coEvery {
-                authRepository.login(any(), any(), any(), any(), any())
+                authRepository.login(any(), any(), any(), any(), any(), any())
             } returns LoginResult.EncryptionKeyMigrationRequired
 
             environmentRepository.environment = Environment.SelfHosted(
@@ -676,6 +685,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                     ssoCodeVerifier = "def",
                     ssoRedirectUri = "bitwarden://sso-callback",
                     organizationIdentifier = orgIdentifier,
+                    environment = any(),
                 )
             }
         }
@@ -686,7 +696,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
         runTest {
             val orgIdentifier = "Bitwarden"
             coEvery {
-                authRepository.login(any(), any(), any(), any(), any())
+                authRepository.login(any(), any(), any(), any(), any(), any())
             } returns LoginResult.CertificateError
 
             val viewModel = createViewModel(
@@ -742,6 +752,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                     ssoCodeVerifier = "def",
                     ssoRedirectUri = "https://bitwarden.com/sso-callback",
                     organizationIdentifier = orgIdentifier,
+                    environment = any(),
                 )
             }
         }
@@ -751,7 +762,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
     fun `ssoCallbackResultFlow Success with same state with login Success should show loading dialog, hide it, and save org identifier`() =
         runTest {
             coEvery {
-                authRepository.login(any(), any(), any(), any(), any())
+                authRepository.login(any(), any(), any(), any(), any(), any())
             } returns LoginResult.Success
 
             every {
@@ -795,6 +806,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                     ssoCodeVerifier = "def",
                     ssoRedirectUri = "https://bitwarden.com/sso-callback",
                     organizationIdentifier = "Bitwarden",
+                    environment = any(),
                 )
             }
             coVerify(exactly = 1) {
@@ -807,7 +819,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
     fun `ssoCallbackResultFlow Success with same state with login TwoFactorRequired should show loading dialog, hide it, and send NavigateToTwoFactorLogin event`() =
         runTest {
             coEvery {
-                authRepository.login(any(), any(), any(), any(), any())
+                authRepository.login(any(), any(), any(), any(), any(), any())
             } returns LoginResult.TwoFactorRequired
             every {
                 authRepository.rememberedOrgIdentifier
@@ -851,6 +863,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                     ssoCodeVerifier = "def",
                     ssoRedirectUri = "https://bitwarden.com/sso-callback",
                     organizationIdentifier = "Bitwarden",
+                    environment = any(),
                 )
             }
         }
@@ -860,7 +873,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
         runTest {
             val orgIdentifier = "Bitwarden"
             coEvery {
-                authRepository.login(any(), any(), any(), any(), any())
+                authRepository.login(any(), any(), any(), any(), any(), any())
             } returns LoginResult.ConfirmKeyConnectorDomain("bitwarden.com")
 
             val viewModel = createViewModel(
@@ -915,6 +928,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                     ssoCodeVerifier = "def",
                     ssoRedirectUri = "https://bitwarden.com/sso-callback",
                     organizationIdentifier = orgIdentifier,
+                    environment = any(),
                 )
             }
         }
@@ -924,7 +938,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
     fun `OrganizationDomainSsoDetails failure should make a request, hide the dialog, and update the org input based on the remembered org`() =
         runTest {
             coEvery {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(any())
+                authRepository.getVerifiedOrganizationDomainSsoDetails(any(), environment = any())
             } returns VerifiedOrganizationDomainSsoDetailsResult.Failure(error = Throwable("Fail!"))
 
             coEvery {
@@ -938,7 +952,10 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coVerify(exactly = 1) {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(DEFAULT_EMAIL)
+                authRepository.getVerifiedOrganizationDomainSsoDetails(
+                    DEFAULT_EMAIL,
+                    environment = any(),
+                )
                 authRepository.rememberedOrgIdentifier
             }
         }
@@ -948,7 +965,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
     fun `OrganizationDomainSsoDetails success with no SSO available should make a request, hide the dialog, and update the org input based on the remembered org`() =
         runTest {
             coEvery {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(any())
+                authRepository.getVerifiedOrganizationDomainSsoDetails(any(), environment = any())
             } returns VerifiedOrganizationDomainSsoDetailsResult.Success(emptyList())
 
             coEvery {
@@ -962,7 +979,10 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coVerify(exactly = 1) {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(DEFAULT_EMAIL)
+                authRepository.getVerifiedOrganizationDomainSsoDetails(
+                    DEFAULT_EMAIL,
+                    environment = any(),
+                )
                 authRepository.rememberedOrgIdentifier
             }
         }
@@ -983,7 +1003,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coEvery {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(any())
+                authRepository.getVerifiedOrganizationDomainSsoDetails(any(), environment = any())
             } returns orgDetails
 
             coEvery {
@@ -1005,7 +1025,10 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coVerify(exactly = 1) {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(DEFAULT_EMAIL)
+                authRepository.getVerifiedOrganizationDomainSsoDetails(
+                    DEFAULT_EMAIL,
+                    environment = any(),
+                )
             }
         }
 
@@ -1025,12 +1048,12 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coEvery {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(any())
+                authRepository.getVerifiedOrganizationDomainSsoDetails(any(), environment = any())
             } returns orgDetails
 
             // Just hang on this request; login is tested elsewhere
             coEvery {
-                authRepository.prevalidateSso(any())
+                authRepository.prevalidateSso(any(), environment = any())
             } just awaits
 
             val viewModel = createViewModel(dismissInitialDialog = false)
@@ -1045,7 +1068,10 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coVerify(exactly = 1) {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(DEFAULT_EMAIL)
+                authRepository.getVerifiedOrganizationDomainSsoDetails(
+                    DEFAULT_EMAIL,
+                    environment = any(),
+                )
             }
         }
 
@@ -1064,12 +1090,12 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coEvery {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(any())
+                authRepository.getVerifiedOrganizationDomainSsoDetails(any(), environment = any())
             } returns orgDetails
 
             // Just hang on this request; login is tested elsewhere
             coEvery {
-                authRepository.prevalidateSso(any())
+                authRepository.prevalidateSso(any(), environment = any())
             } just awaits
 
             val viewModel = createViewModel(dismissInitialDialog = false)
@@ -1084,7 +1110,10 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coVerify(exactly = 1) {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(DEFAULT_EMAIL)
+                authRepository.getVerifiedOrganizationDomainSsoDetails(
+                    DEFAULT_EMAIL,
+                    environment = any(),
+                )
             }
         }
 
@@ -1097,7 +1126,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coEvery {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(any())
+                authRepository.getVerifiedOrganizationDomainSsoDetails(any(), environment = any())
             } returns orgDetails
 
             val viewModel = createViewModel(dismissInitialDialog = false)
@@ -1110,7 +1139,10 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coVerify(exactly = 1) {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(DEFAULT_EMAIL)
+                authRepository.getVerifiedOrganizationDomainSsoDetails(
+                    DEFAULT_EMAIL,
+                    environment = any(),
+                )
             }
         }
 
@@ -1119,7 +1151,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
     fun `VerifiedOrganizationDomainSsoDetails failure should make a request, hide dialog, load from remembered org identifier`() =
         runTest {
             coEvery {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(any())
+                authRepository.getVerifiedOrganizationDomainSsoDetails(any(), environment = any())
             } returns VerifiedOrganizationDomainSsoDetailsResult.Failure(error = Throwable("Fail!"))
 
             coEvery {
@@ -1136,7 +1168,10 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             )
 
             coVerify(exactly = 1) {
-                authRepository.getVerifiedOrganizationDomainSsoDetails(DEFAULT_EMAIL)
+                authRepository.getVerifiedOrganizationDomainSsoDetails(
+                    DEFAULT_EMAIL,
+                    environment = any(),
+                )
             }
         }
 
@@ -1238,6 +1273,77 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
             }
         }
 
+    @Test
+    fun `all steps should stay on the server the sign-in started on, also after recreation`() =
+        runTest {
+            environmentRepository.environment = STARTED_ENVIRONMENT
+            val identityBaseUrls = mutableListOf<String>()
+            every {
+                generateUriForSso(
+                    identityBaseUrl = capture(identityBaseUrls),
+                    redirectUrl = any(),
+                    organizationIdentifier = any(),
+                    token = any(),
+                    state = any(),
+                    codeVerifier = any(),
+                )
+            } returns mockk()
+            coEvery {
+                authRepository.login(any(), any(), any(), any(), any(), any())
+            } returns LoginResult.EncryptionKeyMigrationRequired
+            val savedStateHandle = SavedStateHandle()
+            val viewModel = createViewModel(savedStateHandle = savedStateHandle)
+
+            environmentRepository.environment = Environment.Prod.Eu
+            viewModel.trySendAction(EnterpriseSignOnAction.OrgIdentifierInputChange("Test"))
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(EnterpriseSignOnAction.LogInClick)
+                assertEquals(
+                    AuthTabData.CustomScheme(callbackUrl = "bitwarden://sso-callback"),
+                    (awaitItem() as EnterpriseSignOnEvent.NavigateToSsoLogin).authTabData,
+                )
+            }
+            assertEquals(listOf("https://started.example/identity"), identityBaseUrls)
+
+            // The process is recreated while the browser is open.
+            val ssoData = requireNotNull(savedStateHandle.get<SsoResponseData>("ssoData"))
+            viewModel.viewModelScope.cancel()
+            val restoredViewModel = createViewModel(savedStateHandle = savedStateHandle.recreate())
+            mutableSsoCallbackResultFlow.tryEmit(
+                SsoCallbackResult.Success(state = ssoData.state, code = "code"),
+            )
+
+            assertEquals(
+                EnterpriseSignOnState.DialogState.Error(
+                    title = BitwardenString.an_error_has_occurred.asText(),
+                    message = BitwardenString
+                        .this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
+                        .asText("started.example"),
+                ),
+                restoredViewModel.stateFlow.value.dialogState,
+            )
+            coVerify(exactly = 2) {
+                authRepository.getVerifiedOrganizationDomainSsoDetails(
+                    email = DEFAULT_EMAIL,
+                    environment = STARTED_ENVIRONMENT,
+                )
+            }
+            coVerify(exactly = 1) {
+                authRepository.prevalidateSso(
+                    organizationIdentifier = "Test",
+                    environment = STARTED_ENVIRONMENT,
+                )
+                authRepository.login(
+                    email = DEFAULT_EMAIL,
+                    ssoCode = "code",
+                    ssoCodeVerifier = ssoData.codeVerifier,
+                    ssoRedirectUri = "bitwarden://sso-callback",
+                    organizationIdentifier = any(),
+                    environment = STARTED_ENVIRONMENT,
+                )
+            }
+        }
+
     @Suppress("LongParameterList")
     private fun createViewModel(
         initialState: EnterpriseSignOnState? = null,
@@ -1280,4 +1386,11 @@ private val DEFAULT_SSO_DATA = SsoResponseData(
     redirectUri = "https://bitwarden.com/sso-callback",
     state = "abc",
     codeVerifier = "def",
+)
+
+private val STARTED_ENVIRONMENT = Environment.SelfHosted(
+    environmentUrlData = EnvironmentUrlDataJson(
+        base = "https://started.example",
+        keyUri = "cert://ANDROID_KEY_STORE/alias",
+    ),
 )

@@ -19,6 +19,7 @@ import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.crypto.HashPurpose
 import com.bitwarden.crypto.Kdf
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.policies.OrganizationUserPolicyContext
 import com.bitwarden.policies.Policy
 import com.bitwarden.policies.PolicyType
@@ -74,14 +75,38 @@ class AuthSdkSourceTest {
         val expectedResult = mockk<PasswordPreloginResponse>()
         val slot = slot<suspend Client.() -> PasswordPreloginResponse>()
         coEvery {
-            sdkClientManager.singleUseClient(block = capture(slot))
+            sdkClientManager.singleUseClient(
+                environment = Environment.Prod.Us,
+                block = capture(slot),
+            )
         } coAnswers { slot.captured(client) }
         coEvery { clientLogin.getPasswordPrelogin(email = email) } returns expectedResult
 
-        val result = authSkdSource.preLogin(email = email)
+        val result = authSkdSource.preLogin(email = email, environment = Environment.Prod.Us)
 
         assertEquals(expectedResult.asSuccess(), result)
         coVerify(exactly = 1) { clientLogin.getPasswordPrelogin(email = email) }
+    }
+
+    @Test
+    fun `prepareClient should create the client of the user with the environment`() = runBlocking {
+        coEvery {
+            sdkClientManager.getOrCreateClient(
+                userId = "userId",
+                environment = Environment.Prod.Us,
+            )
+        } returns client
+
+        assertEquals(
+            Unit.asSuccess(),
+            authSkdSource.prepareClient(userId = "userId", environment = Environment.Prod.Us),
+        )
+        coVerify(exactly = 1) {
+            sdkClientManager.getOrCreateClient(
+                userId = "userId",
+                environment = Environment.Prod.Us,
+            )
+        }
     }
 
     @Test
@@ -90,11 +115,14 @@ class AuthSdkSourceTest {
         val error = RuntimeException("Fail")
         val slot = slot<suspend Client.() -> PasswordPreloginResponse>()
         coEvery {
-            sdkClientManager.singleUseClient(block = capture(slot))
+            sdkClientManager.singleUseClient(
+                environment = Environment.Prod.Us,
+                block = capture(slot),
+            )
         } coAnswers { slot.captured(client) }
         coEvery { clientLogin.getPasswordPrelogin(email = email) } throws error
 
-        val result = authSkdSource.preLogin(email = email)
+        val result = authSkdSource.preLogin(email = email, environment = Environment.Prod.Us)
 
         assertEquals(error.asFailure(), result)
         coVerify(exactly = 1) { clientLogin.getPasswordPrelogin(email = email) }
@@ -171,6 +199,7 @@ class AuthSdkSourceTest {
                 sdkClientManager.singleUseClient(
                     userId = userId,
                     accessToken = accessToken,
+                    environment = Environment.Prod.Us,
                     block = capture(slot),
                 )
             } coAnswers { slot.captured(client) }
@@ -186,6 +215,7 @@ class AuthSdkSourceTest {
                 accessToken = accessToken,
                 keyConnectorUrl = keyConnectorUrl,
                 ssoOrganizationIdentifier = ssoOrgIdentifier,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(
@@ -258,7 +288,10 @@ class AuthSdkSourceTest {
             val expectedResult = mockk<UserMasterPasswordRegistrationResponse>()
             val slot = slot<suspend Client.() -> UserMasterPasswordRegistrationResponse>()
             coEvery {
-                sdkClientManager.singleUseClient(block = capture(slot))
+                sdkClientManager.singleUseClient(
+                    environment = Environment.Prod.Us,
+                    block = capture(slot),
+                )
             } coAnswers { slot.captured(client) }
             coEvery {
                 clientRegistration.postKeysForUserPasswordRegistration(
@@ -287,6 +320,7 @@ class AuthSdkSourceTest {
                 masterPassword = masterPassword,
                 masterPasswordHint = masterPasswordHint,
                 emailVerificationToken = emailVerificationToken,
+                environment = Environment.Prod.Us,
             )
 
             assertEquals(expectedResult.asSuccess(), result)
@@ -316,7 +350,7 @@ class AuthSdkSourceTest {
     fun `getNewAuthRequest should call SDK and return a Result with correct data`() = runBlocking {
         val slot = slot<suspend Client.() -> AuthRequestResponse>()
         coEvery {
-            sdkClientManager.singleUseClient(block = capture(slot))
+            sdkClientManager.singleUseClient(environment = null, block = capture(slot))
         } coAnswers { slot.captured(client) }
         val email = "test@gmail.com"
         val expectedResult = mockk<AuthRequestResponse>()
@@ -339,7 +373,7 @@ class AuthSdkSourceTest {
     fun `getUserFingerprint should call SDK and return a Result with correct data`() = runBlocking {
         val slot = slot<suspend Client.() -> String>()
         coEvery {
-            sdkClientManager.singleUseClient(block = capture(slot))
+            sdkClientManager.singleUseClient(environment = null, block = capture(slot))
         } coAnswers { slot.captured(client) }
         val email = "email@gmail.com"
         val publicKey = "publicKey"
@@ -372,7 +406,7 @@ class AuthSdkSourceTest {
     fun `hashPassword should call SDK and return a Result with the correct data`() = runBlocking {
         val slot = slot<suspend Client.() -> String>()
         coEvery {
-            sdkClientManager.singleUseClient(block = capture(slot))
+            sdkClientManager.singleUseClient(environment = null, block = capture(slot))
         } coAnswers { slot.captured(client) }
         val salt = "salt"
         val password = "password"
@@ -413,7 +447,7 @@ class AuthSdkSourceTest {
         runBlocking {
             val slot = slot<suspend Client.() -> KeyConnectorResponse>()
             coEvery {
-                sdkClientManager.singleUseClient(block = capture(slot))
+                sdkClientManager.singleUseClient(environment = null, block = capture(slot))
             } coAnswers { slot.captured(client) }
             val expectedResult = mockk<KeyConnectorResponse>()
             coEvery { clientAuth.makeKeyConnectorKeys() } returns expectedResult
@@ -431,7 +465,7 @@ class AuthSdkSourceTest {
         runBlocking {
             val slot = slot<suspend Client.() -> RegisterKeyResponse>()
             coEvery {
-                sdkClientManager.singleUseClient(block = capture(slot))
+                sdkClientManager.singleUseClient(environment = null, block = capture(slot))
             } coAnswers { slot.captured(client) }
             val email = "email"
             val password = "password"

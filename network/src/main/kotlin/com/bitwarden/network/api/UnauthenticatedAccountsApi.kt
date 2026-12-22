@@ -31,7 +31,7 @@ internal interface UnauthenticatedAccountsApi {
     suspend fun setKeyConnectorKey(
         @Body body: KeyConnectorKeyRequestJson,
         @Header(HEADER_KEY_AUTHORIZATION) bearerToken: String,
-        @Tag baseUrlTag: ExplicitBaseUrlTag? = null,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<Unit>
 
     @POST("/accounts/resend-new-device-otp")

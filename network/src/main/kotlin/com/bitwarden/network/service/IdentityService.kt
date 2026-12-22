@@ -55,9 +55,11 @@ interface IdentityService {
      * Prevalidates the organization identifier used in an SSO request.
      *
      * @param organizationIdentifier The SSO organization identifier.
+     * @param baseIdentityUrl identity server this sign-in started on, or `null` if it has none.
      */
     suspend fun prevalidateSso(
         organizationIdentifier: String,
+        baseIdentityUrl: String?,
     ): Result<PrevalidateSsoResponseJson>
 
     /**
@@ -79,9 +81,13 @@ interface IdentityService {
     ): Result<SendVerificationEmailResponseJson>
 
     /**
-     * Register a new account to Bitwarden using email verification flow.
+     * Register a new account to Bitwarden using email verification flow, on the identity server at
+     * [baseIdentityUrl].
      */
-    suspend fun registerFinish(body: RegisterFinishRequestJson): Result<RegisterResponseJson>
+    suspend fun registerFinish(
+        body: RegisterFinishRequestJson,
+        baseIdentityUrl: String?,
+    ): Result<RegisterResponseJson>
 
     /**
      * Makes request to verify email registration token. If the token provided is

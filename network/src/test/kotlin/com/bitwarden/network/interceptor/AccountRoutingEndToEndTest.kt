@@ -3,10 +3,15 @@ package com.bitwarden.network.interceptor
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.network.api.UnauthenticatedIdentityApi
 import com.bitwarden.network.core.NetworkResultCallAdapterFactory
+import com.bitwarden.network.exception.MissingBaseUrlException
+import com.bitwarden.network.model.AuthRequestTypeJson
 import com.bitwarden.network.model.AuthTokenData
 import com.bitwarden.network.model.IdentityTokenAuthModel
 import com.bitwarden.network.provider.RefreshTokenProvider
+import com.bitwarden.network.service.DevicesServiceImpl
 import com.bitwarden.network.service.IdentityServiceImpl
+import com.bitwarden.network.service.NewAuthRequestServiceImpl
+import com.bitwarden.network.service.OrganizationServiceImpl
 import com.bitwarden.network.util.DeviceModelProvider
 import io.mockk.every
 import io.mockk.mockk
@@ -185,4 +190,92 @@ class AccountRoutingEndToEndTest {
             assertEquals(3, accountAServer.requestCount)
             assertEquals(1, preAuthServerB.requestCount)
         }
+
+    @Test
+    fun `tokenless sign-in requests go to the server the sign-in started on`() = runTest {
+        val startedOrigin = accountAServer.url("/").toString().trimEnd('/')
+        val selectedOrigin = preAuthServerB.url("/").toString().trimEnd('/')
+        val interceptors = BaseUrlInterceptors(
+            mockk<BaseUrlsProvider> {
+                every { getBaseApiUrl() } returns "$selectedOrigin/api"
+                every { getBaseIdentityUrl() } returns "$selectedOrigin/identity"
+            },
+        )
+        val json = Json { ignoreUnknownKeys = true }
+        fun retrofit(interceptor: BaseUrlInterceptor): Retrofit = Retrofit.Builder()
+            .baseUrl("https://placeholder.invalid")
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .addCallAdapterFactory(NetworkResultCallAdapterFactory())
+            .client(OkHttpClient.Builder().addInterceptor(interceptor).build())
+            .build()
+        val apiRetrofit = retrofit(interceptors.apiInterceptor)
+        val identityService = IdentityServiceImpl(
+            unauthenticatedIdentityApi = retrofit(interceptors.identityInterceptor).create(),
+            json = json,
+            deviceModelProvider = mockk { every { deviceModel } returns "Pixel-Test" },
+        )
+        val organizationService = OrganizationServiceImpl(
+            authenticatedOrganizationApi = mockk(),
+            unauthenticatedOrganizationApi = apiRetrofit.create(),
+        )
+        val newAuthRequestService = NewAuthRequestServiceImpl(
+            authenticatedAuthRequestsApi = mockk(),
+            unauthenticatedAuthRequestsApi = apiRetrofit.create(),
+        )
+        val devicesService = DevicesServiceImpl(
+            authenticatedDevicesApi = mockk(),
+            unauthenticatedDevicesApi = apiRetrofit.create(),
+        )
+        val sendAll: suspend (String?) -> List<Result<*>> = { origin ->
+            val apiUrl = origin?.let { "$it/api" }
+            val identityUrl = origin?.let { "$it/identity" }
+            listOf(
+                organizationService.getVerifiedOrganizationDomainSsoDetails("email", apiUrl),
+                identityService.prevalidateSso("organization", identityUrl),
+                identityService.getToken(
+                    uniqueAppId = "app",
+                    deeplinkScheme = "https",
+                    email = "email",
+                    authModel = IdentityTokenAuthModel.SingleSignOn(
+                        ssoCode = "code",
+                        ssoCodeVerifier = "verifier",
+                        ssoRedirectUri = "uri",
+                    ),
+                    baseIdentityUrl = identityUrl,
+                ),
+                devicesService.getIsKnownDevice("email", "app", apiUrl),
+                newAuthRequestService.createAuthRequest(
+                    email = "email",
+                    publicKey = "key",
+                    deviceId = "app",
+                    accessCode = "access",
+                    fingerprint = "fingerprint",
+                    authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
+                    baseApiUrl = apiUrl,
+                ),
+                newAuthRequestService.getAuthRequestUpdate("1", "access", false, apiUrl),
+            )
+        }
+
+        repeat(6) { accountAServer.enqueue(MockResponse().setResponseCode(500)) }
+        sendAll(startedOrigin)
+        assertEquals(
+            listOf(
+                "/api/organizations/domain/sso/verified",
+                "/identity/sso/prevalidate?domainHint=organization",
+                "/identity/connect/token",
+                "/api/devices/knowndevice",
+                "/api/auth-requests",
+                "/api/auth-requests/1/response?code=access",
+            ),
+            List(accountAServer.requestCount) { accountAServer.takeRequest().path },
+        )
+
+        // Without a URL for that server they fail instead of going to the selected server.
+        sendAll(null).forEach {
+            assertTrue(it.exceptionOrNull() is MissingBaseUrlException)
+        }
+        assertEquals(6, accountAServer.requestCount)
+        assertEquals(0, preAuthServerB.requestCount)
+    }
 }

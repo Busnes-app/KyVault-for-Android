@@ -1,8 +1,11 @@
 package com.x8bit.bitwarden.ui.auth.feature.loginwithdevice
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import app.cash.turbine.test
 import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.ui.platform.base.BaseViewModelTest
 import com.bitwarden.ui.platform.components.snackbar.model.BitwardenSnackbarData
 import com.bitwarden.ui.platform.manager.snackbar.SnackbarRelayManager
@@ -13,6 +16,8 @@ import com.x8bit.bitwarden.data.auth.manager.model.AuthRequestType
 import com.x8bit.bitwarden.data.auth.manager.model.CreateAuthRequestResult
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.LoginResult
+import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
+import com.x8bit.bitwarden.ky.signin.recreate
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import com.x8bit.bitwarden.ui.auth.feature.loginwithdevice.model.LoginWithDeviceType
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
@@ -23,6 +28,7 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -35,9 +41,14 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
         bufferedMutableSharedFlow<CreateAuthRequestResult>()
     private val authRepository = mockk<AuthRepository> {
         coEvery {
-            createAuthRequestWithUpdates(email = EMAIL, authRequestType = any())
+            createAuthRequestWithUpdates(
+                email = EMAIL,
+                authRequestType = any(),
+                environment = Environment.Prod.Us,
+            )
         } returns mutableCreateAuthRequestWithUpdatesFlow
     }
+    private val fakeEnvironmentRepository = FakeEnvironmentRepository()
     private val snackbarRelayManager: SnackbarRelayManager<SnackbarRelay> = mockk {
         every { sendSnackbarData(data = any(), relay = any()) } just runs
     }
@@ -53,6 +64,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
             authRepository.createAuthRequestWithUpdates(
                 email = EMAIL,
                 authRequestType = AuthRequestType.OTHER_DEVICE,
+                environment = Environment.Prod.Us,
             )
         }
     }
@@ -65,6 +77,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
             authRepository.createAuthRequestWithUpdates(
                 email = newEmail,
                 authRequestType = AuthRequestType.OTHER_DEVICE,
+                environment = Environment.Prod.Us,
             )
         } returns mutableCreateAuthRequestWithUpdatesFlow
         val viewModel = createViewModel(state = state)
@@ -73,6 +86,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
             authRepository.createAuthRequestWithUpdates(
                 email = newEmail,
                 authRequestType = AuthRequestType.OTHER_DEVICE,
+                environment = Environment.Prod.Us,
             )
         }
     }
@@ -118,6 +132,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
             authRepository.createAuthRequestWithUpdates(
                 email = EMAIL,
                 authRequestType = AuthRequestType.OTHER_DEVICE,
+                environment = Environment.Prod.Us,
             )
         }
     }
@@ -163,6 +178,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = DEFAULT_LOGIN_DATA.asymmetricalKey,
                     requestPrivateKey = DEFAULT_LOGIN_DATA.privateKey,
                     masterPasswordHash = DEFAULT_LOGIN_DATA.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             } returns LoginResult.Success
             val viewModel = createViewModel()
@@ -215,6 +231,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = requireNotNull(AUTH_REQUEST.key),
                     requestPrivateKey = AUTH_REQUEST_PRIVATE_KEY,
                     masterPasswordHash = AUTH_REQUEST.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             }
         }
@@ -299,6 +316,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = DEFAULT_LOGIN_DATA.asymmetricalKey,
                     requestPrivateKey = DEFAULT_LOGIN_DATA.privateKey,
                     masterPasswordHash = DEFAULT_LOGIN_DATA.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             } returns LoginResult.TwoFactorRequired
             val viewModel = createViewModel()
@@ -324,6 +342,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = requireNotNull(AUTH_REQUEST.key),
                     requestPrivateKey = AUTH_REQUEST_PRIVATE_KEY,
                     masterPasswordHash = AUTH_REQUEST.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             }
         }
@@ -340,6 +359,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = DEFAULT_LOGIN_DATA.asymmetricalKey,
                     requestPrivateKey = DEFAULT_LOGIN_DATA.privateKey,
                     masterPasswordHash = DEFAULT_LOGIN_DATA.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             } returns LoginResult.Error(error = error)
             val viewModel = createViewModel()
@@ -390,6 +410,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = requireNotNull(AUTH_REQUEST.key),
                     requestPrivateKey = AUTH_REQUEST_PRIVATE_KEY,
                     masterPasswordHash = AUTH_REQUEST.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             }
         }
@@ -406,6 +427,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = DEFAULT_LOGIN_DATA.asymmetricalKey,
                     requestPrivateKey = DEFAULT_LOGIN_DATA.privateKey,
                     masterPasswordHash = DEFAULT_LOGIN_DATA.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             } returns LoginResult.UnofficialServerError
             val viewModel = createViewModel()
@@ -455,6 +477,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = requireNotNull(AUTH_REQUEST.key),
                     requestPrivateKey = AUTH_REQUEST_PRIVATE_KEY,
                     masterPasswordHash = AUTH_REQUEST.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             }
         }
@@ -471,6 +494,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = DEFAULT_LOGIN_DATA.asymmetricalKey,
                     requestPrivateKey = DEFAULT_LOGIN_DATA.privateKey,
                     masterPasswordHash = DEFAULT_LOGIN_DATA.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             } returns LoginResult.CertificateError
             val viewModel = createViewModel()
@@ -520,6 +544,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = requireNotNull(AUTH_REQUEST.key),
                     requestPrivateKey = AUTH_REQUEST_PRIVATE_KEY,
                     masterPasswordHash = AUTH_REQUEST.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             }
         }
@@ -536,6 +561,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = DEFAULT_LOGIN_DATA.asymmetricalKey,
                     requestPrivateKey = DEFAULT_LOGIN_DATA.privateKey,
                     masterPasswordHash = DEFAULT_LOGIN_DATA.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             } returns LoginResult.NewDeviceVerification(errorMessage = "new device verification required")
             val viewModel = createViewModel()
@@ -585,6 +611,7 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                     asymmetricalKey = requireNotNull(AUTH_REQUEST.key),
                     requestPrivateKey = AUTH_REQUEST_PRIVATE_KEY,
                     masterPasswordHash = AUTH_REQUEST.masterPasswordHash,
+                    environment = Environment.Prod.Us,
                 )
             }
         }
@@ -661,8 +688,55 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
         )
     }
 
+    @Test
+    fun `all requests should stay on the server the sign-in started on, also after recreation`() {
+        fakeEnvironmentRepository.environment = STARTED_ENVIRONMENT
+        every {
+            authRepository.createAuthRequestWithUpdates(any(), any(), any())
+        } returns mutableCreateAuthRequestWithUpdatesFlow
+        coEvery {
+            authRepository.login(any(), any(), any(), any(), any(), any(), any())
+        } returns LoginResult.Success
+        val savedStateHandle = SavedStateHandle()
+        val viewModel = createViewModel(savedStateHandle = savedStateHandle)
+
+        fakeEnvironmentRepository.environment = Environment.Prod.Eu
+        viewModel.trySendAction(LoginWithDeviceAction.ResendNotificationClick)
+        viewModel.viewModelScope.cancel()
+        createViewModel(savedStateHandle = savedStateHandle.recreate())
+        mutableCreateAuthRequestWithUpdatesFlow.tryEmit(
+            CreateAuthRequestResult.Success(
+                authRequest = AUTH_REQUEST,
+                privateKey = AUTH_REQUEST_PRIVATE_KEY,
+                accessCode = AUTH_REQUEST_ACCESS_CODE,
+            ),
+        )
+
+        verify(exactly = 3) {
+            authRepository.createAuthRequestWithUpdates(
+                email = EMAIL,
+                authRequestType = AuthRequestType.OTHER_DEVICE,
+                environment = STARTED_ENVIRONMENT,
+            )
+        }
+        coVerify(exactly = 1) {
+            authRepository.login(
+                email = EMAIL,
+                requestId = AUTH_REQUEST.id,
+                accessCode = AUTH_REQUEST_ACCESS_CODE,
+                asymmetricalKey = requireNotNull(AUTH_REQUEST.key),
+                requestPrivateKey = AUTH_REQUEST_PRIVATE_KEY,
+                masterPasswordHash = AUTH_REQUEST.masterPasswordHash,
+                environment = STARTED_ENVIRONMENT,
+            )
+        }
+    }
+
     private fun createViewModel(
         state: LoginWithDeviceState? = DEFAULT_STATE,
+        savedStateHandle: SavedStateHandle = SavedStateHandle().apply {
+            set("state", state)
+        },
     ): LoginWithDeviceViewModel =
         LoginWithDeviceViewModel(
             route = AuthGraph.LoginWithDeviceRoute(
@@ -670,10 +744,9 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
                 loginType = state?.loginWithDeviceType ?: LoginWithDeviceType.OTHER_DEVICE,
             ),
             authRepository = authRepository,
+            environmentRepository = fakeEnvironmentRepository,
             snackbarRelayManager = snackbarRelayManager,
-            savedStateHandle = SavedStateHandle().apply {
-                set("state", state)
-            },
+            savedStateHandle = savedStateHandle,
         )
 }
 
@@ -716,4 +789,11 @@ private val DEFAULT_LOGIN_DATA = LoginWithDeviceState.LoginData(
     masterPasswordHash = "verySecureHash",
     asymmetricalKey = "public",
     privateKey = "private_key",
+)
+
+private val STARTED_ENVIRONMENT = Environment.SelfHosted(
+    environmentUrlData = EnvironmentUrlDataJson(
+        base = "https://started.example",
+        keyUri = "cert://ANDROID_KEY_STORE/alias",
+    ),
 )

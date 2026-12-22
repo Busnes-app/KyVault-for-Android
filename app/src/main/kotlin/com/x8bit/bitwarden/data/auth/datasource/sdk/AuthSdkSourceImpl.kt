@@ -17,6 +17,7 @@ import com.bitwarden.core.RegisterTdeKeyResponse
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.crypto.HashPurpose
 import com.bitwarden.crypto.Kdf
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.policies.OrganizationUserPolicyContext
 import com.bitwarden.policies.Policy
 import com.bitwarden.policies.PolicyType
@@ -41,11 +42,22 @@ class AuthSdkSourceImpl(
 
     override suspend fun preLogin(
         email: String,
+        environment: Environment,
     ): Result<PasswordPreloginResponse> = runCatchingWithLogs {
         withContext(context = dispatcherManager.io) {
-            useClient { auth().login().getPasswordPrelogin(email = email) }
+            useClient(environment = environment) {
+                auth().login().getPasswordPrelogin(email = email)
+            }
         }
     }
+
+    override suspend fun prepareClient(
+        userId: String,
+        environment: Environment,
+    ): Result<Unit> = runCatchingWithLogs {
+        sdkClientManager.getOrCreateClient(userId = userId, environment = environment)
+    }
+        .map { }
 
     override suspend fun postKeysForJitPasswordRegistration(
         userId: String,
@@ -78,9 +90,14 @@ class AuthSdkSourceImpl(
         accessToken: String,
         keyConnectorUrl: String,
         ssoOrganizationIdentifier: String,
+        environment: Environment,
     ): Result<KeyConnectorRegistrationResult> = runCatchingWithLogs {
         withContext(context = dispatcherManager.io) {
-            useClient(userId = userId, accessToken = accessToken) {
+            useClient(
+                environment = environment,
+                userId = userId,
+                accessToken = accessToken,
+            ) {
                 auth().registration().postKeysForKeyConnectorRegistration(
                     keyConnectorUrl = keyConnectorUrl,
                     ssoOrgIdentifier = ssoOrganizationIdentifier,
@@ -115,9 +132,10 @@ class AuthSdkSourceImpl(
         masterPassword: String,
         masterPasswordHint: String?,
         emailVerificationToken: String,
+        environment: Environment,
     ): Result<UserMasterPasswordRegistrationResponse> = runCatchingWithLogs {
         withContext(context = dispatcherManager.io) {
-            useClient {
+            useClient(environment = environment) {
                 auth().registration().postKeysForUserPasswordRegistration(
                     request = UserMasterPasswordRegistrationRequest(
                         email = email,

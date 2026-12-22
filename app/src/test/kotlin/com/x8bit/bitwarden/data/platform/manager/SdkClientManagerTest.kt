@@ -3,6 +3,7 @@ package com.x8bit.bitwarden.data.platform.manager
 import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
 import com.bitwarden.core.util.isBuildVersionAtLeast
 import com.bitwarden.data.manager.NativeLibraryManager
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.sdk.LogLevel
 import com.bitwarden.sdk.initLogger
 import com.x8bit.bitwarden.data.platform.manager.sdk.SdkPlatformApiFactory
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.Test
 
 class SdkClientManagerTest {
 
+    private val clientEnvironments = mutableListOf<Environment?>()
     private val mockNativeLibraryManager = mockk<NativeLibraryManager> {
         every { loadLibrary(any()) } returns Result.success(Unit)
     }
@@ -87,12 +89,30 @@ class SdkClientManagerTest {
     fun `singleUseClient should create a new client everytime and run the lambda with it`() =
         runTest {
             val sdkClientManager = createSdkClientManager()
-            val firstClient = sdkClientManager.singleUseClient { this }
+            val firstClient = sdkClientManager.singleUseClient(environment = null) { this }
 
             // Additional calls should always create a new client
-            val secondClient = sdkClientManager.singleUseClient { this }
+            val secondClient = sdkClientManager.singleUseClient(environment = null) { this }
             assertNotEquals(firstClient, secondClient)
         }
+
+    @Test
+    fun `clients for a sign-in should be created with the given environment`() = runTest {
+        val sdkClientManager = createSdkClientManager()
+
+        val client = sdkClientManager.getOrCreateClient(
+            userId = "userId",
+            environment = Environment.Prod.Eu,
+        )
+        // The client is cached for the user, so it keeps that server.
+        assertEquals(client, sdkClientManager.getOrCreateClient(userId = "userId"))
+        sdkClientManager.singleUseClient(environment = Environment.Prod.Us) { }
+
+        assertEquals(
+            listOf(null, Environment.Prod.Eu, Environment.Prod.Us),
+            clientEnvironments,
+        )
+    }
 
     @Test
     fun `destroyClient should call close on the Client and remove it from the cache`() = runTest {
@@ -111,7 +131,10 @@ class SdkClientManagerTest {
 
     private fun createSdkClientManager(): SdkClientManagerImpl = SdkClientManagerImpl(
         dispatcherManager = FakeDispatcherManager(),
-        clientProvider = { _, _ -> mockk(relaxed = true) },
+        clientProvider = { _, _, environment ->
+            clientEnvironments.add(environment)
+            mockk(relaxed = true)
+        },
         nativeLibraryManager = mockNativeLibraryManager,
         featureFlagManager = mockk(),
         sdkRepoFactory = sdkRepoFactory,

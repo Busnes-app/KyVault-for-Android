@@ -46,6 +46,7 @@ class TwoFactorLoginViewModelTest : BaseViewModelTest() {
     private val mutableYubiKeyResultFlow = bufferedMutableSharedFlow<YubiKeyResult>()
     private val mutableWebAuthResultFlow = bufferedMutableSharedFlow<WebAuthResult>()
     private val authRepository: AuthRepository = mockk {
+        every { pendingLoginEnvironment } returns Environment.Prod.Us
         every { twoFactorResponse } returns TWO_FACTOR_RESPONSE
         every { duoTokenResultFlow } returns mutableDuoTokenResultFlow
         every { yubiKeyResultFlow } returns mutableYubiKeyResultFlow
@@ -61,7 +62,8 @@ class TwoFactorLoginViewModelTest : BaseViewModelTest() {
         } returns LoginResult.Success
     }
     private val environmentRepository: EnvironmentRepository = mockk {
-        every { environment } returns Environment.Prod.Us
+        // Another server was selected after the sign-in started.
+        every { environment } returns Environment.Prod.Eu
     }
     private val resourceManager: ResourceManager = mockk()
 
@@ -1099,6 +1101,7 @@ class TwoFactorLoginViewModelTest : BaseViewModelTest() {
             isNewDeviceVerification = true,
         )
         val localAuthRepository: AuthRepository = mockk {
+            every { pendingLoginEnvironment } returns Environment.Prod.Us
             every { twoFactorResponse } returns TWO_FACTOR_RESPONSE
             every { duoTokenResultFlow } returns mutableDuoTokenResultFlow
             every { yubiKeyResultFlow } returns mutableYubiKeyResultFlow
