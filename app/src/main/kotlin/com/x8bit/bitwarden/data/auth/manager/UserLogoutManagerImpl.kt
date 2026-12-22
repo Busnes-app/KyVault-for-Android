@@ -16,7 +16,10 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSou
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -41,6 +44,8 @@ internal class UserLogoutManagerImpl(
     private val userNotificationPolicyManager: UserNotificationPolicyManager,
     dispatcherManager: DispatcherManager,
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
+    private val vaultUserKeyStore: VaultUserKeyStore? = null,
 ) : UserLogoutManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val mainScope = CoroutineScope(dispatcherManager.main)
@@ -70,8 +75,22 @@ internal class UserLogoutManagerImpl(
             ioScope.launch { credentialExchangeRegistryManager.unregister() }
         }
 
-        vaultKeyringFlowManager?.wipeForTier1(userId)
+        val hasKeyringEvidence = VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
+            userId = userId,
+            authDiskSource = authDiskSource,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
+            vaultUserKeyStore = vaultUserKeyStore,
+        )
+        val wipedKind = if (hasKeyringEvidence) {
+            vaultKeyringFlowManager?.wipeForTier1(userId) ?: true
+        } else {
+            true
+        }
         clearData(userId = userId)
+        if (hasKeyringEvidence && !wipedKind) {
+            // Re-assert durable provenance when kind removal failed so the account stays closed.
+            authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+        }
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
     }
 
@@ -105,9 +124,21 @@ internal class UserLogoutManagerImpl(
         val vaultPolicyBannerDismissedDate = settingsDiskSource
             .getVaultPolicyBannerDismissedDate(userId = userId)
         val shouldShowPlanBadge = settingsDiskSource.getShouldShowPlanBadge(userId = userId)
+        val hasKeyringEvidence = VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
+            userId = userId,
+            authDiskSource = authDiskSource,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
+            vaultUserKeyStore = vaultUserKeyStore,
+        )
+        val hadKeyringProvenance = authDiskSource.hasKeyringAccountProvenance(userId = userId)
 
-        vaultKeyringFlowManager?.wipeForTier2(userId)
+        if (hasKeyringEvidence) {
+            vaultKeyringFlowManager?.wipeForTier2(userId)
+        }
         clearData(userId = userId)
+        if (hadKeyringProvenance) {
+            authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+        }
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
 
         // Restore data that is still required
@@ -126,18 +157,20 @@ internal class UserLogoutManagerImpl(
                 )
             }
         }
-        authDiskSource.apply {
-            storeEncryptedPin(userId = userId, encryptedPin = encryptedPin)
-            storePinLength(userId = userId, pinLength = pinLength)
-            storePinProtectedUserKey(userId = userId, pinProtectedUserKey = pinProtectedUserKey)
-            storeEphemeralPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = ephemeralPinProtectedUserKeyEnvelope,
-            )
-            storePersistentPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = persistentPinProtectedUserKeyEnvelope,
-            )
+        if (!hasKeyringEvidence) {
+            authDiskSource.apply {
+                storeEncryptedPin(userId = userId, encryptedPin = encryptedPin)
+                storePinLength(userId = userId, pinLength = pinLength)
+                storePinProtectedUserKey(userId = userId, pinProtectedUserKey = pinProtectedUserKey)
+                storeEphemeralPinProtectedUserKeyEnvelope(
+                    userId = userId,
+                    pinProtectedUserKeyEnvelope = ephemeralPinProtectedUserKeyEnvelope,
+                )
+                storePersistentPinProtectedUserKeyEnvelope(
+                    userId = userId,
+                    pinProtectedUserKeyEnvelope = persistentPinProtectedUserKeyEnvelope,
+                )
+            }
         }
     }
 

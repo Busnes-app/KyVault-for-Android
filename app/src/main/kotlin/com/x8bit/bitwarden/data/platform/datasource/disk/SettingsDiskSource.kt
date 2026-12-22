@@ -609,4 +609,14 @@ interface SettingsDiskSource : FlightRecorderDiskSource {
      * Gets the screen data to resume to for the device identified by [userId] or null if no screen
      */
     fun getAppResumeScreen(userId: String): AppResumeScreenData?
+
+    /**
+     * Ensures [userId] has a non-Never vault timeout persisted synchronously via checked
+     * `commit()`, writing [defaultMinutes] when the current timeout is unset or Never.
+     * Returns `true` if no write was needed or `commit()` succeeded.
+     */
+    fun ensureDefaultKeyringTimeoutSynchronously(
+        userId: String,
+        defaultMinutes: Int,
+    ): Boolean = true
 }

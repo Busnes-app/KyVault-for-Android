@@ -7,7 +7,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
@@ -49,8 +52,8 @@ class VaultKeyringApiClient(
 
     @Serializable
     data class NativeExchangeResponse(
-        @SerialName("code") val code: String,
-        @SerialName("state") val state: String,
+        @SerialName("code") val code: String = "",
+        @SerialName("state") val state: String? = null,
     )
 
     @Serializable
@@ -112,13 +115,14 @@ class VaultKeyringApiClient(
             .build()
         return try {
             httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body.string()
+                val raw = readBoundedBody(resp)
                 if (!resp.isSuccessful) {
                     throw VaultKeyringException(
                         VaultKeyringErrorCode.UNAVAILABLE,
                         "Native start failed with HTTP ${resp.code}.",
                     )
                 }
+                VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
                 json.decodeFromString(NativeStartResponse.serializer(), raw)
             }
         } catch (e: IOException) {
@@ -144,7 +148,7 @@ class VaultKeyringApiClient(
             .build()
         return try {
             httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body.string()
+                val raw = readBoundedBody(resp)
                 if (!resp.isSuccessful) {
                     val code = if (resp.code == 400 || resp.code == 404) {
                         VaultKeyringErrorCode.CODE_EXPIRED
@@ -153,7 +157,21 @@ class VaultKeyringApiClient(
                     }
                     throw VaultKeyringException(code, "Native exchange failed with HTTP ${resp.code}.")
                 }
-                json.decodeFromString(NativeExchangeResponse.serializer(), raw)
+                VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
+                val parsed = json.decodeFromString(NativeExchangeResponse.serializer(), raw)
+                val returnedState = parsed.state
+                val stateMatches = !returnedState.isNullOrBlank() &&
+                    MessageDigest.isEqual(
+                        returnedState.toByteArray(StandardCharsets.UTF_8),
+                        request.state.toByteArray(StandardCharsets.UTF_8),
+                    )
+                if (parsed.code.isBlank() || !stateMatches) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                        "Native exchange response state mismatch.",
+                    )
+                }
+                parsed
             }
         } catch (e: IOException) {
             throw VaultKeyringException(
@@ -177,7 +195,7 @@ class VaultKeyringApiClient(
             .build()
         return try {
             httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body.string()
+                val raw = readBoundedBody(resp)
                 if (resp.code == 404) {
                     throw VaultKeyringException(
                         VaultKeyringErrorCode.BINDING_EXPIRED,
@@ -190,6 +208,7 @@ class VaultKeyringApiClient(
                         "Claiming keyring binding failed with HTTP ${resp.code}.",
                     )
                 }
+                VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
                 val parsed = json.decodeFromString(BindingResponseJson.serializer(), raw)
                 VaultKeyringBinding(
                     handoffExpected = parsed.handoffExpected,
@@ -227,15 +246,20 @@ class VaultKeyringApiClient(
             .build()
         return try {
             httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body.string()
+                val raw = readBoundedBody(resp)
                 when {
-                    resp.isSuccessful -> GetKeyringOutcome.Found(
-                        json.decodeFromString(KeyringEnvelopeResponse.serializer(), raw),
-                    )
+                    resp.isSuccessful -> {
+                        VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
+                        GetKeyringOutcome.Found(
+                            json.decodeFromString(KeyringEnvelopeResponse.serializer(), raw),
+                        )
+                    }
                     resp.code == 404 -> GetKeyringOutcome.NotInitialized
                     else -> GetKeyringOutcome.Failed(resp.code, "HTTP ${resp.code}")
                 }
             }
+        } catch (e: VaultKeyringException) {
+            GetKeyringOutcome.Failed(0, e.message ?: "Invalid keyring response")
         } catch (e: IOException) {
             GetKeyringOutcome.Failed(0, e.message ?: "Network error")
         }
@@ -266,6 +290,18 @@ class VaultKeyringApiClient(
         } catch (e: IOException) {
             InitializeOutcome.Failed(0, e.message ?: "Network error")
         }
+    }
+
+    private fun readBoundedBody(resp: Response): String {
+        val maxBytes = VaultKeyringJsonGuard.MAX_API_JSON_BYTES.toLong()
+        val source = resp.body.source()
+        if (source.request(maxBytes + 1L)) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                "Response body exceeds maximum allowed size.",
+            )
+        }
+        return source.readString(StandardCharsets.UTF_8)
     }
 
     companion object {

@@ -22,6 +22,8 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.PendingAuthRequestJso
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.serializer.WrappedAccountCryptographicStateSerializer
 import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.LegacySecureStorageMigrator
+import com.x8bit.bitwarden.data.platform.manager.sdk.statebridge.SdkStateBridge
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -1662,6 +1664,115 @@ class AuthDiskSourceTest {
 
         assertNull(authDiskSource.getV2EncryptedMigrationsGracePeriodStart(userId = mockUserId))
     }
+
+    @Test
+    fun `keyring storage refuses legacy unlock writes including via SdkStateBridge`() =
+        runTest {
+            val keyringUserId = "keyring-user-1"
+            val nonKeyringUserId = "legacy-user-1"
+            val keyringPrefs = FakeSharedPreferences()
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = keyringPrefs,
+                packageName = "org.kysecurity.vault",
+            ).apply {
+                registerOrVerifyAccount(
+                    VaultKeyringAccountStore.KeyringAccountMetadata(
+                        vaultUserUuid = keyringUserId,
+                        issuer = "https://id.krotri.app",
+                        orgId = "org-1",
+                        kyUserId = "ky-1",
+                        keyVersion = 1,
+                        hasMasterPassword = false,
+                    ),
+                )
+            }
+            val guardedAuthDiskSource = AuthDiskSourceImpl(
+                encryptedSharedPreferences = FakeSharedPreferences(),
+                keystoreEncryptedPreferences = FakeSharedPreferences(),
+                sharedPreferences = FakeSharedPreferences(),
+                legacySecureStorageMigrator = legacySecureStorageMigrator,
+                json = json,
+                vaultKeyringAccountStore = keyringStore,
+            )
+
+            // Direct writes to AuthDiskSourceImpl must all be refused for the keyring account.
+            guardedAuthDiskSource.storeEncryptedPin(keyringUserId, "enc-pin")
+            guardedAuthDiskSource.storePinLength(keyringUserId, 6)
+            @Suppress("DEPRECATION")
+            guardedAuthDiskSource.storePinProtectedUserKey(keyringUserId, "legacy-pin-key")
+            guardedAuthDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
+                keyringUserId,
+                "eph-env",
+            )
+            guardedAuthDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                keyringUserId,
+                "per-env",
+            )
+            guardedAuthDiskSource.storeUserAutoUnlockKey(keyringUserId, "auto-unlock-key")
+            guardedAuthDiskSource.storeUserBiometricUnlockKey(keyringUserId, "bio-key")
+            guardedAuthDiskSource.storeUserBiometricInitVector(keyringUserId, byteArrayOf(1, 2, 3))
+            guardedAuthDiskSource.storeDeviceKey(keyringUserId, "device-key")
+            guardedAuthDiskSource.storeShouldTrustDevice(keyringUserId, true)
+
+            // Writes arriving via SdkStateBridge must also be refused by the storage boundary.
+            val bridge = SdkStateBridge(
+                userId = keyringUserId,
+                authDiskSource = guardedAuthDiskSource,
+            )
+            bridge.setEncryptedPin("bridge-pin")
+            bridge.setPinLength(4u)
+            bridge.setEphemeralPinEnvelope("bridge-eph")
+            bridge.setPersistentPinEnvelope("bridge-per")
+
+            assertNull(guardedAuthDiskSource.getEncryptedPin(keyringUserId))
+            assertNull(guardedAuthDiskSource.getPinLength(keyringUserId))
+            @Suppress("DEPRECATION")
+            assertNull(guardedAuthDiskSource.getPinProtectedUserKey(keyringUserId))
+            assertNull(guardedAuthDiskSource.getEphemeralPinProtectedUserKeyEnvelope(keyringUserId))
+            assertNull(
+                guardedAuthDiskSource.getPersistentPinProtectedUserKeyEnvelope(keyringUserId),
+            )
+            assertNull(guardedAuthDiskSource.getUserAutoUnlockKey(keyringUserId))
+            assertNull(guardedAuthDiskSource.getUserBiometricUnlockKey(keyringUserId))
+            assertNull(guardedAuthDiskSource.getUserBiometricInitVector(keyringUserId))
+            assertNull(guardedAuthDiskSource.getDeviceKey(keyringUserId))
+            assertNull(guardedAuthDiskSource.getShouldTrustDevice(keyringUserId))
+
+            // Non-keyring account still stores deviceKey and preserves it across clearData().
+            guardedAuthDiskSource.storeDeviceKey(nonKeyringUserId, "trusted-device-key")
+            guardedAuthDiskSource.storeEncryptedPin(nonKeyringUserId, "non-keyring-pin")
+            assertEquals("trusted-device-key", guardedAuthDiskSource.getDeviceKey(nonKeyringUserId))
+            assertEquals("non-keyring-pin", guardedAuthDiskSource.getEncryptedPin(nonKeyringUserId))
+
+            guardedAuthDiskSource.clearData(nonKeyringUserId)
+            assertEquals(
+                "trusted-device-key",
+                guardedAuthDiskSource.getDeviceKey(nonKeyringUserId),
+            )
+            assertNull(guardedAuthDiskSource.getEncryptedPin(nonKeyringUserId))
+
+            // Storing tokens for a keyring account synchronously commits durable provenance.
+            guardedAuthDiskSource.storeAccountTokens(
+                userId = keyringUserId,
+                accountTokens = AccountTokensJson(
+                    accessToken = "kr-access",
+                    refreshToken = "kr-refresh",
+                ),
+            )
+            assertTrue(guardedAuthDiskSource.hasKeyringAccountProvenance(keyringUserId))
+
+            // Even if keyring metadata is wiped, provenance still refuses legacy writes.
+            keyringStore.clearAccount(keyringUserId)
+            assertFalse(keyringStore.isKeyringAccount(keyringUserId))
+            guardedAuthDiskSource.storeEncryptedPin(keyringUserId, "should-refuse")
+            guardedAuthDiskSource.storeDeviceKey(keyringUserId, "should-refuse-dk")
+            assertNull(guardedAuthDiskSource.getEncryptedPin(keyringUserId))
+            assertNull(guardedAuthDiskSource.getDeviceKey(keyringUserId))
+
+            // Full clearData removes provenance.
+            guardedAuthDiskSource.clearData(keyringUserId)
+            assertFalse(guardedAuthDiskSource.hasKeyringAccountProvenance(keyringUserId))
+        }
 }
 
 private const val USER_STATE_JSON = """

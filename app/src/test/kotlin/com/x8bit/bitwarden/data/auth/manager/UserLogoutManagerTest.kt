@@ -20,7 +20,9 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSou
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -28,6 +30,8 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import java.time.Instant
@@ -37,6 +41,8 @@ class UserLogoutManagerTest {
     private val authDiskSource: AuthDiskSource = mockk {
         every { userState = any() } just runs
         every { clearData(any()) } just runs
+        every { hasKeyringAccountProvenance(any()) } returns false
+        every { storeKeyringAccountProvenance(any(), any()) } returns true
     }
     private val generatorDiskSource: GeneratorDiskSource = mockk {
         every { clearData(any()) } just runs
@@ -419,6 +425,7 @@ class UserLogoutManagerTest {
     @Test
     fun `softLogout and wipeTokensAndKeyringForTier2 pass target userId to keyring flow manager`() {
         setupSoftLogoutStubs(userId = USER_ID_2)
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_2) } returns true
         every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_2) } returns false
         every { authDiskSource.storeAccountTokens(userId = USER_ID_1, accountTokens = null) } just runs
 
@@ -431,6 +438,153 @@ class UserLogoutManagerTest {
         verify(exactly = 1) {
             vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
             vaultKeyringFlowManager.wipeForTier2(USER_ID_1)
+        }
+    }
+
+    @Test
+    fun `softLogout skips PIN restore for keyring account while Tier 2 keeps non-keyring PIN`() {
+        val mockKeyringAccountStore = mockk<VaultKeyringAccountStore> {
+            every { isKeyringAccount(USER_ID_1) } returns true
+            every { isKeyringAccount(USER_ID_2) } returns false
+        }
+        val manager = UserLogoutManagerImpl(
+            authDiskSource = authDiskSource,
+            generatorDiskSource = generatorDiskSource,
+            passwordHistoryDiskSource = passwordHistoryDiskSource,
+            pushDiskSource = pushDiskSource,
+            settingsDiskSource = settingsDiskSource,
+            toastManager = toastManager,
+            vaultDiskSource = vaultDiskSource,
+            vaultSdkSource = vaultSdkSource,
+            dispatcherManager = FakeDispatcherManager(),
+            credentialExchangeRegistryManager = credentialExchangeRegistryManager,
+            userNotificationPolicyManager = userNotificationPolicyManager,
+            vaultKeyringFlowManager = vaultKeyringFlowManager,
+            vaultKeyringAccountStore = mockKeyringAccountStore,
+        )
+        setupSoftLogoutStubs(userId = USER_ID_1)
+        every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_1) } returns false
+        every {
+            authDiskSource.storeAccountTokens(userId = USER_ID_2, accountTokens = null)
+        } just runs
+
+        // Keyring account softLogout does NOT restore PIN material.
+        manager.softLogout(userId = USER_ID_1, reason = LogoutReason.Timeout)
+        verify(exactly = 0) {
+            authDiskSource.storeEncryptedPin(userId = USER_ID_1, encryptedPin = any())
+            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                userId = USER_ID_1,
+                pinProtectedUserKeyEnvelope = any(),
+            )
+            authDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
+                userId = USER_ID_1,
+                pinProtectedUserKeyEnvelope = any(),
+            )
+        }
+
+        // Non-keyring account Tier 2 wipe does NOT clear PIN material.
+        manager.wipeTokensAndKeyringForTier2(
+            userId = USER_ID_2,
+            reason = LogoutReason.RefreshForbidden,
+        )
+        verify(exactly = 0) {
+            authDiskSource.storeEncryptedPin(userId = USER_ID_2, encryptedPin = any())
+            authDiskSource.storePinLength(userId = USER_ID_2, pinLength = any())
+            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                userId = USER_ID_2,
+                pinProtectedUserKeyEnvelope = any(),
+            )
+        }
+        verify(exactly = 1) {
+            vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
+        }
+    }
+
+    @Test
+    fun `ordinary account logout does not enter keyring cleanup even when keyring commit fails`() {
+        val pendingWipeDir = java.nio.file.Files.createTempDirectory("ord-logout-wipes").toFile()
+        try {
+            val failingEditor = mockk<android.content.SharedPreferences.Editor>(relaxed = true) {
+                every { commit() } returns false
+            }
+            val failingPrefs = mockk<android.content.SharedPreferences>(relaxed = true) {
+                every { edit() } returns failingEditor
+                every { contains(any()) } returns false
+                every { getString(any(), any()) } returns null
+                every { getInt(any(), any()) } returns 0
+                every { all } returns emptyMap<String, Any?>()
+            }
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = failingPrefs,
+                packageName = "org.kysecurity.vault",
+                pendingWipeDir = pendingWipeDir,
+            )
+            val userKeyStore = mockk<VaultUserKeyStore>(relaxed = true) {
+                every { hasCachedRecordForAccount(USER_ID_1) } returns false
+                every { inspectOwnershipForAccount(USER_ID_1) } returns
+                    VaultUserKeyStore.CacheOwnershipState.NONE
+            }
+            val flowManager = mockk<VaultKeyringFlowManager>(relaxed = true)
+            every { authDiskSource.userState } returns SINGLE_USER_STATE_1
+            every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns false
+            every { authDiskSource.storeKeyringAccountProvenance(USER_ID_1, any()) } returns false
+
+            val manager = UserLogoutManagerImpl(
+                authDiskSource = authDiskSource,
+                generatorDiskSource = generatorDiskSource,
+                passwordHistoryDiskSource = passwordHistoryDiskSource,
+                pushDiskSource = pushDiskSource,
+                settingsDiskSource = settingsDiskSource,
+                toastManager = toastManager,
+                vaultDiskSource = vaultDiskSource,
+                vaultSdkSource = vaultSdkSource,
+                dispatcherManager = FakeDispatcherManager(),
+                credentialExchangeRegistryManager = credentialExchangeRegistryManager,
+                userNotificationPolicyManager = userNotificationPolicyManager,
+                vaultKeyringFlowManager = flowManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = userKeyStore,
+            )
+
+            manager.logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+
+            verify(exactly = 0) { flowManager.wipeForTier1(any()) }
+            verify(exactly = 0) {
+                authDiskSource.storeKeyringAccountProvenance(USER_ID_1, any())
+            }
+            assertFalse(keyringStore.isKeyringAccount(USER_ID_1))
+            assertFalse(keyringStore.isWipePending(USER_ID_1))
+            assertTrue(pendingWipeDir.listFiles().orEmpty().isEmpty())
+
+            // Simulated restart with a fresh store instance still sees the account as ordinary.
+            val restartedStore = VaultKeyringAccountStore(
+                prefs = failingPrefs,
+                packageName = "org.kysecurity.vault",
+                pendingWipeDir = pendingWipeDir,
+            )
+            assertFalse(restartedStore.isKeyringAccount(USER_ID_1))
+            assertFalse(restartedStore.isWipePending(USER_ID_1))
+        } finally {
+            pendingWipeDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `softLogout preserves keyring provenance and failed tier1 wipe reasserts provenance`() {
+        every { authDiskSource.userState } returns SINGLE_USER_STATE_1
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+        every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns false
+        setupSoftLogoutStubs(userId = USER_ID_1)
+        every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_1) } returns false
+
+        userLogoutManager.softLogout(userId = USER_ID_1, reason = LogoutReason.Timeout)
+        verify(exactly = 1) {
+            authDiskSource.storeKeyringAccountProvenance(userId = USER_ID_1, isKeyring = true)
+        }
+
+        userLogoutManager.logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+        verify(exactly = 2) {
+            authDiskSource.storeKeyringAccountProvenance(userId = USER_ID_1, isKeyring = true)
         }
     }
 

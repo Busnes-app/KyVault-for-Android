@@ -12,6 +12,7 @@ import com.x8bit.bitwarden.data.platform.repository.model.ClearClipboardFrequenc
 import com.x8bit.bitwarden.data.platform.repository.model.UriMatchType
 import com.x8bit.bitwarden.data.platform.repository.model.VaultSection
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -1951,5 +1952,46 @@ class SettingsDiskSourceTest {
         settingsDiskSource.browserAutofillDialogReshowTime = timeInstant
         val actual = fakeSharedPreferences.getLong(browserAutofillDialogReshowTimeKey, 0L)
         assertEquals(timeMs, actual)
+    }
+
+    @Test
+    fun `storeVaultTimeoutInMinutes refuses Never timeout for keyring accounts`() {
+        val keyringUserId = "keyring-user-timeout"
+        val legacyUserId = "legacy-user-timeout"
+        val keyringStore = VaultKeyringAccountStore(
+            prefs = FakeSharedPreferences(),
+            packageName = "org.kysecurity.vault",
+        ).apply {
+            registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = keyringUserId,
+                    issuer = "https://id.krotri.app",
+                    orgId = "org-1",
+                    kyUserId = "ky-1",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+        }
+        val guardedSettingsDiskSource = SettingsDiskSourceImpl(
+            sharedPreferences = FakeSharedPreferences(),
+            json = json,
+            flightRecorderDiskSource = mockk(),
+            vaultKeyringAccountStore = keyringStore,
+        )
+
+        // Default read for keyring account never returns null (Never).
+        assertEquals(15, guardedSettingsDiskSource.getVaultTimeoutInMinutes(keyringUserId))
+
+        // Finite timeout succeeds; attempting to store null (Never) is refused.
+        guardedSettingsDiskSource.storeVaultTimeoutInMinutes(keyringUserId, 5)
+        assertEquals(5, guardedSettingsDiskSource.getVaultTimeoutInMinutes(keyringUserId))
+        guardedSettingsDiskSource.storeVaultTimeoutInMinutes(keyringUserId, null)
+        assertEquals(5, guardedSettingsDiskSource.getVaultTimeoutInMinutes(keyringUserId))
+
+        // Non-keyring account still supports storing null (Never).
+        guardedSettingsDiskSource.storeVaultTimeoutInMinutes(legacyUserId, 5)
+        guardedSettingsDiskSource.storeVaultTimeoutInMinutes(legacyUserId, null)
+        assertNull(guardedSettingsDiskSource.getVaultTimeoutInMinutes(legacyUserId))
     }
 }

@@ -50,6 +50,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkFolder
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkAccount
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
 import com.x8bit.bitwarden.data.vault.repository.util.toVaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.KeyringVerifiedUserKey
 import com.x8bit.bitwarden.ui.vault.feature.vault.model.VaultFilterType
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toFilteredList
 import kotlinx.coroutines.CoroutineScope
@@ -285,6 +286,30 @@ internal class VaultRepositoryImpl(
             decryptedUserKey = decryptedUserKey,
         ),
     )
+
+    override suspend fun unlockVaultWithKeyringKey(
+        verifiedKey: KeyringVerifiedUserKey,
+        isStillCurrent: () -> Boolean,
+    ): VaultUnlockResult {
+        val userId = verifiedKey.vaultUserUuid
+        val account = authDiskSource.userState?.accounts?.get(userId)
+            ?: return VaultUnlockResult.InvalidStateError(error = NoActiveUserException())
+        val accountCryptographicState = authDiskSource
+            .getAccountCryptographicState(userId = userId)
+            ?: return VaultUnlockResult.InvalidStateError(
+                error = MissingPropertyException("Account Cryptographic State"),
+            )
+        val organizationKeys = authDiskSource.getOrganizationKeys(userId = userId)
+        return vaultLockManager.unlockVaultWithKeyringKey(
+            accountCryptographicState = accountCryptographicState,
+            userId = userId,
+            email = account.profile.email,
+            kdf = account.profile.toSdkParams(),
+            verifiedKey = verifiedKey,
+            organizationKeys = organizationKeys,
+            isStillCurrent = isStillCurrent,
+        )
+    }
 
     override suspend fun unlockVaultWithBiometrics(cipher: Cipher): VaultUnlockResult {
         val userId = activeUserId

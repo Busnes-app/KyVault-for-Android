@@ -263,6 +263,7 @@ class VaultKeyringFlowIntegrationTest {
             )
 
             flowManager.startNativeFlow(allowLoopbackHttp = true)
+            val startEpoch = flowManager.currentFlowEpoch
 
             val bindingForSeal = VaultKeyringBinding(
                 handoffExpected = true,
@@ -289,8 +290,9 @@ class VaultKeyringFlowIntegrationTest {
             assertTrue(accepted)
 
             val outcome = flowManager.completeKeyringUnlock(
-                accessToken = "bearer-token-race",
+                accessToken = mockJwtForSubject(testVaultUserUuid),
                 vaultUserUuid = testVaultUserUuid,
+                expectedFlowEpoch = startEpoch,
                 generateFirstOpenKeys = {
                     VaultKeyringFlowManager.GeneratedAccountKeys(
                         userKey = ByteArray(64) { 0x55 },
@@ -806,29 +808,31 @@ class VaultKeyringFlowIntegrationTest {
         }
         server.start()
         try {
-            // 1. Advancing clock past 18-minute TTL rejects completeKeyringUnlock with SEED_MISSING.
-            var clockMs = 1_000_000L
+            // 1. Monotonic elapsed-realtime clock enforces the 18-minute TTL.
+            var monotonicMs = 1_000_000L
             val clockFlowManager = VaultKeyringFlowManager(
                 apiClient = VaultKeyringApiClient(),
                 accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
                 userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
-                nowMs = { clockMs },
+                elapsedRealtimeMs = { monotonicMs },
                 isHostedBrand = true,
                 hostedVaultOrigin = origin,
                 hostedVaultHost = "127.0.0.1",
                 hostedIssuerOrigin = issuer,
             )
             clockFlowManager.startNativeFlow(allowLoopbackHttp = true)
+            val clockEpoch = clockFlowManager.currentFlowEpoch
             assertTrue(
                 clockFlowManager.deliverCallback(
                     rawUri = "$redirectUri?code=idp-code&state=${captured["state"]}",
                     allowLoopbackHttp = true,
                 ).await(),
             )
-            clockMs += VaultKeyringProtocol.SEED_TTL_MS + 1L
+            monotonicMs += VaultKeyringProtocol.SEED_TTL_MS + 1L
             val expiredOutcome = clockFlowManager.completeKeyringUnlock(
-                accessToken = "bearer-expired",
+                accessToken = mockJwtForSubject(testVaultUserUuid),
                 vaultUserUuid = testVaultUserUuid,
+                expectedFlowEpoch = clockEpoch,
                 generateFirstOpenKeys = { error("must not generate keys after TTL") },
             )
             assertTrue(expiredOutcome is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed)
@@ -839,10 +843,12 @@ class VaultKeyringFlowIntegrationTest {
 
             // 2. Scheduled expiry timer automatically wipes abandoned acceptedCallback without
             //    completeKeyringUnlock ever being called.
+            var timerMonotonicMs = 10_000L
             val timerFlowManager = VaultKeyringFlowManager(
                 apiClient = VaultKeyringApiClient(),
                 accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
                 userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
+                elapsedRealtimeMs = { timerMonotonicMs },
                 isHostedBrand = true,
                 hostedVaultOrigin = origin,
                 hostedVaultHost = "127.0.0.1",
@@ -850,6 +856,7 @@ class VaultKeyringFlowIntegrationTest {
                 seedTtlMs = 80L,
             )
             timerFlowManager.startNativeFlow(allowLoopbackHttp = true)
+            val timerEpoch = timerFlowManager.currentFlowEpoch
             assertTrue(
                 timerFlowManager.deliverCallback(
                     rawUri = "$redirectUri?code=idp-code-2&state=${captured["state"]}",
@@ -858,7 +865,8 @@ class VaultKeyringFlowIntegrationTest {
             )
             assertTrue(timerFlowManager.events.value is VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange)
 
-            // Wait for the scheduled TTL timer to fire.
+            // Advance the controllable monotonic clock past TTL and wait for the scheduled timer.
+            timerMonotonicMs += 200L
             val deadline = System.currentTimeMillis() + 3_000L
             while (timerFlowManager.events.value is VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange &&
                 System.currentTimeMillis() < deadline
@@ -872,8 +880,9 @@ class VaultKeyringFlowIntegrationTest {
                 "Scheduled TTL wipe must expire ReadyForTokenExchange with SEED_MISSING, got $eventAfterTtl",
             )
             val afterTimerOutcome = timerFlowManager.completeKeyringUnlock(
-                accessToken = "bearer-after-timer",
+                accessToken = mockJwtForSubject(testVaultUserUuid),
                 vaultUserUuid = testVaultUserUuid,
+                expectedFlowEpoch = timerEpoch,
                 generateFirstOpenKeys = { error("must not run after scheduled wipe") },
             )
             assertTrue(afterTimerOutcome is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed)
@@ -959,6 +968,7 @@ class VaultKeyringFlowIntegrationTest {
             // 3. claimBinding IOException -> UnlockWithKeyringOutcome.Failed(UNAVAILABLE), NOT DECRYPT_FAILED.
             failPath = "/keyring/binding"
             flowManager.startNativeFlow(allowLoopbackHttp = true)
+            val claimEpoch = flowManager.currentFlowEpoch
             assertTrue(
                 flowManager.deliverCallback(
                     rawUri = "$redirectUri?code=idp-code-2&state=${captured["state"]}",
@@ -966,8 +976,9 @@ class VaultKeyringFlowIntegrationTest {
                 ).await(),
             )
             val claimOutcome = flowManager.completeKeyringUnlock(
-                accessToken = "bearer-net-fail",
+                accessToken = mockJwtForSubject(testVaultUserUuid),
                 vaultUserUuid = testVaultUserUuid,
+                expectedFlowEpoch = claimEpoch,
                 generateFirstOpenKeys = { error("must not generate keys on network error") },
             )
             assertTrue(
@@ -1057,6 +1068,15 @@ class VaultKeyringFlowIntegrationTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    private fun mockJwtForSubject(subject: String): String {
+        val enc = Base64.getUrlEncoder().withoutPadding()
+        val header = enc.encodeToString("""{"alg":"none"}""".toByteArray(StandardCharsets.UTF_8))
+        val payload = enc.encodeToString(
+            """{"sub":"$subject","exp":9999999999}""".toByteArray(StandardCharsets.UTF_8),
+        )
+        return "$header.$payload.sig"
     }
 
     private fun enc(v: String): String = URLEncoder.encode(v, StandardCharsets.UTF_8.name())

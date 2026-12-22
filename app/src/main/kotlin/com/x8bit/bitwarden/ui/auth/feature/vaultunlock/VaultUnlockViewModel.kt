@@ -30,7 +30,6 @@ import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
-import com.x8bit.bitwarden.ky.keyring.VaultKeyringProtocol
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.model.UnlockType
@@ -94,6 +93,12 @@ class VaultUnlockViewModel @AssistedInject constructor(
             )
         }
 
+        val isKeyringAccount = vaultKeyringAccountStore.isKeyringAccount(activeAccount.userId)
+        val keyringIssuer = if (isKeyringAccount) {
+            vaultKeyringAccountStore.getAccountKind(activeAccount.userId)?.issuer
+        } else {
+            null
+        }
         val specialCircumstance = specialCircumstanceManager.specialCircumstance
         val showAccountMenu =
             route.unlockType == UnlockType.STANDARD &&
@@ -109,7 +114,15 @@ class VaultUnlockViewModel @AssistedInject constructor(
             environmentUrl = activeAccount.environment.label,
             input = "",
             isBiometricEnabled = activeAccount.isBiometricsEnabled,
-            isBiometricsValid = authRepository.isBiometricIntegrityValid(activeAccount.userId),
+            isBiometricsValid = if (isKeyringAccount) {
+                keyringIssuer != null &&
+                    vaultUserKeyStore.hasCachedKeyFor(
+                        vaultUserUuid = activeAccount.userId,
+                        issuer = keyringIssuer,
+                    )
+            } else {
+                authRepository.isBiometricIntegrityValid(activeAccount.userId)
+            },
             showAccountMenu = showAccountMenu,
             showBiometricInvalidatedMessage = false,
             vaultUnlockType = vaultUnlockType,
@@ -132,6 +145,27 @@ class VaultUnlockViewModel @AssistedInject constructor(
          */
         fun create(route: AuthGraph.VaultUnlockRoute): VaultUnlockViewModel
     }
+
+    private data class PendingKeyringPrompt(
+        val userId: String,
+        val issuer: String,
+        val accountGeneration: Long,
+        val cacheRevision: Long,
+    )
+
+    /**
+     * Incremented on every active-account switch (including A -> B -> A) so late biometric
+     * callbacks and suspended SDK initializations cannot unlock or mutate the wrong session.
+     */
+    private var activeAccountGeneration: Long = 0L
+
+    private var lastObservedActiveUserId: String? = state.userId
+
+    /**
+     * Tracks the `(userId, issuer, accountGeneration)` bound to an open keyring biometric prompt
+     * so a late authentication callback after an account or issuer switch is cleanly ignored.
+     */
+    private var pendingKeyringPrompt: PendingKeyringPrompt? = null
 
     init {
         authRepository
@@ -248,6 +282,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
     }
 
     private fun handleSwitchAccountClick(action: VaultUnlockAction.SwitchAccountClick) {
+        onActiveAccountChanged(newActiveUserId = action.accountSummary.userId)
         authRepository.switchAccount(userId = action.accountSummary.userId)
     }
 
@@ -256,15 +291,31 @@ class VaultUnlockViewModel @AssistedInject constructor(
     }
 
     private fun handleBiometricsUnlockClick() {
-        if (vaultKeyringAccountStore.hasKeyringWrap(state.userId)) {
-            val metadata = vaultKeyringAccountStore.getMetadata(state.userId)
+        if (vaultKeyringAccountStore.isKeyringAccount(state.userId)) {
+            val kind = vaultKeyringAccountStore.getAccountKind(state.userId)
+            if (kind == null) {
+                pendingKeyringPrompt = null
+                mutableStateFlow.update {
+                    it.copy(
+                        isBiometricsValid = false,
+                        showBiometricInvalidatedMessage = true,
+                    )
+                }
+                return
+            }
             when (
                 val prepared = vaultUserKeyStore.prepareUnlock(
                     expectedVaultUserUuid = state.userId,
-                    expectedIssuer = metadata?.issuer,
+                    expectedIssuer = kind.issuer,
                 )
             ) {
                 is VaultUserKeyStore.PrepareResult.Ready -> {
+                    pendingKeyringPrompt = PendingKeyringPrompt(
+                        userId = state.userId,
+                        issuer = kind.issuer,
+                        accountGeneration = activeAccountGeneration,
+                        cacheRevision = vaultUserKeyStore.changesFlow.value,
+                    )
                     sendEvent(
                         event = VaultUnlockEvent.PromptForBiometrics(
                             cipher = prepared.cipher,
@@ -276,6 +327,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
                 VaultUserKeyStore.PrepareResult.NoDeviceLock,
                 VaultUserKeyStore.PrepareResult.Invalidated,
                     -> {
+                    pendingKeyringPrompt = null
                     // Spec §7.5 & Test A3: no cached unlock for this account (or cache wiped);
                     // prompt fresh Krotri Account unlock without regenerating the user key.
                     mutableStateFlow.update {
@@ -290,6 +342,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
         }
         val cipher = authRepository.getOrCreateCipher(state.userId)
         if (cipher != null) {
+            pendingKeyringPrompt = null
             sendEvent(
                 event = VaultUnlockEvent.PromptForBiometrics(
                     cipher = cipher,
@@ -306,39 +359,69 @@ class VaultUnlockViewModel @AssistedInject constructor(
         }
     }
 
+    @Suppress("ReturnCount")
     private fun handleBiometricsUnlockSuccess(action: VaultUnlockAction.BiometricsUnlockSuccess) {
         val activeUserId = authRepository.activeUserId ?: return
-        mutableStateFlow.update { it.copy(dialog = VaultUnlockState.VaultUnlockDialog.Loading) }
-        viewModelScope.launch {
-            val vaultUnlockResult = if (vaultKeyringAccountStore.hasKeyringWrap(activeUserId)) {
-                val scope = vaultKeyringAccountStore.getRecordScope(activeUserId)
-                if (scope == null) {
-                    vaultUserKeyStore.wipeForAccount(vaultUserUuid = activeUserId)
-                    VaultUnlockResult.BiometricDecodingError(error = null)
-                } else {
-                    when (val decrypted = vaultUserKeyStore.finishUnlock(action.cipher, scope)) {
-                        is VaultUserKeyStore.DecryptResult.Success -> {
-                            try {
-                                val b64Key = VaultKeyringProtocol.encodeSdkDecryptedUserKey(
-                                    decrypted.userKey,
-                                )
-                                vaultRepo.unlockVaultWithDecryptedUserKey(
-                                    userId = activeUserId,
-                                    decryptedUserKey = b64Key,
-                                )
-                            } finally {
-                                decrypted.userKey.fill(0)
+        val expectedPrompt = pendingKeyringPrompt
+        pendingKeyringPrompt = null
+        if (vaultKeyringAccountStore.isKeyringAccount(activeUserId)) {
+            val boundPrompt = expectedPrompt ?: return
+            val boundScope = vaultKeyringAccountStore.getRecordScope(activeUserId) ?: return
+            if (!isPromptStillCurrent(boundPrompt) || boundPrompt.issuer != boundScope.issuer) {
+                // Active account, issuer, or generation changed while prompt was open; drop.
+                return
+            }
+            mutableStateFlow.update { it.copy(dialog = VaultUnlockState.VaultUnlockDialog.Loading) }
+            viewModelScope.launch {
+                val vaultUnlockResult = when (
+                    val decrypted = vaultUserKeyStore.finishUnlock(action.cipher, boundScope)
+                ) {
+                    is VaultUserKeyStore.DecryptResult.Success -> {
+                        try {
+                            if (!isPromptStillCurrent(boundPrompt)) {
+                                clearStaleLoadingDialogIfMatchingUser(boundPrompt.userId)
+                                return@launch
                             }
-                        }
-
-                        VaultUserKeyStore.DecryptResult.Invalidated -> {
-                            VaultUnlockResult.BiometricDecodingError(error = null)
+                            vaultRepo.unlockVaultWithKeyringKey(
+                                verifiedKey = decrypted.verifiedKey,
+                                isStillCurrent = { isPromptStillCurrent(boundPrompt) },
+                            )
+                        } finally {
+                            decrypted.verifiedKey.wipe()
                         }
                     }
+
+                    VaultUserKeyStore.DecryptResult.Invalidated -> {
+                        VaultUnlockResult.BiometricDecodingError(error = null)
+                    }
                 }
-            } else {
-                vaultRepo.unlockVaultWithBiometrics(cipher = action.cipher)
+                if (!isPromptStillCurrent(boundPrompt)) {
+                    if (vaultUnlockResult is VaultUnlockResult.Success) {
+                        vaultRepo.lockVault(
+                            userId = boundPrompt.userId,
+                            isUserInitiated = false,
+                        )
+                    }
+                    clearStaleLoadingDialogIfMatchingUser(boundPrompt.userId)
+                    return@launch
+                }
+                sendAction(
+                    VaultUnlockAction.Internal.ReceiveVaultUnlockResult(
+                        userId = boundPrompt.userId,
+                        vaultUnlockResult = vaultUnlockResult,
+                        isBiometricLogin = true,
+                    ),
+                )
             }
+            return
+        }
+        if (expectedPrompt != null) {
+            // A keyring prompt completed after switching to a non-keyring account; ignore it.
+            return
+        }
+        mutableStateFlow.update { it.copy(dialog = VaultUnlockState.VaultUnlockDialog.Loading) }
+        viewModelScope.launch {
+            val vaultUnlockResult = vaultRepo.unlockVaultWithBiometrics(cipher = action.cipher)
             sendAction(
                 VaultUnlockAction.Internal.ReceiveVaultUnlockResult(
                     userId = activeUserId,
@@ -351,6 +434,9 @@ class VaultUnlockViewModel @AssistedInject constructor(
 
     private fun handleUnlockClick() {
         val activeUserId = authRepository.activeUserId ?: return
+        if (vaultKeyringAccountStore.isKeyringAccount(activeUserId)) {
+            return
+        }
 
         if (state.input.isEmpty()) {
             mutableStateFlow.update {
@@ -434,7 +520,9 @@ class VaultUnlockViewModel @AssistedInject constructor(
             }
 
             is VaultUnlockResult.BiometricDecodingError -> {
-                authRepository.clearBiometrics(userId = state.userId)
+                if (!vaultKeyringAccountStore.isKeyringAccount(state.userId)) {
+                    authRepository.clearBiometrics(userId = state.userId)
+                }
                 mutableStateFlow.update {
                     it.copy(
                         isBiometricsValid = false,
@@ -489,7 +577,9 @@ class VaultUnlockViewModel @AssistedInject constructor(
     ) {
         val failureCount = state.keystoreAuthorizationFailureCount + 1
         if (failureCount >= KEYSTORE_AUTH_FAILURES_BEFORE_CLEAR) {
-            authRepository.clearBiometrics(userId = state.userId)
+            if (!vaultKeyringAccountStore.isKeyringAccount(state.userId)) {
+                authRepository.clearBiometrics(userId = state.userId)
+            }
             mutableStateFlow.update {
                 it.copy(
                     isBiometricsValid = false,
@@ -521,7 +611,12 @@ class VaultUnlockViewModel @AssistedInject constructor(
     ) {
         // Leave the current data alone if there is no UserState; we are in the process of logging
         // out.
-        val userState = action.userState ?: return
+        val userState = action.userState ?: run {
+            onActiveAccountChanged(newActiveUserId = null)
+            return
+        }
+
+        onActiveAccountChanged(newActiveUserId = userState.activeUserId)
 
         // If the Vault is being unlocked for a FIDO 2 request, make sure we're unlocking the
         // correct Vault
@@ -541,6 +636,12 @@ class VaultUnlockViewModel @AssistedInject constructor(
         mutableStateFlow.update {
             val accountSummaries = userState.toAccountSummaries()
             val activeAccountSummary = userState.toActiveAccountSummary()
+            val isKeyring = vaultKeyringAccountStore.isKeyringAccount(userState.activeUserId)
+            val keyringIssuer = if (isKeyring) {
+                vaultKeyringAccountStore.getAccountKind(userState.activeUserId)?.issuer
+            } else {
+                null
+            }
             it.copy(
                 userId = userState.activeUserId,
                 initials = activeAccountSummary.initials,
@@ -548,6 +649,15 @@ class VaultUnlockViewModel @AssistedInject constructor(
                 accountSummaries = accountSummaries,
                 email = activeAccountSummary.email,
                 isBiometricEnabled = userState.activeAccount.isBiometricsEnabled,
+                isBiometricsValid = if (isKeyring) {
+                    keyringIssuer != null &&
+                        vaultUserKeyStore.hasCachedKeyFor(
+                            vaultUserUuid = userState.activeUserId,
+                            issuer = keyringIssuer,
+                        )
+                } else {
+                    it.isBiometricsValid
+                },
                 vaultUnlockType = userState.activeAccount.vaultUnlockType,
                 input = "",
                 hasMasterPassword = userState.activeAccount.hasMasterPassword,
@@ -564,9 +674,66 @@ class VaultUnlockViewModel @AssistedInject constructor(
     }
 
     private fun promptForBiometricsIfAvailable() {
+        if (vaultKeyringAccountStore.isKeyringAccount(state.userId)) {
+            if (!state.showBiometricLogin || state.isFromLockFlow) return
+            val kind = vaultKeyringAccountStore.getAccountKind(state.userId) ?: return
+            when (
+                val prepared = vaultUserKeyStore.prepareUnlock(
+                    expectedVaultUserUuid = state.userId,
+                    expectedIssuer = kind.issuer,
+                )
+            ) {
+                is VaultUserKeyStore.PrepareResult.Ready -> {
+                    pendingKeyringPrompt = PendingKeyringPrompt(
+                        userId = state.userId,
+                        issuer = kind.issuer,
+                        accountGeneration = activeAccountGeneration,
+                        cacheRevision = vaultUserKeyStore.changesFlow.value,
+                    )
+                    sendEvent(VaultUnlockEvent.PromptForBiometrics(cipher = prepared.cipher))
+                }
+
+                VaultUserKeyStore.PrepareResult.DifferentAccount,
+                VaultUserKeyStore.PrepareResult.NoDeviceLock,
+                VaultUserKeyStore.PrepareResult.Invalidated,
+                    -> {
+                    pendingKeyringPrompt = null
+                }
+            }
+            return
+        }
         val cipher = authRepository.getOrCreateCipher(state.userId)
         if (state.showBiometricLogin && cipher != null && !state.isFromLockFlow) {
+            pendingKeyringPrompt = null
             sendEvent(VaultUnlockEvent.PromptForBiometrics(cipher = cipher))
+        }
+    }
+
+    private fun onActiveAccountChanged(newActiveUserId: String?) {
+        if (newActiveUserId != lastObservedActiveUserId) {
+            lastObservedActiveUserId = newActiveUserId
+            activeAccountGeneration++
+        }
+    }
+
+    private fun isPromptStillCurrent(prompt: PendingKeyringPrompt): Boolean =
+        authRepository.activeUserId == prompt.userId &&
+            activeAccountGeneration == prompt.accountGeneration &&
+            vaultUserKeyStore.changesFlow.value == prompt.cacheRevision &&
+            authRepository.userStateFlow.value
+                ?.accounts
+                ?.firstOrNull { it.userId == prompt.userId }
+                ?.isLoggedIn != false
+
+    private fun clearStaleLoadingDialogIfMatchingUser(userId: String) {
+        mutableStateFlow.update { current ->
+            if (current.userId == userId &&
+                current.dialog is VaultUnlockState.VaultUnlockDialog.Loading
+            ) {
+                current.copy(dialog = null)
+            } else {
+                current
+            }
         }
     }
 }

@@ -16,6 +16,7 @@ import com.bitwarden.core.data.manager.realtime.RealtimeManager
 import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.crypto.HashPurpose
+import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.data.manager.appstate.FakeAppStateManager
 import com.bitwarden.data.manager.appstate.model.AppCreationState
 import com.bitwarden.data.manager.appstate.model.AppForegroundState
@@ -44,6 +45,9 @@ import com.x8bit.bitwarden.data.vault.manager.model.VaultStateEvent
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeTokenJson
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyRecordFormat
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -53,12 +57,14 @@ import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -66,13 +72,23 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @Suppress("LargeClass")
 class VaultLockManagerTest {
+    @TempDir
+    lateinit var tempDir: File
+
     private val broadcastReceiver = slot<BroadcastReceiver>()
     private val context: Context = mockk {
         @SuppressLint("UnspecifiedRegisterReceiverFlag")
@@ -2436,6 +2452,397 @@ class VaultLockManagerTest {
             )
         }
     }
+
+    @Test
+    fun `keyring account rejects legacy unlock and auto-unlock across restart and autofill`() =
+        runTest {
+            val issuer = "https://id.krotri.app"
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            ).apply {
+                registerOrVerifyAccount(
+                    VaultKeyringAccountStore.KeyringAccountMetadata(
+                        vaultUserUuid = USER_ID,
+                        issuer = issuer,
+                        orgId = "org-1",
+                        kyUserId = "ky-1",
+                        keyVersion = 1,
+                        hasMasterPassword = false,
+                    ),
+                )
+            }
+            val backend = object : VaultUserKeyStore.KeyStoreBackend {
+                private val keys = mutableMapOf<String, SecretKey>()
+                private val random = SecureRandom()
+                override fun getKey(alias: String): SecretKey? = keys[alias]
+                override fun generateKey(alias: String): SecretKey =
+                    KeyGenerator.getInstance("AES").apply { init(256, random) }.generateKey()
+                        .also { keys[alias] = it }
+                override fun deleteKey(alias: String) {
+                    keys.remove(alias)
+                }
+                override fun createEncryptCipher(key: SecretKey): Cipher =
+                    Cipher.getInstance("AES/GCM/NoPadding").apply {
+                        val iv = ByteArray(12).also { random.nextBytes(it) }
+                        init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+                    }
+                override fun createDecryptCipher(key: SecretKey, iv: ByteArray): Cipher =
+                    Cipher.getInstance("AES/GCM/NoPadding").apply {
+                        init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                    }
+            }
+            val userKeyStore = VaultUserKeyStore(tempDir, { true }, backend)
+            val localAuthDiskSource = FakeAuthDiskSource()
+            val localAppStateManager = FakeAppStateManager()
+            val localVaultSdkSource: VaultSdkSource = mockk {
+                every { clearCrypto(userId = any()) } just runs
+            }
+
+            localAuthDiskSource.storeAccountTokens(
+                userId = USER_ID,
+                accountTokens = AccountTokensJson(
+                    accessToken = "access-$USER_ID",
+                    refreshToken = "refresh-$USER_ID",
+                ),
+            )
+            localAuthDiskSource.userState = MOCK_USER_STATE
+            localAuthDiskSource.storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
+            // Seed stale auto-unlock key and Never timeout to simulate restart and autofill.
+            localAuthDiskSource.storeUserAutoUnlockKey(USER_ID, "stale-auto-unlock-key")
+            mutableVaultTimeoutStateFlow.value = VaultTimeout.Never
+            localAppStateManager.appCreationState = AppCreationState.Created(isAutoFill = false)
+
+            val guardedManager = VaultLockManagerImpl(
+                context = context,
+                clock = FIXED_CLOCK,
+                realtimeManager = realtimeManager,
+                authDiskSource = localAuthDiskSource,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = localVaultSdkSource,
+                settingsRepository = settingsRepository,
+                appStateManager = localAppStateManager,
+                userLogoutManager = userLogoutManager,
+                trustedDeviceManager = trustedDeviceManager,
+                dispatcherManager = fakeDispatcherManager,
+                kdfManager = kdfManager,
+                pinProtectedUserKeyManager = pinProtectedUserKeyManager,
+                passwordPolicyManager = passwordPolicyManager,
+                keyRotationManager = keyRotationManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = userKeyStore,
+            )
+
+            // Neither app restart nor autofill launch may auto-unlock a keyring account.
+            assertFalse(guardedManager.isVaultUnlocked(USER_ID))
+            localAppStateManager.appCreationState = AppCreationState.Created(isAutoFill = true)
+            assertFalse(guardedManager.isVaultUnlocked(USER_ID))
+
+            // Every legacy InitUserCryptoMethod is unconditionally rejected for keyring accounts.
+            val legacyMethods = listOf(
+                InitUserCryptoMethod.MasterPasswordUnlock(
+                    password = "pw",
+                    masterPasswordUnlock = MOCK_MASTER_PASSWORD_UNLOCK_DATA,
+                ),
+                InitUserCryptoMethod.Pin(
+                    pin = "1234",
+                    pinProtectedUserKey = "ppuk",
+                ),
+                InitUserCryptoMethod.PinEnvelope(
+                    pin = "1234",
+                    pinProtectedUserKeyEnvelope = "env",
+                ),
+                InitUserCryptoMethod.DecryptedKey(
+                    decryptedUserKey = "raw-decrypted-key",
+                ),
+                InitUserCryptoMethod.DeviceKey(
+                    deviceKey = "dk",
+                    protectedDevicePrivateKey = "pdpk",
+                    deviceProtectedUserKey = "dpuk",
+                ),
+                InitUserCryptoMethod.AuthRequest(
+                    requestPrivateKey = "rpk",
+                    method = com.bitwarden.core.AuthRequestMethod.UserKey(
+                        protectedUserKey = "puk",
+                    ),
+                ),
+            )
+            for (method in legacyMethods) {
+                val res = guardedManager.unlockVault(
+                    accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                    userId = USER_ID,
+                    email = "email",
+                    kdf = MOCK_PROFILE.toSdkParams(),
+                    initUserCryptoMethod = method,
+                    organizationKeys = null,
+                )
+                assertTrue(
+                    res is VaultUnlockResult.InvalidStateError,
+                    "Expected InvalidStateError for legacy method $method, got $res",
+                )
+            }
+            assertFalse(guardedManager.isVaultUnlocked(USER_ID))
+            coVerify(exactly = 0) {
+                localVaultSdkSource.initializeCrypto(userId = any(), request = any())
+            }
+
+            // Obtain a real KeyringVerifiedUserKey from VaultUserKeyStore and verify typed unlock.
+            val scope = VaultUserKeyRecordFormat.Scope(
+                packageName = "org.kysecurity.vault",
+                issuer = issuer,
+                orgId = "org-1",
+                userId = "ky-1",
+                vaultUserUuid = USER_ID,
+                keyVersion = 1,
+            )
+            val rawKey = ByteArray(64) { (it + 11).toByte() }
+            val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+            assertTrue(userKeyStore.commitSave(encReady.cipher, rawKey, scope))
+            val decReady = userKeyStore.prepareUnlock(USER_ID, issuer)
+                as VaultUserKeyStore.PrepareResult.Ready
+            val verifiedKey = (
+                userKeyStore.finishUnlock(decReady.cipher, scope)
+                    as VaultUserKeyStore.DecryptResult.Success
+                ).verifiedKey
+
+            coEvery {
+                localVaultSdkSource.initializeCrypto(userId = any(), request = any())
+            } returns InitializeCryptoResult.Success.asSuccess()
+
+            val keyringRes = guardedManager.unlockVaultWithKeyringKey(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                verifiedKey = verifiedKey,
+                organizationKeys = null,
+            )
+            assertEquals(VaultUnlockResult.Success, keyringRes)
+            assertTrue(guardedManager.isVaultUnlocked(USER_ID))
+
+            // Wrong account UUID for verifiedKey is rejected.
+            val mismatchRes = guardedManager.unlockVaultWithKeyringKey(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = "other-user",
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                verifiedKey = verifiedKey,
+                organizationKeys = null,
+            )
+            assertTrue(mismatchRes is VaultUnlockResult.InvalidStateError)
+
+            // Missing kind record while cached record exists fails closed for legacy unlock.
+            guardedManager.lockVault(USER_ID, isUserInitiated = true)
+            keyringStore.clearAccount(USER_ID)
+            val failClosedLegacy = guardedManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey("raw"),
+                organizationKeys = null,
+            )
+            assertTrue(failClosedLegacy is VaultUnlockResult.InvalidStateError)
+
+            // Valid cached keyring account USER_ID does NOT block ordinary account B.
+            coEvery {
+                trustedDeviceManager.trustThisDeviceIfNecessary(any())
+            } returns false.asSuccess()
+            coEvery {
+                localVaultSdkSource.getUserEncryptionKey(any())
+            } returns "ordinary-enc-key".asSuccess()
+            val ordinaryUserId = "ordinary-user-B"
+            val ordinaryRes = guardedManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = ordinaryUserId,
+                email = "b@example.com",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey("ordinary-key"),
+                organizationKeys = null,
+            )
+            assertEquals(VaultUnlockResult.Success, ordinaryRes)
+            guardedManager.lockVault(ordinaryUserId, isUserInitiated = true)
+
+            // Missing pointer with legacy blob is unowned corrupt cache: quietly deleted without
+            // classifying or blocking ordinary account B, while B unlocks normally.
+            assertTrue(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).delete())
+            File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME)
+                .writeBytes(ByteArray(VaultUserKeyRecordFormat.RECORD_BYTES) { 0x42 })
+            val ordinaryAfterCorruptRes = guardedManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = ordinaryUserId,
+                email = "b@example.com",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey("ordinary-key"),
+                organizationKeys = null,
+            )
+            assertEquals(VaultUnlockResult.Success, ordinaryAfterCorruptRes)
+            assertEquals(
+                VaultUserKeyStore.CacheOwnershipState.NONE,
+                userKeyStore.inspectOwnershipForAccount(ordinaryUserId),
+            )
+            guardedManager.lockVault(ordinaryUserId, isUserInitiated = true)
+
+            // Durable provenance with missing kind record still fails closed on USER_ID's own
+            // evidence.
+            userKeyStore.wipeAll()
+            localAuthDiskSource.storeKeyringAccountProvenance(USER_ID, true)
+            val provenanceRes = guardedManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey("raw"),
+                organizationKeys = null,
+            )
+            assertTrue(provenanceRes is VaultUnlockResult.InvalidStateError)
+            assertTrue(localAuthDiskSource.hasKeyringAccountProvenance(USER_ID))
+            verifiedKey.wipe()
+        }
+
+    @Test
+    fun `stale keyring unlock clears crypto and never publishes UNLOCKED or side effects`() =
+        runTest {
+            val keyringPrefs = FakeSharedPreferences()
+            val keyringStore = VaultKeyringAccountStore(keyringPrefs, "org.kysecurity.vault")
+            val issuer = "https://id.krotri.app"
+            keyringStore.registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = USER_ID,
+                    issuer = issuer,
+                    orgId = "org-1",
+                    kyUserId = "ky-1",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+            val backend = object : VaultUserKeyStore.KeyStoreBackend {
+                private val keys = mutableMapOf<String, SecretKey>()
+                private val random = SecureRandom()
+                override fun getKey(alias: String): SecretKey? = keys[alias]
+                override fun generateKey(alias: String): SecretKey =
+                    KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also {
+                        keys[alias] = it
+                    }
+                override fun deleteKey(alias: String) {
+                    keys.remove(alias)
+                }
+                override fun createEncryptCipher(key: SecretKey): Cipher =
+                    Cipher.getInstance("AES/GCM/NoPadding").apply {
+                        val iv = ByteArray(12).also { random.nextBytes(it) }
+                        init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+                    }
+                override fun createDecryptCipher(key: SecretKey, iv: ByteArray): Cipher =
+                    Cipher.getInstance("AES/GCM/NoPadding").apply {
+                        init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                    }
+            }
+            val userKeyStore = VaultUserKeyStore(tempDir, { true }, backend)
+            val scope = VaultUserKeyRecordFormat.Scope(
+                packageName = "org.kysecurity.vault",
+                issuer = issuer,
+                orgId = "org-1",
+                userId = "ky-1",
+                vaultUserUuid = USER_ID,
+                keyVersion = 1,
+            )
+            val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+            assertTrue(userKeyStore.commitSave(encReady.cipher, ByteArray(64) { 0x22 }, scope))
+            val decReady = userKeyStore.prepareUnlock(USER_ID, issuer)
+                as VaultUserKeyStore.PrepareResult.Ready
+            val verifiedKey = (
+                userKeyStore.finishUnlock(decReady.cipher, scope)
+                    as VaultUserKeyStore.DecryptResult.Success
+                ).verifiedKey
+
+            val enteredInit = CompletableDeferred<Unit>()
+            val releaseInit = CompletableDeferred<Unit>()
+            val localVaultSdkSource: VaultSdkSource = mockk {
+                coEvery { initializeCrypto(userId = USER_ID, request = any()) } coAnswers {
+                    enteredInit.complete(Unit)
+                    releaseInit.await()
+                    InitializeCryptoResult.Success.asSuccess()
+                }
+                every { clearCrypto(userId = USER_ID) } just runs
+            }
+            val localTrustedDeviceManager: TrustedDeviceManager = mockk(relaxed = true)
+            val localKeyRotationManager: KeyRotationManager = mockk(relaxed = true)
+            val localAuthDiskSource = FakeAuthDiskSource().apply {
+                userState = MOCK_USER_STATE
+                storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
+            }
+            val guardedManager = VaultLockManagerImpl(
+                context = context,
+                clock = FIXED_CLOCK,
+                realtimeManager = realtimeManager,
+                authDiskSource = localAuthDiskSource,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = localVaultSdkSource,
+                settingsRepository = settingsRepository,
+                appStateManager = FakeAppStateManager(),
+                userLogoutManager = userLogoutManager,
+                trustedDeviceManager = localTrustedDeviceManager,
+                dispatcherManager = fakeDispatcherManager,
+                kdfManager = kdfManager,
+                pinProtectedUserKeyManager = pinProtectedUserKeyManager,
+                passwordPolicyManager = passwordPolicyManager,
+                keyRotationManager = localKeyRotationManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = userKeyStore,
+            )
+
+            val unlockDataEmissions = mutableListOf<List<VaultUnlockData>>()
+            val stateEvents = mutableListOf<VaultStateEvent>()
+            val collectUnlockJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                guardedManager.vaultUnlockDataStateFlow.collect { unlockDataEmissions.add(it) }
+            }
+            val collectEventJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                guardedManager.vaultStateEventFlow.collect { stateEvents.add(it) }
+            }
+
+            var stillCurrent = true
+            val unlockDeferred = async {
+                guardedManager.unlockVaultWithKeyringKey(
+                    accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                    userId = USER_ID,
+                    email = "email",
+                    kdf = MOCK_PROFILE.toSdkParams(),
+                    verifiedKey = verifiedKey,
+                    organizationKeys = null,
+                    isStillCurrent = { stillCurrent },
+                )
+            }
+
+            enteredInit.await()
+            // Simulate active account switch (A -> B or A -> B -> A) while initializeCrypto runs.
+            stillCurrent = false
+            releaseInit.complete(Unit)
+
+            val result = unlockDeferred.await()
+            collectUnlockJob.cancel()
+            collectEventJob.cancel()
+            verifiedKey.wipe()
+
+            assertTrue(result is VaultUnlockResult.InvalidStateError)
+            assertFalse(guardedManager.isVaultUnlocked(USER_ID))
+            assertTrue(
+                unlockDataEmissions.flatten().none {
+                    it.userId == USER_ID && it.status == VaultUnlockData.Status.UNLOCKED
+                },
+                "vaultUnlockDataStateFlow must never publish UNLOCKED for stale unlock",
+            )
+            assertTrue(
+                stateEvents.none { it is VaultStateEvent.Unlocked && it.userId == USER_ID },
+                "vaultStateEventFlow must never emit Unlocked for stale unlock",
+            )
+            verify(exactly = 1) { localVaultSdkSource.clearCrypto(userId = USER_ID) }
+            coVerify(exactly = 0) {
+                localTrustedDeviceManager.trustThisDeviceIfNecessary(any())
+            }
+            coVerify(exactly = 0) {
+                localKeyRotationManager.rotateAuthenticatorSyncKey(any())
+            }
+        }
 }
 
 private val FIXED_CLOCK: Clock = Clock.fixed(
