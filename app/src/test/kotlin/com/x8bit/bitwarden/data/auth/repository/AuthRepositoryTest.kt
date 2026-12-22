@@ -150,6 +150,7 @@ import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -305,6 +306,7 @@ class AuthRepositoryTest {
     }
 
     private val repository: AuthRepository = AuthRepositoryImpl(
+        lifecycleGate = VaultKeyringLifecycleGate(),
         clock = FIXED_CLOCK,
         accountsService = accountsService,
         devicesService = devicesService,
@@ -798,6 +800,7 @@ class AuthRepositoryTest {
                 every { hasKeyringWrap(USER_ID_1) } returns true
             }
             val keyringRepository = AuthRepositoryImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 clock = FIXED_CLOCK,
                 accountsService = accountsService,
                 devicesService = devicesService,
@@ -8196,6 +8199,7 @@ class AuthRepositoryTest {
                 )
             }
             val guardedRepo = AuthRepositoryImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 clock = FIXED_CLOCK,
                 accountsService = accountsService,
                 devicesService = devicesService,
@@ -8265,6 +8269,7 @@ class AuthRepositoryTest {
                 every { wipeCorruptOrUnowned() } returns false
             }
             val guardedRepo = AuthRepositoryImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 clock = FIXED_CLOCK,
                 accountsService = accountsService,
                 devicesService = devicesService,
@@ -8333,6 +8338,7 @@ class AuthRepositoryTest {
             )
             assertFalse(wipePendingStore.clearAccount(USER_ID_1))
             val wipePendingRepo = AuthRepositoryImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 clock = FIXED_CLOCK,
                 accountsService = accountsService,
                 devicesService = devicesService,
@@ -8386,6 +8392,7 @@ class AuthRepositoryTest {
                 every { wipeCorruptOrUnowned() } returns false
             }
             val guardedRepo = AuthRepositoryImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 clock = FIXED_CLOCK,
                 accountsService = accountsService,
                 devicesService = devicesService,
@@ -8518,6 +8525,7 @@ class AuthRepositoryTest {
                 mockUserKeyStore.inspectOwnershipForAccount(any())
             } returns VaultUserKeyStore.CacheOwnershipState.NONE
             val guardedRepo = AuthRepositoryImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 clock = FIXED_CLOCK,
                 accountsService = accountsService,
                 devicesService = devicesService,
@@ -8689,6 +8697,7 @@ class AuthRepositoryTest {
                 mockUserKeyStore.inspectOwnershipForAccount(any())
             } returns VaultUserKeyStore.CacheOwnershipState.NONE
             val guardedRepo = AuthRepositoryImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 clock = FIXED_CLOCK,
                 accountsService = accountsService,
                 devicesService = devicesService,
@@ -8886,6 +8895,7 @@ class AuthRepositoryTest {
             mockUserKeyStore.inspectOwnershipForAccount(any())
         } returns VaultUserKeyStore.CacheOwnershipState.NONE
         val guardedRepo = AuthRepositoryImpl(
+            lifecycleGate = VaultKeyringLifecycleGate(),
             clock = FIXED_CLOCK,
             accountsService = accountsService,
             devicesService = devicesService,

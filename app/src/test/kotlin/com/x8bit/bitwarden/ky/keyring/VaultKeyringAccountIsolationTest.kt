@@ -1459,6 +1459,7 @@ class VaultKeyringAccountIsolationTest {
             elapsedRealtimeMs: () -> Long = { System.nanoTime() / 1_000_000L },
             seedTtlMs: Long = VaultKeyringProtocol.SEED_TTL_MS,
         ): VaultKeyringFlowManager = VaultKeyringFlowManager(
+            lifecycleGate = VaultKeyringLifecycleGate(),
             apiClient = VaultKeyringApiClient(),
             accountStore = accountStore,
             userKeyStore = userKeyStore,

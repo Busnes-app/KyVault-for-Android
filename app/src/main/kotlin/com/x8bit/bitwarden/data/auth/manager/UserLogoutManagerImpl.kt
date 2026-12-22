@@ -47,7 +47,7 @@ internal class UserLogoutManagerImpl(
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
-    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+    private val lifecycleGate: VaultKeyringLifecycleGate,
 ) : UserLogoutManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val mainScope = CoroutineScope(dispatcherManager.main)

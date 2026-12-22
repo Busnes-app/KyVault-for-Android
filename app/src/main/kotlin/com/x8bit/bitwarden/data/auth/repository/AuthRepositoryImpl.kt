@@ -189,7 +189,7 @@ internal class AuthRepositoryImpl(
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
-    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+    private val lifecycleGate: VaultKeyringLifecycleGate,
 ) : AuthRepository,
     AuthRequestManager by authRequestManager,
     AuthStateManager by authStateManager,

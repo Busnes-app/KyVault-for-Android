@@ -236,6 +236,7 @@ class VaultKeyringCallbackActivityTest {
             keyStoreBackend = FakeBackend(),
         )
         return VaultKeyringFlowManager(
+            lifecycleGate = VaultKeyringLifecycleGate(),
             apiClient = VaultKeyringApiClient(),
             accountStore = accountStore,
             userKeyStore = userKeyStore,

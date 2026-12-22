@@ -22,6 +22,7 @@ import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -84,6 +85,7 @@ class UserLogoutManagerTest {
 
     private val userLogoutManager: UserLogoutManager =
         UserLogoutManagerImpl(
+            lifecycleGate = VaultKeyringLifecycleGate(),
             authDiskSource = authDiskSource,
             generatorDiskSource = generatorDiskSource,
             passwordHistoryDiskSource = passwordHistoryDiskSource,
@@ -452,6 +454,7 @@ class UserLogoutManagerTest {
             }
         }
         val manager = UserLogoutManagerImpl(
+            lifecycleGate = VaultKeyringLifecycleGate(),
             authDiskSource = authDiskSource,
             generatorDiskSource = generatorDiskSource,
             passwordHistoryDiskSource = passwordHistoryDiskSource,
@@ -534,6 +537,7 @@ class UserLogoutManagerTest {
             every { authDiskSource.storeKeyringAccountProvenance(USER_ID_1, any()) } returns false
 
             val manager = UserLogoutManagerImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 authDiskSource = authDiskSource,
                 generatorDiskSource = generatorDiskSource,
                 passwordHistoryDiskSource = passwordHistoryDiskSource,
@@ -618,6 +622,7 @@ class UserLogoutManagerTest {
                 every { userState = any() } answers { currentUserState = firstArg() }
             }
             val guardedLogoutManager = UserLogoutManagerImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 authDiskSource = localAuthDiskSource,
                 generatorDiskSource = generatorDiskSource,
                 passwordHistoryDiskSource = localPasswordHistoryDiskSource,

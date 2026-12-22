@@ -66,7 +66,7 @@ class VaultKeyringSignInCoordinator(
     private val hostedVaultOrigin: String = BuildConfig.HOSTED_VAULT_ORIGIN,
     private val deviceNameProvider: () -> String = { Build.MODEL.orEmpty().ifBlank { "Android" } },
     private val biometricOfferTimeoutMs: Long = DEFAULT_BIOMETRIC_OFFER_TIMEOUT_MS,
-    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+    private val lifecycleGate: VaultKeyringLifecycleGate,
 ) {
     /**
      * Observable sign-in status for UI consumers (`LandingViewModel`, `VaultUnlockViewModel`, and

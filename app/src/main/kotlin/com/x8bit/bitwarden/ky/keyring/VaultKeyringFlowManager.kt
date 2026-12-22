@@ -51,7 +51,7 @@ class VaultKeyringFlowManager(
     private val settingsDiskSource: SettingsDiskSource? = null,
     private val biometricsEncryptionManager: BiometricsEncryptionManager? = null,
     private val purgeLocalVaultData: (suspend (vaultUserUuid: String) -> Boolean)? = null,
-    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+    private val lifecycleGate: VaultKeyringLifecycleGate,
 ) {
     /**
      * Lifecycle events emitted by the native keyring sign-in flow.

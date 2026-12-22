@@ -73,6 +73,33 @@ class BaselineComplianceTest {
         }
     }
 
+    /**
+     * The keyring lifecycle gate only protects anything when every class shares one instance. A
+     * default constructor argument would hand a class its own private gate, without any error.
+     */
+    @Test
+    fun `keyring lifecycle gate is created only by its singleton provider`() {
+        val appSources = locateRepoFile("app/build.gradle.kts").parentFile!!.resolve("src")
+        val creation = Regex("""\bVaultKeyringLifecycleGate\s*\(""")
+        val creators = appSources
+            .walkTopDown()
+            .onEnter { it.name != "test" && it.name != "androidTest" }
+            .filter { it.extension == "kt" }
+            .flatMap { file -> creation.findAll(file.readText()).map { file.name } }
+            .toList()
+        assertEquals(listOf("VaultKeyringModule.kt"), creators)
+
+        val module = appSources
+            .resolve("main/kotlin/com/x8bit/bitwarden/ky/keyring/VaultKeyringModule.kt")
+            .readText()
+        assertTrue(
+            Regex(
+                """@Provides\s+@Singleton\s+fun provideVaultKeyringLifecycleGate\(\)""",
+            ).containsMatchIn(module),
+            "The keyring lifecycle gate provider must stay a singleton",
+        )
+    }
+
     @Test
     fun `release build configurations never reference staging domains or flags`() {
         val appGradle = locateRepoFile("app/build.gradle.kts").readText()
