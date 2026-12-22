@@ -150,6 +150,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
         val userId: String,
         val issuer: String,
         val accountGeneration: Long,
+        val cacheRevision: Long,
     )
 
     /**
@@ -313,6 +314,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
                         userId = state.userId,
                         issuer = kind.issuer,
                         accountGeneration = activeAccountGeneration,
+                        cacheRevision = vaultUserKeyStore.changesFlow.value,
                     )
                     sendEvent(
                         event = VaultUnlockEvent.PromptForBiometrics(
@@ -686,6 +688,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
                         userId = state.userId,
                         issuer = kind.issuer,
                         accountGeneration = activeAccountGeneration,
+                        cacheRevision = vaultUserKeyStore.changesFlow.value,
                     )
                     sendEvent(VaultUnlockEvent.PromptForBiometrics(cipher = prepared.cipher))
                 }
@@ -715,7 +718,12 @@ class VaultUnlockViewModel @AssistedInject constructor(
 
     private fun isPromptStillCurrent(prompt: PendingKeyringPrompt): Boolean =
         authRepository.activeUserId == prompt.userId &&
-            activeAccountGeneration == prompt.accountGeneration
+            activeAccountGeneration == prompt.accountGeneration &&
+            vaultUserKeyStore.changesFlow.value == prompt.cacheRevision &&
+            authRepository.userStateFlow.value
+                ?.accounts
+                ?.firstOrNull { it.userId == prompt.userId }
+                ?.isLoggedIn != false
 
     private fun clearStaleLoadingDialogIfMatchingUser(userId: String) {
         mutableStateFlow.update { current ->
