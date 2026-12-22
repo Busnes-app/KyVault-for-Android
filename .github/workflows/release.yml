@@ -277,18 +277,34 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Install Rust & Android targets
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # 1.99.0
         with:
+          toolchain: '1.99.0'
           targets: >-
             aarch64-linux-android,
             armv7-linux-androideabi,
             x86_64-linux-android,
             i686-linux-android
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+      - name: Install pinned cargo-ndk
+        run: |
+          set -euo pipefail
+          rustc_ver="$(rustc --version)"
+          echo "rustc: ${rustc_ver}"
+          case "${rustc_ver}" in
+            "rustc 1.99.0 "*) ;;
+            *) echo "Unexpected rustc version: ${rustc_ver}" >&2; exit 1 ;;
+          esac
+          cargo install cargo-ndk --version 4.1.2 --locked
+          ndk_ver="$(cargo ndk --version)"
+          echo "cargo-ndk: ${ndk_ver}"
+          if [ "${ndk_ver}" != "cargo-ndk 4.1.2" ]; then
+            echo "Unexpected cargo-ndk version: ${ndk_ver}" >&2
+            exit 1
+          fi
       - name: Build GPL-3.0-only non-commercial bitwarden-uniffi SDK (all ABIs)
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+          KY_REQUIRE_PINNED_TOOLCHAIN: '1'
         run: ./scripts/build-sdk.sh --all-abis
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
@@ -354,7 +370,7 @@ jobs:
           name: unsigned-release-artifacts
           path: unsigned-dist/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
 
   inspect-unsigned:
     name: inspect unsigned artifacts

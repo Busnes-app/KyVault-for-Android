@@ -10,6 +10,8 @@ set -euo pipefail
 SDK_COMMIT="569e77563934bc7ad4a2d685c5bce2ed0e95c398"
 SDK_VERSION="4.0.0-10849-569e7756-ky"
 SDK_REPO_URL="https://github.com/bitwarden/sdk-internal.git"
+PINNED_RUST_VERSION="1.99.0"
+PINNED_CARGO_NDK_VERSION="4.1.2"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SDK_DIR="${KY_SDK_SRC_DIR:-$ROOT_DIR/.sdk-build/sdk-internal}"
@@ -31,6 +33,17 @@ if ! git -C "$SDK_DIR" rev-parse --verify "${SDK_COMMIT}^{commit}" >/dev/null 2>
 fi
 git -C "$SDK_DIR" checkout -f -B main "$SDK_COMMIT"
 
+if [[ "${KY_REQUIRE_PINNED_TOOLCHAIN:-0}" == "1" ]]; then
+  ACTUAL_RUSTC="$(cd "$SDK_DIR" && rustc --version)"
+  case "$ACTUAL_RUSTC" in
+    "rustc ${PINNED_RUST_VERSION} "*) ;;
+    *)
+      echo "Expected rustc ${PINNED_RUST_VERSION}, got: ${ACTUAL_RUSTC}" >&2
+      exit 1
+      ;;
+  esac
+fi
+
 export RUSTFLAGS="--cfg bitwarden_ensure_non_commercial ${RUSTFLAGS:-}"
 KOTLIN_DIR="$SDK_DIR/crates/bitwarden-uniffi/kotlin"
 JNI_DIR="$KOTLIN_DIR/sdk/src/main/jniLibs"
@@ -47,8 +60,15 @@ if [[ "$MODE" == "--host-only" ]]; then
   BINDGEN_LIB="$SDK_DIR/target/debug/libbitwarden_uniffi.${LIB_EXT}"
 else
   if ! command -v cargo-ndk >/dev/null 2>&1; then
-    echo "cargo-ndk is required for --all-abis (install with: cargo install cargo-ndk --locked)" >&2
+    echo "cargo-ndk is required for --all-abis (install with: cargo install cargo-ndk --version ${PINNED_CARGO_NDK_VERSION} --locked)" >&2
     exit 1
+  fi
+  if [[ "${KY_REQUIRE_PINNED_TOOLCHAIN:-0}" == "1" ]]; then
+    ACTUAL_NDK_TOOL="$(cargo ndk --version)"
+    if [[ "$ACTUAL_NDK_TOOL" != "cargo-ndk ${PINNED_CARGO_NDK_VERSION}" ]]; then
+      echo "Expected cargo-ndk ${PINNED_CARGO_NDK_VERSION}, got: ${ACTUAL_NDK_TOOL}" >&2
+      exit 1
+    fi
   fi
   (
     cd "$SDK_DIR"

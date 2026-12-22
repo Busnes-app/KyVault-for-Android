@@ -685,5 +685,43 @@ class ReleaseVerifyHostileFixturesTest(unittest.TestCase):
             self.assertIn('duplicate ZIP entries', str(cm.exception))
 
 
+class KyVaultSupplyChainGuardTest(unittest.TestCase):
+    def test_gradle_verification_metadata_is_strict_and_scoped(self):
+        import xml.etree.ElementTree as ET
+
+        meta_path = REPO_ROOT / 'gradle' / 'verification-metadata.xml'
+        self.assertTrue(meta_path.is_file(), 'gradle/verification-metadata.xml must exist')
+        root = ET.fromstring(meta_path.read_text(encoding='utf-8'))
+        ns = {'v': 'https://schema.gradle.org/dependency-verification'}
+        verify_meta = root.find('v:configuration/v:verify-metadata', ns)
+        self.assertIsNotNone(verify_meta)
+        self.assertEqual(verify_meta.text.strip(), 'true')
+        trusts = root.findall('v:configuration/v:trusted-artifacts/v:trust', ns)
+        self.assertEqual(len(trusts), 1, f'Expected exactly 1 scoped SDK trust rule, got {len(trusts)}')
+        self.assertEqual(trusts[0].attrib.get('group'), 'com.bitwarden')
+        self.assertEqual(trusts[0].attrib.get('name'), 'sdk-android')
+        self.assertEqual(trusts[0].attrib.get('version'), '4.0.0-10849-569e7756-ky')
+        sha_nodes = root.findall('.//v:sha256', ns)
+        self.assertGreater(len(sha_nodes), 1000)
+
+    def test_settings_restricts_maven_local_to_source_built_sdk_only(self):
+        settings = (REPO_ROOT / 'settings.gradle.kts').read_text(encoding='utf-8')
+        self.assertIn('exclusiveContent {', settings)
+        self.assertIn('includeVersion("com.bitwarden", "sdk-android", "4.0.0-10849-569e7756-ky")', settings)
+        # mavenLocal() must appear only inside exclusiveContent, never as an unfiltered repository.
+        self.assertEqual(settings.count('mavenLocal()'), 1)
+        excl_idx = settings.index('exclusiveContent {')
+        ml_idx = settings.index('mavenLocal()')
+        inc_idx = settings.index('includeVersion("com.bitwarden", "sdk-android", "4.0.0-10849-569e7756-ky")')
+        self.assertTrue(excl_idx < ml_idx < inc_idx)
+
+    def test_release_workflow_pins_rust_toolchain_and_cargo_ndk(self):
+        wf = (REPO_ROOT / '.github' / 'workflows' / 'release.yml').read_text(encoding='utf-8')
+        self.assertIn("toolchain: '1.99.0'", wf)
+        self.assertIn('cargo install cargo-ndk --version 4.1.2 --locked', wf)
+        self.assertNotIn('cargo install cargo-ndk --locked', wf)
+        self.assertNotIn('dtolnay/rust-toolchain@stable', wf)
+
+
 if __name__ == '__main__':
     unittest.main()
