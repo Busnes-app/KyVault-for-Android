@@ -165,7 +165,11 @@ class EnvironmentViewModel @Inject constructor(
             updatedIdentityServerUrl == null &&
             updatedIconsServerUrl == null
         environmentRepository.environment = if (KyBrandConfig.isKrotriBrand && allUrlsBlank) {
-            KyBrandConfig.defaultEnvironment()
+            Environment.SelfHosted(
+                environmentUrlData = KyBrandConfig.defaultEnvironment().environmentUrlData.copy(
+                    keyUri = state.keyUri,
+                ),
+            )
         } else {
             Environment.SelfHosted(
                 environmentUrlData = EnvironmentUrlDataJson(
