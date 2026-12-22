@@ -573,11 +573,12 @@ class AuthDiskSourceImpl(
         )
     }
 
-    override fun hasKeyringAccountProvenance(userId: String): Boolean =
+    override fun hasKeyringAccountProvenance(userId: String): Boolean = runCatching {
         sharedPreferences.getBoolean(
             provenancePrefKey(userId),
             false,
         )
+    }.getOrDefault(false)
 
     override fun storeKeyringAccountProvenance(
         userId: String,

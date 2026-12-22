@@ -880,7 +880,9 @@ class VaultKeyringFlowManager(
     }
 
     private fun isExistingOrdinaryLocalAccount(userId: String): Boolean {
-        val hasLocalAccount = authDiskSource?.userState?.accounts?.containsKey(userId) == true
+        val hasLocalAccount =
+            authDiskSource?.userState?.accounts?.containsKey(userId) == true ||
+                authDiskSource?.getAccountTokens(userId)?.accessToken?.isNotBlank() == true
         val isKnownKeyring = accountStore.isKeyringAccount(userId) ||
             authDiskSource?.hasKeyringAccountProvenance(userId) == true
         return hasLocalAccount && !isKnownKeyring

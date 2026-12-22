@@ -475,28 +475,28 @@ class VaultKeyringAccountStore(
         }
     }
 
-    private fun getAccountKindLocked(vaultUserUuid: String): KeyringAccountIdentity? {
+    private fun getAccountKindLocked(vaultUserUuid: String): KeyringAccountIdentity? = runCatching {
         val kindMarker = prefs.getString(key(vaultUserUuid, FIELD_KIND), null)
-        if (kindMarker != KIND_KEYRING_V1) return null
+        if (kindMarker != KIND_KEYRING_V1) return@runCatching null
         val issuer = prefs.getString(key(vaultUserUuid, FIELD_ISSUER), null)
-            ?.takeIf { it.isNotBlank() } ?: return null
+            ?.takeIf { it.isNotBlank() } ?: return@runCatching null
         val orgId = prefs.getString(key(vaultUserUuid, FIELD_ORG_ID), null)
-            ?.takeIf { it.isNotBlank() } ?: return null
+            ?.takeIf { it.isNotBlank() } ?: return@runCatching null
         val kyUserId = prefs.getString(key(vaultUserUuid, FIELD_KY_USER_ID), null)
-            ?.takeIf { it.isNotBlank() } ?: return null
-        return KeyringAccountIdentity(
+            ?.takeIf { it.isNotBlank() } ?: return@runCatching null
+        KeyringAccountIdentity(
             vaultUserUuid = vaultUserUuid,
             issuer = issuer,
             orgId = orgId,
             kyUserId = kyUserId,
         )
-    }
+    }.getOrNull()
 
-    private fun getMetadataLocked(vaultUserUuid: String): KeyringAccountMetadata? {
-        val identity = getAccountKindLocked(vaultUserUuid) ?: return null
+    private fun getMetadataLocked(vaultUserUuid: String): KeyringAccountMetadata? = runCatching {
+        val identity = getAccountKindLocked(vaultUserUuid) ?: return@runCatching null
         val keyVersion = prefs.getInt(key(vaultUserUuid, FIELD_KEY_VERSION), 0)
-        if (keyVersion < 1) return null
-        return KeyringAccountMetadata(
+        if (keyVersion < 1) return@runCatching null
+        KeyringAccountMetadata(
             vaultUserUuid = identity.vaultUserUuid,
             issuer = identity.issuer,
             orgId = identity.orgId,
@@ -504,10 +504,11 @@ class VaultKeyringAccountStore(
             keyVersion = keyVersion,
             hasMasterPassword = prefs.getBoolean(key(vaultUserUuid, FIELD_HAS_MP), false),
         )
-    }
+    }.getOrNull()
 
-    private fun hasAnyKeyForUserLocked(vaultUserUuid: String): Boolean =
+    private fun hasAnyKeyForUserLocked(vaultUserUuid: String): Boolean = runCatching {
         ALL_FIELDS.any { field -> prefs.contains(key(vaultUserUuid, field)) }
+    }.getOrDefault(false)
 
     private fun isKeyringRecordCorruptedLocked(vaultUserUuid: String): Boolean {
         if (!hasAnyKeyForUserLocked(vaultUserUuid)) return false

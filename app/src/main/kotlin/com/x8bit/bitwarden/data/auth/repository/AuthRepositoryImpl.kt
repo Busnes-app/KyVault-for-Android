@@ -1744,39 +1744,15 @@ internal class AuthRepositoryImpl(
             vaultUserKeyStore = vaultUserKeyStore,
         )
 
+    private suspend fun <T> withAccountCreationLockIfAvailable(
+        block: suspend () -> T,
+    ): T = vaultKeyringAccountStore?.withAccountCreationLock(block) ?: block()
+
     /**
      * A helper method that processes the [GetTokenResponseJson.Success] when logging in.
      */
-    @Suppress("LongParameterList")
-    private suspend fun handleLoginCommonSuccess(
-        loginResponse: GetTokenResponseJson.Success,
-        email: String,
-        password: String?,
-        deviceData: DeviceDataModel?,
-        orgIdentifier: String?,
-        userConfirmedKeyConnector: Boolean,
-    ): LoginResult = vaultKeyringAccountStore
-        ?.withAccountCreationLock {
-            executeLoginCommonSuccess(
-                loginResponse = loginResponse,
-                email = email,
-                password = password,
-                deviceData = deviceData,
-                orgIdentifier = orgIdentifier,
-                userConfirmedKeyConnector = userConfirmedKeyConnector,
-            )
-        }
-        ?: executeLoginCommonSuccess(
-            loginResponse = loginResponse,
-            email = email,
-            password = password,
-            deviceData = deviceData,
-            orgIdentifier = orgIdentifier,
-            userConfirmedKeyConnector = userConfirmedKeyConnector,
-        )
-
     @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
-    private suspend fun executeLoginCommonSuccess(
+    private suspend fun handleLoginCommonSuccess(
         loginResponse: GetTokenResponseJson.Success,
         email: String,
         password: String?,
@@ -1785,18 +1761,34 @@ internal class AuthRepositoryImpl(
         userConfirmedKeyConnector: Boolean,
     ): LoginResult = userStateManager.userStateTransaction {
         val passwordPolicyInfo = loginResponse.masterPasswordPolicyOptions?.toPolicyInformation()
+        val passwordPassesPolicy = if (password != null && passwordPolicyInfo != null) {
+            passwordPassesPolicy(password = password, policyInfo = passwordPolicyInfo)
+        } else {
+            true
+        }
         val userStateJson = loginResponse.toUserState(
             previousUserState = authDiskSource.userState,
             environmentUrlData = environmentRepository.environment.environmentUrlData,
-            passwordPassesPolicy = if (password != null && passwordPolicyInfo != null) {
-                passwordPassesPolicy(password = password, policyInfo = passwordPolicyInfo)
-            } else {
-                true
-            },
+            passwordPassesPolicy = passwordPassesPolicy,
         )
         val profile = userStateJson.activeAccount.profile
         val userId = profile.userId
-        if (isKeyringOrCorruptedAccount(userId)) {
+        val blockedBeforeTokens = withAccountCreationLockIfAvailable {
+            if (isKeyringOrCorruptedAccount(userId)) {
+                true
+            } else {
+                authDiskSource.storeAccountTokens(
+                    userId = userId,
+                    accountTokens = AccountTokensJson(
+                        accessToken = loginResponse.accessToken,
+                        refreshToken = loginResponse.refreshToken,
+                        expiresAtSec = clock.instant().epochSecond + loginResponse.expiresInSeconds,
+                    ),
+                )
+                false
+            }
+        }
+        if (blockedBeforeTokens) {
             return@userStateTransaction LoginResult.Error(
                 errorMessage = "This account uses Krotri sign-in on this device. " +
                     "Please sign in with your Krotri account.",
@@ -1805,14 +1797,6 @@ internal class AuthRepositoryImpl(
                 ),
             )
         }
-        authDiskSource.storeAccountTokens(
-            userId = userId,
-            accountTokens = AccountTokensJson(
-                accessToken = loginResponse.accessToken,
-                refreshToken = loginResponse.refreshToken,
-                expiresAtSec = clock.instant().epochSecond + loginResponse.expiresInSeconds,
-            ),
-        )
 
         checkForVaultUnlockError(
             onVaultUnlockError = { vaultUnlockError ->
@@ -1865,8 +1849,31 @@ internal class AuthRepositoryImpl(
             }
         }
 
-        settingsRepository.hasUserLoggedInOrCreatedAccount = true
-        authDiskSource.userState = userStateJson
+        val blockedBeforeUserState = withAccountCreationLockIfAvailable {
+            if (isKeyringOrCorruptedAccount(userId)) {
+                authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+                true
+            } else {
+                val latestUserStateJson = loginResponse.toUserState(
+                    previousUserState = authDiskSource.userState,
+                    environmentUrlData = environmentRepository.environment.environmentUrlData,
+                    passwordPassesPolicy = passwordPassesPolicy,
+                )
+                settingsRepository.hasUserLoggedInOrCreatedAccount = true
+                authDiskSource.userState = latestUserStateJson
+                false
+            }
+        }
+        if (blockedBeforeUserState) {
+            vaultSdkSource.clearCrypto(userId = userId)
+            return@userStateTransaction LoginResult.Error(
+                errorMessage = "This account uses Krotri sign-in on this device. " +
+                    "Please sign in with your Krotri account.",
+                error = IllegalStateException(
+                    "Password sign-in is disabled for keyring accounts.",
+                ),
+            )
+        }
         password?.let {
             // Automatically update kdf to minimums after password unlock and userState update
             kdfManager
