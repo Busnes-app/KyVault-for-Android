@@ -321,10 +321,10 @@ jobs:
             cat "${ndk_dir}/source.properties" >&2
             exit 1
           fi
+          echo "ANDROID_NDK_HOME=${ndk_dir}" >> "$GITHUB_ENV"
           echo "Verified pinned Android NDK ${NDK_VERSION} at ${ndk_dir}."
       - name: Build GPL-3.0-only non-commercial bitwarden-uniffi SDK (all ABIs)
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.3.13750724
           KY_REQUIRE_PINNED_TOOLCHAIN: '1'
         run: ./scripts/build-sdk.sh --all-abis
       - name: Setup Gradle
