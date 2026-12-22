@@ -138,6 +138,7 @@ class VaultKeyringSignInCoordinator(
     val stateFlow: StateFlow<SignInState> = _stateFlow.asStateFlow()
 
     init {
+        lifecycleGate.registerDisallowedOuterLock("VaultKeyringSignInCoordinator.stateLock", stateLock)
         flowManager
             .events
             .onEach { event ->

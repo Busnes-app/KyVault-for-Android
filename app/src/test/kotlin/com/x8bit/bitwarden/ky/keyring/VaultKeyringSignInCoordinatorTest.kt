@@ -2622,6 +2622,90 @@ class VaultKeyringSignInCoordinatorTest {
             )
         }
 
+    @Test
+    @Suppress("MaxLineLength")
+    fun `holding completion check while logout races finishes without deadlock and debug lock-order guard rejects inversion`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { 0x63.toByte() }
+            val h = createHarness()
+
+            // 1. Direct verification of debug/test Thread.holdsLock guard: requesting gateLock while
+            // holding FlowManager.lock MUST fail fast with IllegalStateException.
+            var violationThrown = false
+            try {
+                h.flowManager.runWithFlowLockForTest {
+                    h.lifecycleGate.withGate { Unit }
+                }
+            } catch (e: IllegalStateException) {
+                violationThrown = e.message?.contains("Lock-order violation") == true
+            }
+            assertTrue(
+                violationThrown,
+                "Expected debug lock-order guard to fail when gateLock is requested while FlowManager.lock is held",
+            )
+
+            // 2. Latch deadlock test: hold Thread 1 inside checkCompletionState's FlowManager.lock
+            // while Thread 2 runs wipeForTier1 (acquires gateLock first, then waits for FlowManager.lock).
+            // Release Thread 1 -> both MUST finish cleanly within 5s without deadlock, and logout wins.
+            val enteredCompletionLock = java.util.concurrent.CountDownLatch(1)
+            val releaseCompletionLock = java.util.concurrent.CountDownLatch(1)
+            val hookedOnce = java.util.concurrent.atomic.AtomicBoolean(false)
+            h.flowManager.onInsideCompletionCheckFlowLockForTest = {
+                if (hookedOnce.compareAndSet(false, true)) {
+                    enteredCompletionLock.countDown()
+                    releaseCompletionLock.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }
+
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager.deliverCallback(
+                    buildCallbackUriWithHandoff(),
+                    allowLoopbackHttp = true,
+                ).await(),
+            )
+            assertTrue(
+                enteredCompletionLock.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                "Expected completion check to enter FlowManager.lock",
+            )
+
+            val logoutStarted = java.util.concurrent.CountDownLatch(1)
+            val logoutFinished = java.util.concurrent.CountDownLatch(1)
+            val logoutThread = Thread {
+                logoutStarted.countDown()
+                h.flowManager.wipeForTier1(testUserUuid)
+                h.authDiskSource.storeAccountTokens(testUserUuid, null)
+                h.authDiskSource.userState = null
+                logoutFinished.countDown()
+            }.apply { start() }
+
+            assertTrue(logoutStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (logoutThread.state != Thread.State.BLOCKED &&
+                logoutFinished.count > 0 &&
+                System.nanoTime() < waitDeadline
+            ) {
+                Thread.yield()
+            }
+            assertEquals(
+                Thread.State.BLOCKED,
+                logoutThread.state,
+                "Expected logout thread to hold gateLock and block waiting for FlowManager.lock",
+            )
+
+            releaseCompletionLock.countDown()
+            assertTrue(
+                logoutFinished.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                "Logout thread deadlocked or timed out",
+            )
+            logoutThread.join(5_000L)
+            h.coordinator.awaitNextExchangeForTest()
+
+            assertNull(h.authDiskSource.userState)
+            assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
+            coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
+        }
+
     private fun encodeUrl(raw: String): String =
         URLEncoder.encode(raw, StandardCharsets.UTF_8.name())
 

@@ -113,6 +113,16 @@ class VaultKeyringFlowManager(
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val lock = Any()
+
+    init {
+        lifecycleGate.registerDisallowedOuterLock("VaultKeyringFlowManager.lock", lock)
+    }
+
+    internal var onInsideCompletionCheckFlowLockForTest: (() -> Unit)? = null
+
+    internal fun runWithFlowLockForTest(block: () -> Unit) {
+        synchronized(lock) { block() }
+    }
     private var pendingFlow: PendingVaultNativeFlow? = null
     private var pendingFlowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot? = null
     private var acceptedCallback: AcceptedCallback? = null
@@ -634,8 +644,11 @@ class VaultKeyringFlowManager(
         ctx: CompletionContext,
     ): ByteArray? {
         val accepted = completion.accepted
+        if (checkGateStateOutsideFlowLock(ctx, bindingIssuer = binding.issuer) != null) {
+            return null
+        }
         val (seedSnapshot, fragmentSnapshot) = synchronized(lock) {
-            if (checkCompletionStateLocked(ctx, bindingIssuer = binding.issuer) != null) {
+            if (checkFlowLockStateOnlyLocked(ctx, bindingIssuer = binding.issuer) != null) {
                 return null
             }
             accepted.flow.seed.clone() to VaultHandoffFragment(
@@ -659,12 +672,13 @@ class VaultKeyringFlowManager(
             seedSnapshot.fill(0)
             fragmentSnapshot.wipe()
         }
-        synchronized(lock) {
+        val flowOk = synchronized(lock) {
             accepted.wipe()
             completion.subkey = subkey
-            if (checkCompletionStateLocked(ctx, bindingIssuer = binding.issuer) != null) {
-                return null
-            }
+            checkFlowLockStateOnlyLocked(ctx, bindingIssuer = binding.issuer) == null
+        }
+        if (!flowOk || checkGateStateOutsideFlowLock(ctx, bindingIssuer = binding.issuer) != null) {
+            return null
         }
         return subkey
     }
@@ -724,8 +738,9 @@ class VaultKeyringFlowManager(
         checkCompletionState(ctx, bindingIssuer = binding.issuer)?.let { return it }
         val generated = generateFirstOpenKeys()
         return try {
+            checkGateStateOutsideFlowLock(ctx, bindingIssuer = binding.issuer)?.let { return it }
             val subkeyCopy = synchronized(lock) {
-                checkCompletionStateLocked(ctx, bindingIssuer = binding.issuer)?.let { return it }
+                checkFlowLockStateOnlyLocked(ctx, bindingIssuer = binding.issuer)?.let { return it }
                 subkey.clone()
             }
             val sealedEnvelope = try {
@@ -802,8 +817,9 @@ class VaultKeyringFlowManager(
         wasInitialized: Boolean,
         ctx: CompletionContext,
     ): UnlockWithKeyringOutcome {
+        checkGateStateOutsideFlowLock(ctx, bindingIssuer = binding.issuer)?.let { return it }
         val subkeyCopy = synchronized(lock) {
-            checkCompletionStateLocked(ctx, bindingIssuer = binding.issuer)?.let { return it }
+            checkFlowLockStateOnlyLocked(ctx, bindingIssuer = binding.issuer)?.let { return it }
             subkey.clone()
         }
         val rawEnvelope = envelopeResp.decodeEnvelopeBytes()
@@ -1006,7 +1022,10 @@ class VaultKeyringFlowManager(
         createdKindRecord: Boolean,
         previousMetadata: VaultKeyringAccountStore.KeyringAccountMetadata?,
     ): UnlockWithKeyringOutcome.Failed? = synchronized(lock) {
-        val checkFailure = checkCompletionStateLocked(
+        // Gate state (isFlowCurrent + isSessionCurrent) was already verified inside
+        // lifecycleGate.withGate immediately above; check only FlowManager.lock state here so
+        // FlowManager.lock never calls back into lifecycleGate.
+        val checkFailure = checkFlowLockStateOnlyLocked(
             ctx = ctx,
             bindingIssuer = metadata.issuer,
         )
@@ -1101,15 +1120,57 @@ class VaultKeyringFlowManager(
             authDisk.getShouldTrustDevice(userId) != true
     }
 
+    /**
+     * Checks gate epochs OUTSIDE [lock] first, then checks [lock]-owned state without re-entering
+     * [lifecycleGate], maintaining the strict acyclic lock order (`gateLock -> FlowManager.lock`).
+     */
     private fun checkCompletionState(
         ctx: CompletionContext,
         bindingIssuer: String? = null,
-    ): UnlockWithKeyringOutcome.Failed? = synchronized(lock) {
-        checkCompletionStateLocked(ctx = ctx, bindingIssuer = bindingIssuer)
+    ): UnlockWithKeyringOutcome.Failed? {
+        checkGateStateOutsideFlowLock(ctx = ctx, bindingIssuer = bindingIssuer)?.let { return it }
+        return synchronized(lock) {
+            onInsideCompletionCheckFlowLockForTest?.invoke()
+            checkFlowLockStateOnlyLocked(ctx = ctx, bindingIssuer = bindingIssuer)
+        }
     }
 
+    /** Checks lifecycle-gate epochs strictly OUTSIDE [lock]. */
     @Suppress("ReturnCount")
-    private fun checkCompletionStateLocked(
+    private fun checkGateStateOutsideFlowLock(
+        ctx: CompletionContext,
+        bindingIssuer: String? = null,
+    ): UnlockWithKeyringOutcome.Failed? {
+        if (bindingIssuer != null && bindingIssuer != ctx.expectedIssuer) {
+            return UnlockWithKeyringOutcome.Failed(
+                VaultKeyringErrorCode.DECRYPT_FAILED,
+                "Keyring binding coordinates do not match.",
+            )
+        }
+        if (!lifecycleGate.isFlowCurrent(
+                snapshot = ctx.flowSnapshot,
+                currentActiveUserId = authDiskSource?.userState?.activeUserId,
+                checkActiveUserUnchanged = true,
+            ) ||
+            !lifecycleGate.isSessionCurrent(ctx.targetSessionSnapshot)
+        ) {
+            return UnlockWithKeyringOutcome.Failed(
+                VaultKeyringErrorCode.SEED_MISSING,
+                "Keyring sign-in flow was cancelled or superseded.",
+            )
+        }
+        if (isExpired(ctx.expiresAtMonotonicMs)) {
+            return UnlockWithKeyringOutcome.Failed(
+                VaultKeyringErrorCode.SEED_MISSING,
+                "Keyring sign-in timed out. Please sign in again.",
+            )
+        }
+        return null
+    }
+
+    /** Checks only [lock]-owned fields and monotonic clock; NEVER touches [lifecycleGate]. */
+    @Suppress("ReturnCount")
+    private fun checkFlowLockStateOnlyLocked(
         ctx: CompletionContext,
         bindingIssuer: String? = null,
     ): UnlockWithKeyringOutcome.Failed? {
@@ -1120,18 +1181,6 @@ class VaultKeyringFlowManager(
             )
         }
         if (flowEpoch != ctx.completionEpoch) {
-            return UnlockWithKeyringOutcome.Failed(
-                VaultKeyringErrorCode.SEED_MISSING,
-                "Keyring sign-in flow was cancelled or superseded.",
-            )
-        }
-        if (!lifecycleGate.isFlowCurrent(
-                snapshot = ctx.flowSnapshot,
-                currentActiveUserId = authDiskSource?.userState?.activeUserId,
-                checkActiveUserUnchanged = true,
-            ) ||
-            !lifecycleGate.isSessionCurrent(ctx.targetSessionSnapshot)
-        ) {
             return UnlockWithKeyringOutcome.Failed(
                 VaultKeyringErrorCode.SEED_MISSING,
                 "Keyring sign-in flow was cancelled or superseded.",
