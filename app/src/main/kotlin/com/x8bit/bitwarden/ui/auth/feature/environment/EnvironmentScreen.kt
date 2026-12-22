@@ -43,6 +43,7 @@ import com.bitwarden.ui.platform.composition.LocalIntentManager
 import com.bitwarden.ui.platform.manager.IntentManager
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.components.dialog.BitwardenClientCertificateDialog
 import com.x8bit.bitwarden.ui.platform.composition.LocalKeyChainManager
 import com.x8bit.bitwarden.ui.platform.manager.keychain.KeyChainManager
@@ -201,7 +202,7 @@ fun EnvironmentScreen(
             BitwardenTextField(
                 label = stringResource(id = BitwardenString.server_url),
                 value = state.serverUrl,
-                placeholder = "ex. https://bitwarden.company.com",
+                placeholder = KyBrandConfig.serverUrlPlaceholder(),
                 supportingText = stringResource(
                     id = BitwardenString.self_hosted_environment_footer,
                 ),

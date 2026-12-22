@@ -54,6 +54,7 @@ import com.bitwarden.ui.platform.components.util.rememberVectorPainter
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.components.dropdown.EnvironmentSelector
 import com.x8bit.bitwarden.ui.platform.util.ScreenTags
 
@@ -239,6 +240,10 @@ private fun LandingScreenContent(
                     dialogTitle = stringResource(id = BitwardenString.logging_in_on),
                     options = state.environmentTypeOptions,
                     selectedOption = state.selectedEnvironmentType,
+                    selectedOptionDisplayLabel = state.selectedEnvironmentLabel.takeIf {
+                        KyBrandConfig.isKrotriBrand &&
+                            state.selectedEnvironmentType != Environment.Type.SELF_HOSTED
+                    },
                     onOptionSelected = onEnvironmentTypeSelect,
                     isHelpEnabled = false,
                     onHelpClick = {},

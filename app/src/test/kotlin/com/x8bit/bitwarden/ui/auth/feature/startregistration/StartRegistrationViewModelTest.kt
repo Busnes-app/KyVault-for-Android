@@ -15,6 +15,7 @@ import com.bitwarden.ui.util.asText
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.SendVerificationEmailResult
 import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.auth.feature.startregistration.StartRegistrationAction.CloseClick
 import com.x8bit.bitwarden.ui.auth.feature.startregistration.StartRegistrationAction.ContinueClick
 import com.x8bit.bitwarden.ui.auth.feature.startregistration.StartRegistrationAction.EmailInputChange
@@ -269,7 +270,10 @@ class StartRegistrationViewModelTest : BaseViewModelTest() {
                     EnvironmentTypeSelect(environmentType = Environment.Type.EU),
                 )
                 assertEquals(
-                    DEFAULT_STATE.copy(selectedEnvironmentType = Environment.Type.EU),
+                    DEFAULT_STATE.copy(
+                        selectedEnvironmentType = Environment.Type.EU,
+                        selectedEnvironmentLabel = Environment.Prod.Eu.label,
+                    ),
                     awaitItem(),
                 )
 
@@ -277,7 +281,10 @@ class StartRegistrationViewModelTest : BaseViewModelTest() {
                     EnvironmentTypeSelect(environmentType = Environment.Type.US),
                 )
                 assertEquals(
-                    DEFAULT_STATE.copy(selectedEnvironmentType = Environment.Type.US),
+                    DEFAULT_STATE.copy(
+                        selectedEnvironmentType = Environment.Type.US,
+                        selectedEnvironmentLabel = KyBrandConfig.defaultEnvironment().label,
+                    ),
                     awaitItem(),
                 )
 

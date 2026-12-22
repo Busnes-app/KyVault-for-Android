@@ -177,6 +177,8 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import javax.net.ssl.SSLHandshakeException
+import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
+import com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl
 
 @Suppress("LargeClass")
 class AuthRepositoryTest {
@@ -7069,6 +7071,57 @@ class AuthRepositoryTest {
         verify(exactly = 1) {
             userStateManager.hasPendingAccountAddition = false
         }
+    }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `switchAccount with stored account having null environmentUrlData preserves legacy US server and identity host on token refresh`() {
+        val legacyUserId = USER_ID_1
+        val legacyAccount = ACCOUNT_1.copy(
+            settings = ACCOUNT_1.settings.copy(environmentUrlData = null),
+        )
+        fakeAuthDiskSource.userState = UserStateJson(
+            activeUserId = legacyUserId,
+            accounts = mapOf(legacyUserId to legacyAccount),
+        )
+        fakeAuthDiskSource.storeAccountTokens(
+            userId = legacyUserId,
+            accountTokens = AccountTokensJson(
+                accessToken = "oldAccessToken",
+                refreshToken = "legacyRefreshToken",
+                expiresAtSec = 0L,
+            ),
+        )
+        fakeEnvironmentRepository.environment = Environment.SelfHosted(
+            EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+        )
+        val fakeEnvDiskSource = FakeEnvironmentDiskSource()
+        val baseUrlsProvider = BaseUrlsProviderImpl(
+            environmentDiskSource = fakeEnvDiskSource,
+            authDiskSource = fakeAuthDiskSource,
+        )
+
+        var identityUrlDuringRefresh: String? = null
+        every {
+            identityService.refreshTokenSynchronously("legacyRefreshToken")
+        } answers {
+            identityUrlDuringRefresh = baseUrlsProvider.getBaseIdentityUrl()
+            RefreshTokenResponseJson.Success(
+                accessToken = "newAccessToken",
+                expiresIn = 3600,
+                tokenType = "Bearer",
+                refreshToken = "newRefreshToken",
+            ).asSuccess()
+        }
+
+        repository.switchAccount(userId = legacyUserId)
+        fakeEnvDiskSource.preAuthEnvironmentUrlData =
+            fakeEnvironmentRepository.environment.environmentUrlData
+        val refreshResult = repository.refreshAccessTokenSynchronously(userId = legacyUserId)
+
+        assertEquals(Environment.Prod.Us, fakeEnvironmentRepository.environment)
+        assertEquals("newAccessToken".asSuccess(), refreshResult)
+        assertEquals("https://identity.bitwarden.com", identityUrlDuringRefresh)
     }
 
     @Test

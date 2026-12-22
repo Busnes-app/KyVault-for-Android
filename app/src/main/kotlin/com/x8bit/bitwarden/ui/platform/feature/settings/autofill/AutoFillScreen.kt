@@ -70,6 +70,7 @@ import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.bitwarden.ui.util.asText
 import com.x8bit.bitwarden.data.platform.repository.model.UriMatchType
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.feature.settings.autofill.browser.BrowserAutofillSettingsCard
 import com.x8bit.bitwarden.ui.platform.feature.settings.autofill.handlers.AutoFillHandlers
 import com.x8bit.bitwarden.ui.platform.feature.settings.autofill.util.displayLabel
@@ -134,17 +135,20 @@ fun AutoFillScreen(
 
             AutoFillEvent.NavigateToFillAssistHelp -> {
                 intentManager.launchUri(
-                    "https://bitwarden.com/help/fill-assist/".toUri(),
+                    KyBrandConfig.helpUrl("https://bitwarden.com/help/fill-assist/").toUri(),
                 )
             }
 
             AutoFillEvent.NavigateToLearnMore -> {
-                intentManager.launchUri("https://bitwarden.com/help/uri-match-detection/".toUri())
+                val url = KyBrandConfig.helpUrl("https://bitwarden.com/help/uri-match-detection/")
+                intentManager.launchUri(url.toUri())
             }
 
             AutoFillEvent.NavigateToAutofillHelp -> {
                 intentManager.launchUri(
-                    uri = "https://bitwarden.com/help/auto-fill-android-troubleshooting/".toUri(),
+                    uri = KyBrandConfig
+                        .helpUrl("https://bitwarden.com/help/auto-fill-android-troubleshooting/")
+                        .toUri(),
                 )
             }
         }

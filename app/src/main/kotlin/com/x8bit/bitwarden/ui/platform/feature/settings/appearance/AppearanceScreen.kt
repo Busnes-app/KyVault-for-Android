@@ -40,6 +40,7 @@ import com.bitwarden.ui.platform.manager.IntentManager
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.util.displayLabel
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import kotlinx.collections.immutable.toImmutableList
 
 /**
@@ -58,7 +59,9 @@ fun AppearanceScreen(
         when (event) {
             AppearanceEvent.NavigateBack -> onNavigateBack.invoke()
             AppearanceEvent.NavigateToWebsiteIconsHelp -> {
-                intentManager.launchUri("https://bitwarden.com/help/website-icons/".toUri())
+                intentManager.launchUri(
+                    KyBrandConfig.helpUrl("https://bitwarden.com/help/website-icons/").toUri(),
+                )
             }
         }
     }

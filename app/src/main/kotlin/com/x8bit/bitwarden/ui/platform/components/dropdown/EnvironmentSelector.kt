@@ -29,6 +29,7 @@ import com.bitwarden.ui.platform.components.util.rememberVectorPainter
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.util.displayLabel
 import kotlinx.collections.immutable.ImmutableList
 
@@ -63,6 +64,7 @@ fun EnvironmentSelector(
     modifier: Modifier = Modifier,
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     isHelpEnabled: Boolean = true,
+    selectedOptionDisplayLabel: String? = null,
 ) {
     var shouldShowDialog by rememberSaveable { mutableStateOf(false) }
     Row(
@@ -91,7 +93,7 @@ fun EnvironmentSelector(
                 modifier = Modifier.padding(end = 4.dp),
             )
             Text(
-                text = selectedOption.displayLabel(),
+                text = selectedOptionDisplayLabel ?: selectedOption.displayLabel(),
                 style = BitwardenTheme.typography.labelMedium,
                 color = BitwardenTheme.colorScheme.text.interaction,
                 modifier = Modifier.padding(end = 8.dp),
@@ -126,13 +128,23 @@ fun EnvironmentSelector(
             onDismissRequest = { shouldShowDialog = false },
         ) {
             options.forEach {
+                val isSelected = if (
+                    KyBrandConfig.isKrotriBrand &&
+                    it == Environment.Type.US &&
+                    selectedOptionDisplayLabel != null
+                ) {
+                    it == selectedOption &&
+                        selectedOptionDisplayLabel == KyBrandConfig.defaultRegionLabel()
+                } else {
+                    it == selectedOption
+                }
                 BitwardenSelectionRow(
                     text = it.displayLabel,
                     onClick = {
                         onOptionSelected(it)
                         shouldShowDialog = false
                     },
-                    isSelected = it == selectedOption,
+                    isSelected = isSelected,
                 )
             }
         }

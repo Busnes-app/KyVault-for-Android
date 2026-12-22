@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class EnvironmentScreenTest : BitwardenComposeTest() {
     private var onNavigateBackCalled = false
@@ -144,7 +145,11 @@ class EnvironmentScreenTest : BitwardenComposeTest() {
             .onNodeWithText("Server URL")
             // Click to focus to see placeholder
             .performClick()
-            .assertTextEquals("Server URL", "ex. https://bitwarden.company.com", "")
+            .assertTextEquals(
+                "Server URL",
+                KyBrandConfig.serverUrlPlaceholder(),
+                "",
+            )
 
         mutableStateFlow.update { it.copy(serverUrl = "server-url") }
 

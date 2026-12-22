@@ -45,6 +45,7 @@ import com.x8bit.bitwarden.data.vault.repository.model.DeleteCipherResult
 import com.x8bit.bitwarden.data.vault.repository.model.DownloadAttachmentResult
 import com.x8bit.bitwarden.data.vault.repository.model.RestoreCipherResult
 import com.x8bit.bitwarden.data.vault.repository.model.UnarchiveCipherResult
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.feature.vaultunlocked.VaultUnlockedGraph
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import com.x8bit.bitwarden.ui.vault.feature.item.model.TotpCodeItemData
@@ -700,7 +701,7 @@ class VaultItemViewModel @AssistedInject constructor(
     private fun handleAuthenticatorHelpToolTipClick() {
         sendEvent(
             event = VaultItemEvent.NavigateToUri(
-                uri = "https://bitwarden.com/help/integrated-authenticator",
+                uri = KyBrandConfig.helpUrl("https://bitwarden.com/help/integrated-authenticator"),
             ),
         )
     }

@@ -95,6 +95,7 @@ import org.junit.Before
 import org.junit.Test
 import java.time.LocalDate
 import com.x8bit.bitwarden.data.platform.repository.model.UriMatchType as UriMatchTypeModel
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 @Suppress("LargeClass")
 class VaultAddEditScreenTest : BitwardenComposeTest() {
@@ -188,7 +189,9 @@ class VaultAddEditScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(VaultAddEditEvent.NavigateToTooltipUri)
         verify {
             intentManager.launchUri(
-                "https://bitwarden.com/help/managing-items/#protect-individual-items".toUri(),
+                KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/managing-items/#protect-individual-items")
+                    .toUri(),
             )
         }
     }
@@ -198,7 +201,9 @@ class VaultAddEditScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(VaultAddEditEvent.NavigateToAuthenticatorKeyTooltipUri)
         verify {
             intentManager.launchUri(
-                "https://bitwarden.com/help/integrated-authenticator".toUri(),
+                KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/integrated-authenticator")
+                    .toUri(),
             )
         }
     }
@@ -657,8 +662,13 @@ class VaultAddEditScreenTest : BitwardenComposeTest() {
             dialog = VaultAddEditState.DialogState.InitialAutofillPrompt,
         )
 
+        val serviceLabel = if (KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault Autofill Service"
+        } else {
+            "Bitwarden Autofill Service"
+        }
         composeTestRule
-            .onAllNodesWithText("Bitwarden Autofill Service")
+            .onAllNodesWithText(serviceLabel)
             .filterToOne(hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
 
@@ -5246,7 +5256,11 @@ class VaultAddEditScreenTest : BitwardenComposeTest() {
     fun `on NavigateToLearnMore should call launchUri`() {
         mutableEventFlow.tryEmit(VaultAddEditEvent.NavigateToLearnMore)
         verify(exactly = 1) {
-            intentManager.launchUri(uri = "https://bitwarden.com/help/uri-match-detection/".toUri())
+            intentManager.launchUri(
+                uri = KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/uri-match-detection/")
+                    .toUri(),
+            )
         }
     }
 

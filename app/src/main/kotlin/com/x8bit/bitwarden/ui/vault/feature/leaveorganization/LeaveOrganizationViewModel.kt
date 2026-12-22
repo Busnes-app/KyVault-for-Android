@@ -14,6 +14,7 @@ import com.bitwarden.ui.util.asText
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.RevokeFromOrganizationResult
 import com.x8bit.bitwarden.data.vault.manager.VaultMigrationManager
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import com.x8bit.bitwarden.ui.vault.feature.migratetomyitems.MigrateToMyItemsGraph
 import dagger.assisted.Assisted
@@ -95,7 +96,7 @@ class LeaveOrganizationViewModel @AssistedInject constructor(
     private fun handleHelpLinkClick() {
         sendEvent(
             LeaveOrganizationEvent.LaunchUri(
-                uri = "https://bitwarden.com/help/transfer-ownership/",
+                uri = KyBrandConfig.helpUrl("https://bitwarden.com/help/transfer-ownership/"),
             ),
         )
     }

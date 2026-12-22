@@ -50,6 +50,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import com.x8bit.bitwarden.data.billing.manager.UPGRADED_TO_PREMIUM_LEARN_MORE_URL
 
 @Suppress("LargeClass")
 class GeneratorViewModelTest : BaseViewModelTest() {
@@ -2433,7 +2434,7 @@ class GeneratorViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(GeneratorAction.UpgradedToPremiumCardClick)
             assertEquals(
                 GeneratorEvent.NavigateToUrl(
-                    url = "https://bitwarden.com/help/password-manager-plans/",
+                    url = UPGRADED_TO_PREMIUM_LEARN_MORE_URL,
                 ),
                 awaitItem(),
             )

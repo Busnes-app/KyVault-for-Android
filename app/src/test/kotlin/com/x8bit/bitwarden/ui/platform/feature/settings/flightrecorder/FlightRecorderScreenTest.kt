@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class FlightRecorderScreenTest : BitwardenComposeTest() {
     private var onNavigateBackCalled = false
@@ -74,10 +75,15 @@ class FlightRecorderScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `on help center click should emit HelpCenterClick action`() {
+        val helpCenterLabel = if (KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault help center"
+        } else {
+            "Bitwarden help center"
+        }
         composeTestRule
-            .onNodeWithText(text = "Bitwarden help center", substring = true)
+            .onNodeWithText(text = helpCenterLabel, substring = true)
             .performScrollTo()
-            .performCustomAccessibilityAction(label = "Bitwarden help center, External link")
+            .performCustomAccessibilityAction(label = "$helpCenterLabel, External link")
         verify(exactly = 1) {
             viewModel.trySendAction(FlightRecorderAction.HelpCenterClick)
         }
@@ -125,7 +131,11 @@ class FlightRecorderScreenTest : BitwardenComposeTest() {
     fun `on NavigateToHelpCenter event should launch intent for help center`() {
         mutableEventFlow.tryEmit(FlightRecorderEvent.NavigateToHelpCenter)
         verify(exactly = 1) {
-            intentManager.launchUri(uri = "https://bitwarden.com/help/flight-recorder".toUri())
+            intentManager.launchUri(
+                uri = KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/flight-recorder")
+                    .toUri(),
+            )
         }
     }
 }

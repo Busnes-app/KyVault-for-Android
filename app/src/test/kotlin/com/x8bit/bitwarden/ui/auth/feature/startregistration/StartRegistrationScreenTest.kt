@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class StartRegistrationScreenTest : BitwardenComposeTest() {
 
@@ -120,7 +121,11 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
     fun `NavigateToPrivacyPolicy event should invoke intent manager`() {
         mutableEventFlow.tryEmit(StartRegistrationEvent.NavigateToPrivacyPolicy)
         verify {
-            intentManager.launchUri("https://bitwarden.com/privacy/".toUri())
+            intentManager.launchUri(
+                KyBrandConfig
+                    .privacyPolicyUrl("https://bitwarden.com/privacy/")
+                    .toUri(),
+            )
         }
     }
 
@@ -128,7 +133,11 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
     fun `NavigateToTerms event should invoke intent manager`() {
         mutableEventFlow.tryEmit(StartRegistrationEvent.NavigateToTerms)
         verify {
-            intentManager.launchUri("https://bitwarden.com/terms/".toUri())
+            intentManager.launchUri(
+                KyBrandConfig
+                    .termsUrl("https://bitwarden.com/terms/")
+                    .toUri(),
+            )
         }
     }
 
@@ -136,7 +145,11 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
     fun `NavigateToUnsubscribe event should invoke intent manager`() {
         mutableEventFlow.tryEmit(StartRegistrationEvent.NavigateToUnsubscribe)
         verify {
-            intentManager.launchUri("https://bitwarden.com/email-preferences/".toUri())
+            intentManager.launchUri(
+                KyBrandConfig
+                    .unsubscribeUrl("https://bitwarden.com/email-preferences/")
+                    .toUri(),
+            )
         }
     }
 
@@ -198,30 +211,34 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
 
         verify {
             intentManager.launchUri(
-                uri = "https://bitwarden.com/help/server-geographies/".toUri(),
+                uri = KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/server-geographies/")
+                    .toUri(),
             )
         }
     }
 
     @Test
     fun `when environment selected in dialog should send EnvironmentTypeSelect action`() {
-        val selectedEnvironment = Environment.Prod.Eu
+        val isKrotri = KyBrandConfig.isKrotriBrand
+        val selectedType = if (isKrotri) Environment.Type.SELF_HOSTED else Environment.Type.EU
+        val selectedLabel = if (isKrotri) "Self-hosted" else Environment.Prod.Eu.label
 
         // Clicking to open dialog
         composeTestRule
-            .onNodeWithText(Environment.Prod.Us.label)
+            .onNodeWithText(KyBrandConfig.defaultRegionLabel())
             .performScrollTo()
             .performClick()
 
         // Clicking item on dialog
         composeTestRule
-            .onNodeWithText(selectedEnvironment.label)
+            .onNodeWithText(selectedLabel)
             .assert(hasAnyAncestor(isDialog()))
             .performClick()
 
         verify {
             viewModel.trySendAction(
-                StartRegistrationAction.EnvironmentTypeSelect(selectedEnvironment.type),
+                StartRegistrationAction.EnvironmentTypeSelect(selectedType),
             )
         }
 
@@ -248,9 +265,14 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `when unsubscribe custom action invoked should send UnsubscribeMarketingEmailsClick`() {
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault"
+        } else {
+            "Bitwarden"
+        }
         composeTestRule
             .onNodeWithText(
-                text = "Get emails from Bitwarden for announcements, advice, and " +
+                text = "Get emails from $brandName for announcements, advice, and " +
                     "research opportunities. Unsubscribe at any time.",
             )
             .performCustomAccessibilityAction("Unsubscribe")
@@ -284,5 +306,6 @@ private val DEFAULT_STATE: StartRegistrationState = StartRegistrationState(
     isReceiveMarketingEmailsToggled = false,
     isContinueButtonEnabled = false,
     selectedEnvironmentType = Environment.Type.US,
+    selectedEnvironmentLabel = KyBrandConfig.defaultEnvironment().label,
     dialog = null,
 )
