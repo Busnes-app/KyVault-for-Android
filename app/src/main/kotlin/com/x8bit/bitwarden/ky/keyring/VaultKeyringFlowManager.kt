@@ -123,6 +123,10 @@ class VaultKeyringFlowManager(
     internal fun runWithFlowLockForTest(block: () -> Unit) {
         synchronized(lock) { block() }
     }
+
+    internal fun clearPendingFlowSnapshotForTest() {
+        synchronized(lock) { pendingFlowSnapshot = null }
+    }
     private var pendingFlow: PendingVaultNativeFlow? = null
     private var pendingFlowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot? = null
     private var acceptedCallback: AcceptedCallback? = null
@@ -319,11 +323,16 @@ class VaultKeyringFlowManager(
                 return result
             }
             pendingFlow = null
-            lifecycleSnapshot = pendingFlowSnapshot
-                ?: lifecycleGate.captureFlowSnapshot(
-                    activeUserId = authDiskSource?.userState?.activeUserId,
-                )
+            val capturedSnapshot = pendingFlowSnapshot
             pendingFlowSnapshot = null
+            if (capturedSnapshot == null) {
+                expiryJob?.cancel()
+                expiryJob = null
+                active.wipe()
+                result.complete(false)
+                return result
+            }
+            lifecycleSnapshot = capturedSnapshot
             flowSnapshot = active
             currentEpoch = flowEpoch
         }

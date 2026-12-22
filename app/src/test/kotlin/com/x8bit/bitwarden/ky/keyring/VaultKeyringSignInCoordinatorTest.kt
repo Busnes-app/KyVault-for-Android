@@ -2915,6 +2915,50 @@ class VaultKeyringSignInCoordinatorTest {
             }
         }
 
+    @Test
+    fun `deliverCallback rejects callback without acquiring gateLock when pendingFlowSnapshot is missing`() {
+        runBlocking {
+            val recordDir = Files.createTempDirectory("missing-snapshot-test").toFile()
+            try {
+                val lifecycleGate = VaultKeyringLifecycleGate()
+                val flowManager = VaultKeyringFlowManager(
+                    apiClient = VaultKeyringApiClient(),
+                    accountStore = VaultKeyringAccountStore(InMemoryPrefs(), "org.kysecurity.vault"),
+                    userKeyStore = VaultUserKeyStore(recordDir, { true }, FakeKeyStoreBackend()),
+                    elapsedRealtimeMs = { clockMs.get() },
+                    isHostedBrand = true,
+                    hostedVaultOrigin = origin,
+                    hostedVaultHost = "127.0.0.1",
+                    hostedIssuerOrigin = issuerOrigin,
+                    lifecycleGate = lifecycleGate,
+                )
+                flowManager.startNativeFlow(allowLoopbackHttp = true)
+                flowManager.clearPendingFlowSnapshotForTest()
+
+                val callbackUri = buildCallbackUriWithHandoff()
+                val accepted = flowManager.deliverCallback(
+                    rawUri = callbackUri,
+                    allowLoopbackHttp = true,
+                ).await()
+                assertFalse(accepted, "callback with missing flow snapshot must be rejected")
+                assertEquals(
+                    VaultKeyringFlowManager.FlowEvent.Idle,
+                    flowManager.events.value,
+                    "rejected flow must not emit Ready",
+                )
+                assertFalse(
+                    flowManager.deliverCallback(
+                        rawUri = callbackUri,
+                        allowLoopbackHttp = true,
+                    ).await(),
+                    "rejected flow must be wiped and cleared",
+                )
+            } finally {
+                recordDir.deleteRecursively()
+            }
+        }
+    }
+
     private fun encodeUrl(raw: String): String =
         URLEncoder.encode(raw, StandardCharsets.UTF_8.name())
 
