@@ -327,7 +327,7 @@ internal class VaultLockManagerImpl(
         userId: String,
         initUserCryptoMethod: InitUserCryptoMethod,
         isKeyringUnlock: Boolean,
-        unlockSnapshot: VaultKeyringLifecycleGate.AccountSnapshot,
+        unlockSnapshot: VaultKeyringLifecycleGate.UnlockSnapshot,
         wasLoggedInAtStart: Boolean,
         isStillCurrent: () -> Boolean,
     ): VaultUnlockResult {
@@ -370,7 +370,7 @@ internal class VaultLockManagerImpl(
         userId: String,
         initUserCryptoMethod: InitUserCryptoMethod,
         isKeyringUnlock: Boolean,
-        unlockSnapshot: VaultKeyringLifecycleGate.AccountSnapshot,
+        unlockSnapshot: VaultKeyringLifecycleGate.UnlockSnapshot,
         wasLoggedInAtStart: Boolean,
         isStillCurrent: () -> Boolean,
     ): Boolean {
@@ -509,12 +509,12 @@ internal class VaultLockManagerImpl(
     @Suppress("ReturnCount")
     private fun isUnlockValidInsideGate(
         userId: String,
-        unlockSnapshot: VaultKeyringLifecycleGate.AccountSnapshot?,
+        unlockSnapshot: VaultKeyringLifecycleGate.UnlockSnapshot?,
         isKeyringUnlock: Boolean,
         wasLoggedInAtStart: Boolean,
         isStillCurrent: () -> Boolean,
     ): Boolean {
-        if (unlockSnapshot != null && !lifecycleGate.isAccountCurrent(unlockSnapshot)) {
+        if (unlockSnapshot != null && !lifecycleGate.isUnlockCurrent(unlockSnapshot)) {
             return false
         }
         if (isKeyringUnlock) {
@@ -541,7 +541,7 @@ internal class VaultLockManagerImpl(
 
     private fun setVaultToUnlocked(
         userId: String,
-        unlockSnapshot: VaultKeyringLifecycleGate.AccountSnapshot? = null,
+        unlockSnapshot: VaultKeyringLifecycleGate.UnlockSnapshot? = null,
         isKeyringUnlock: Boolean = false,
         wasLoggedInAtStart: Boolean = false,
         isStillCurrent: () -> Boolean = { true },
@@ -600,8 +600,8 @@ internal class VaultLockManagerImpl(
 
     private fun setVaultToUnlockingAndSnapshotEpoch(
         userId: String,
-    ): VaultKeyringLifecycleGate.AccountSnapshot = lifecycleGate.withGate {
-        val snapshot = lifecycleGate.captureAccountSnapshot(userId)
+    ): VaultKeyringLifecycleGate.UnlockSnapshot = lifecycleGate.withGate {
+        val snapshot = lifecycleGate.captureUnlockSnapshot(userId)
         mutableVaultUnlockDataStateFlow.update {
             it.update(userId, VaultUnlockData.Status.UNLOCKING)
         }
@@ -800,9 +800,13 @@ internal class VaultLockManagerImpl(
         previousActiveUserId: String,
         currentActiveUserId: String,
     ) {
-        // Synchronously invalidate any in-flight unlock for the switched-away user.
+        // Synchronously invalidate any in-flight unlock for the switched-away user, and bump
+        // full switch epochs for any switch other than a sign-in flow's own expected commit.
         lifecycleGate.withGate {
-            lifecycleGate.bumpVaultLockedInsideGate(previousActiveUserId)
+            lifecycleGate.onObservedUserSwitchInsideGate(
+                previousUserId = previousActiveUserId,
+                newActiveUserId = currentActiveUserId,
+            )
         }
         // Make sure to clear the now-active user's timeout job.
         userIdTimerJobMap.remove(key = currentActiveUserId)?.job?.cancel()

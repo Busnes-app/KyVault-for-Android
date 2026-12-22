@@ -50,13 +50,36 @@ class VaultKeyringLifecycleGate {
         val accountEpoch: Long,
     )
 
+    /**
+     * Snapshot of a single account's monotonic epochs captured when `VaultLockManagerImpl` begins
+     * unlocking a vault. Invalidated by any lock, account switch away from that user, logout,
+     * account removal, or revocation.
+     */
+    data class UnlockSnapshot(
+        val canonicalUserId: String,
+        val unlockEpoch: Long,
+        val accountEpoch: Long,
+    )
+
+    private data class ExpectedFlowSwitch(
+        val fromUserId: String?,
+        val toUserId: String,
+    )
+
     private val gateLock = Any()
     private val globalEpoch = AtomicLong(0L)
     private val accountEpochs = ConcurrentHashMap<String, AtomicLong>()
+    private val unlockEpochs = ConcurrentHashMap<String, AtomicLong>()
+    private var expectedFlowSwitch: ExpectedFlowSwitch? = null
 
     private fun accountEpochAtom(userId: String): AtomicLong {
         val canonical = VaultKeyringUuid.canonicalize(userId)
         return accountEpochs.computeIfAbsent(canonical) { AtomicLong(0L) }
+    }
+
+    private fun unlockEpochAtom(userId: String): AtomicLong {
+        val canonical = VaultKeyringUuid.canonicalize(userId)
+        return unlockEpochs.computeIfAbsent(canonical) { AtomicLong(0L) }
     }
 
     /** Captures the current global and active-account epochs before opening the browser. */
@@ -79,6 +102,29 @@ class VaultKeyringLifecycleGate {
             accountEpoch = accountEpochAtom(canonical).get(),
         )
     }
+
+    /** Captures the current per-account unlock and lifecycle epochs for [userId]. */
+    fun captureUnlockSnapshot(userId: String): UnlockSnapshot = synchronized(gateLock) {
+        val canonical = VaultKeyringUuid.canonicalize(userId)
+        UnlockSnapshot(
+            canonicalUserId = canonical,
+            unlockEpoch = unlockEpochAtom(canonical).get(),
+            accountEpoch = accountEpochAtom(canonical).get(),
+        )
+    }
+
+    /**
+     * Returns a post-commit [FlowSnapshot] tracking [original.globalEpoch] and the newly active
+     * [committedTarget] account (rather than the previously active account switched away from).
+     */
+    fun postCommitFlowSnapshot(
+        original: FlowSnapshot,
+        committedTarget: AccountSnapshot,
+    ): FlowSnapshot = FlowSnapshot(
+        globalEpoch = original.globalEpoch,
+        initialActiveUserId = committedTarget.canonicalUserId,
+        initialAccountEpoch = committedTarget.accountEpoch,
+    )
 
     /** Returns the current per-account epoch for [userId]. */
     fun currentAccountEpoch(userId: String): Long = accountEpochAtom(userId).get()
@@ -114,6 +160,11 @@ class VaultKeyringLifecycleGate {
     fun isAccountCurrent(snapshot: AccountSnapshot): Boolean =
         accountEpochAtom(snapshot.canonicalUserId).get() == snapshot.accountEpoch
 
+    /** Returns `true` when [snapshot]'s unlock and per-account epochs have not advanced. */
+    fun isUnlockCurrent(snapshot: UnlockSnapshot): Boolean =
+        unlockEpochAtom(snapshot.canonicalUserId).get() == snapshot.unlockEpoch &&
+            accountEpochAtom(snapshot.canonicalUserId).get() == snapshot.accountEpoch
+
     /**
      * Atomically bumps the global epoch before acquiring [gateLock] so any commit currently
      * executing inside [withGate] observes the cancellation immediately and rolls back.
@@ -128,12 +179,63 @@ class VaultKeyringLifecycleGate {
     fun requestAccountInvalidation(userId: String?): Long {
         if (!userId.isNullOrBlank()) {
             accountEpochAtom(userId).incrementAndGet()
+            unlockEpochAtom(userId).incrementAndGet()
         }
         return globalEpoch.incrementAndGet()
     }
 
     /** Runs [block] while holding [gateLock] (Level 2). Never run suspending or I/O work inside. */
     fun <T> withGate(block: () -> T): T = synchronized(gateLock) { block() }
+
+    /**
+     * Registers a one-shot expected active-account transition from [fromUserId] to [toUserId]
+     * while holding [gateLock] so the synchronous `userState` switch observer allows this flow's
+     * own commit switch once without invalidating the flow itself. Any other switch (including
+     * switching back immediately afterwards) still invalidates.
+     */
+    fun <T> withExpectedFlowSwitchInsideGate(
+        fromUserId: String?,
+        toUserId: String,
+        block: () -> T,
+    ): T = synchronized(gateLock) {
+        val canonicalFrom = fromUserId
+            ?.takeIf { it.isNotBlank() }
+            ?.let(VaultKeyringUuid::canonicalize)
+        val canonicalTo = VaultKeyringUuid.canonicalize(toUserId)
+        expectedFlowSwitch = ExpectedFlowSwitch(
+            fromUserId = canonicalFrom,
+            toUserId = canonicalTo,
+        )
+        try {
+            block()
+        } finally {
+            expectedFlowSwitch = null
+        }
+    }
+
+    /**
+     * Must be called inside [withGate] when `VaultLockManagerImpl` observes an active-account
+     * switch from [previousUserId] to [newActiveUserId]. Always invalidates any in-flight vault
+     * unlock for [previousUserId]; consumes a matching one-shot [withExpectedFlowSwitchInsideGate]
+     * without failing that flow's own commit, and bumps full switch epochs for every other switch.
+     */
+    fun onObservedUserSwitchInsideGate(previousUserId: String, newActiveUserId: String) {
+        val canonicalPrev = VaultKeyringUuid.canonicalize(previousUserId)
+        val canonicalNew = VaultKeyringUuid.canonicalize(newActiveUserId)
+        unlockEpochAtom(canonicalPrev).incrementAndGet()
+        val expected = expectedFlowSwitch
+        if (expected != null &&
+            expected.fromUserId == canonicalPrev &&
+            expected.toUserId == canonicalNew
+        ) {
+            expectedFlowSwitch = null
+            return
+        }
+        bumpAccountSwitchInsideGate(
+            previousUserId = canonicalPrev,
+            newActiveUserId = canonicalNew,
+        )
+    }
 
     /**
      * Must be called inside [withGate] on sign-in cancellation.
@@ -149,11 +251,13 @@ class VaultKeyringLifecycleGate {
     fun bumpAccountSwitchInsideGate(previousUserId: String?, newActiveUserId: String?) {
         if (!previousUserId.isNullOrBlank()) {
             accountEpochAtom(previousUserId).incrementAndGet()
+            unlockEpochAtom(previousUserId).incrementAndGet()
         }
         if (!newActiveUserId.isNullOrBlank() &&
             !VaultKeyringUuid.equalsCanonical(previousUserId, newActiveUserId)
         ) {
             accountEpochAtom(newActiveUserId).incrementAndGet()
+            unlockEpochAtom(newActiveUserId).incrementAndGet()
         }
         globalEpoch.incrementAndGet()
     }
@@ -164,6 +268,7 @@ class VaultKeyringLifecycleGate {
      */
     fun bumpVaultLockedInsideGate(userId: String) {
         accountEpochAtom(userId).incrementAndGet()
+        unlockEpochAtom(userId).incrementAndGet()
     }
 
     /**
@@ -171,6 +276,7 @@ class VaultKeyringLifecycleGate {
      */
     fun bumpAccountInvalidatedInsideGate(userId: String) {
         accountEpochAtom(userId).incrementAndGet()
+        unlockEpochAtom(userId).incrementAndGet()
         globalEpoch.incrementAndGet()
     }
 

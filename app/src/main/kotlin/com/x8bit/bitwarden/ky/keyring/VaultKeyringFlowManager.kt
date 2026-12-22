@@ -86,6 +86,7 @@ class VaultKeyringFlowManager(
             val metadata: VaultKeyringAccountStore.KeyringAccountMetadata,
             val wasFirstOpenInitialized: Boolean,
             val accountSnapshot: VaultKeyringLifecycleGate.AccountSnapshot,
+            val postCommitFlowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         ) : UnlockWithKeyringOutcome() {
             /** Convenience defensive copy of the 64-byte user key bytes. */
             val userKey: ByteArray get() = verifiedKey.copyRawKeyBytes()
@@ -946,6 +947,10 @@ class VaultKeyringFlowManager(
                             metadata = metadata,
                             wasFirstOpenInitialized = wasFirstOpenInitialized,
                             accountSnapshot = targetAccountSnapshot,
+                            postCommitFlowSnapshot = lifecycleGate.postCommitFlowSnapshot(
+                                original = ctx.flowSnapshot,
+                                committedTarget = targetAccountSnapshot,
+                            ),
                         )
                     }
                 }

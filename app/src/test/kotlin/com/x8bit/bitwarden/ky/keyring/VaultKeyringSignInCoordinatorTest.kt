@@ -1,25 +1,40 @@
 package com.x8bit.bitwarden.ky.keyring
 
+import android.content.Context
 import com.bitwarden.core.KeyConnectorResponse
 import com.bitwarden.core.WrappedAccountCryptographicState
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
+import com.bitwarden.core.data.manager.realtime.RealtimeManager
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.crypto.RsaKeyPair
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.data.manager.appstate.FakeAppStateManager
 import com.bitwarden.data.repository.model.Environment
 import com.sun.net.httpserver.HttpServer
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
 import com.x8bit.bitwarden.data.auth.datasource.sdk.AuthSdkSource
+import com.x8bit.bitwarden.data.auth.manager.KdfManager
+import com.x8bit.bitwarden.data.auth.manager.TrustedDeviceManager
+import com.x8bit.bitwarden.data.auth.manager.UserLogoutManager
 import com.x8bit.bitwarden.data.auth.manager.UserStateManager
+import com.x8bit.bitwarden.data.auth.manager.model.LogoutEvent
+import com.x8bit.bitwarden.data.platform.manager.keyrotation.KeyRotationManager
+import com.x8bit.bitwarden.data.platform.manager.policy.PasswordPolicyManager
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
+import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
+import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.InitializeCryptoResult
+import com.x8bit.bitwarden.data.vault.manager.PinProtectedUserKeyManager
+import com.x8bit.bitwarden.data.vault.manager.VaultLockManagerImpl
 import com.x8bit.bitwarden.data.vault.manager.model.VaultStateEvent
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.data.auth.repository.util.toSdkParams
+import kotlinx.coroutines.flow.MutableStateFlow
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -994,6 +1009,239 @@ class VaultKeyringSignInCoordinatorTest {
                 assertFalse(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
             }
             bindingRawOverride = null
+        }
+
+    @Test
+    @Suppress("LongMethod", "MaxLineLength")
+    fun `real VaultLockManager observer allows flow own switch from A to B for add-account and unlock-B while still invalidating switch back to A`() =
+        runBlocking {
+            val expectedKey = ByteArray(64) { (0x40 + it).toByte() }
+            serverUserKey = expectedKey.clone()
+            serverPrivateKey = "2.web-created-encrypted-private-key"
+            val accountAId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+            fun buildAccount(id: String, email: String) = AccountJson(
+                profile = AccountJson.Profile(
+                    userId = id,
+                    email = email,
+                    isEmailVerified = true,
+                    isTwoFactorEnabled = null,
+                    name = email,
+                    stamp = null,
+                    organizationId = null,
+                    avatarColorHex = null,
+                    hasPremiumPersonally = false,
+                    hasPremiumFromOrganization = null,
+                    forcePasswordResetReason = null,
+                    kdfType = null,
+                    kdfIterations = null,
+                    kdfMemory = null,
+                    kdfParallelism = null,
+                    userDecryptionOptions = null,
+                    creationDate = null,
+                ),
+                settings = AccountJson.Settings(
+                    environmentUrlData = EnvironmentUrlDataJson(base = origin),
+                ),
+            )
+
+            suspend fun runWithRealObserver(
+                preExistingAccountB: Boolean,
+                switchBackToADuringBiometricOffer: Boolean,
+            ) {
+                val recordDir = Files.createTempDirectory("real-observer-test").toFile()
+                try {
+                    val prefs = InMemoryPrefs()
+                    val accountStore = VaultKeyringAccountStore(
+                        prefs = prefs,
+                        packageName = "org.kysecurity.vault",
+                    )
+                    val userKeyStore = VaultUserKeyStore(
+                        recordDir = recordDir,
+                        isDeviceSecure = { true },
+                        keyStoreBackend = FakeKeyStoreBackend(),
+                    )
+                    val authDiskSource = FakeAuthDiskSource()
+                    val accountA = buildAccount(accountAId, "account-a@krotri.app")
+                    val initialAccounts = if (preExistingAccountB) {
+                        accountStore.registerOrVerifyAccount(
+                            VaultKeyringAccountStore.KeyringAccountMetadata(
+                                vaultUserUuid = testUserUuid,
+                                issuer = issuerOrigin,
+                                orgId = testOrgId,
+                                kyUserId = testKyUserId,
+                                keyVersion = 1,
+                                hasMasterPassword = false,
+                            ),
+                        )
+                        authDiskSource.storeKeyringAccountProvenance(testUserUuid, true)
+                        mapOf(
+                            accountAId to accountA,
+                            testUserUuid to buildAccount(testUserUuid, testEmail),
+                        )
+                    } else {
+                        mapOf(accountAId to accountA)
+                    }
+                    authDiskSource.userState = UserStateJson(
+                        activeUserId = accountAId,
+                        accounts = initialAccounts,
+                    )
+
+                    val environmentRepository = FakeEnvironmentRepository()
+                    val settingsRepository = mockk<SettingsRepository>(relaxed = true) {
+                        every { getVaultTimeoutStateFlow(any()) } returns
+                            MutableStateFlow(VaultTimeout.FifteenMinutes)
+                        every { getVaultTimeoutActionStateFlow(any()) } returns
+                            MutableStateFlow(VaultTimeoutAction.LOCK)
+                    }
+                    val userStateManager = mockk<UserStateManager>(relaxed = true)
+                    val authSdkSource = mockk<AuthSdkSource>(relaxed = true)
+                    val vaultSdkSource = mockk<VaultSdkSource>(relaxed = true) {
+                        coEvery { initializeCrypto(any(), any()) } returns
+                            InitializeCryptoResult.Success.asSuccess()
+                        every { clearCrypto(any()) } just runs
+                    }
+                    val dispatchers = object : DispatcherManager {
+                        override val main: MainCoroutineDispatcher = Dispatchers.Main
+                        override val default: CoroutineDispatcher = Dispatchers.IO
+                        override val io: CoroutineDispatcher = Dispatchers.IO
+                        override val unconfined: CoroutineDispatcher = Dispatchers.Unconfined
+                    }
+                    val lifecycleGate = VaultKeyringLifecycleGate()
+                    val context = mockk<Context> {
+                        every { registerReceiver(any(), any()) } returns null
+                    }
+                    val realtimeManager = mockk<RealtimeManager> {
+                        every { elapsedRealtimeMs } returns 1_000L
+                    }
+                    val logoutEvents = MutableSharedFlow<LogoutEvent>(extraBufferCapacity = 4)
+                    val userLogoutManager = mockk<UserLogoutManager>(relaxed = true) {
+                        every { logoutEventFlow } returns logoutEvents
+                    }
+                    val realLockManager = VaultLockManagerImpl(
+                        clock = Clock.fixed(Instant.ofEpochSecond(1_700_000_000L), ZoneOffset.UTC),
+                        realtimeManager = realtimeManager,
+                        authDiskSource = authDiskSource,
+                        authSdkSource = authSdkSource,
+                        vaultSdkSource = vaultSdkSource,
+                        settingsRepository = settingsRepository,
+                        appStateManager = FakeAppStateManager(),
+                        userLogoutManager = userLogoutManager,
+                        trustedDeviceManager = mockk<TrustedDeviceManager>(relaxed = true),
+                        kdfManager = mockk<KdfManager>(relaxed = true),
+                        pinProtectedUserKeyManager = mockk<PinProtectedUserKeyManager>(relaxed = true),
+                        passwordPolicyManager = mockk<PasswordPolicyManager>(relaxed = true),
+                        keyRotationManager = mockk<KeyRotationManager>(relaxed = true),
+                        dispatcherManager = dispatchers,
+                        context = context,
+                        vaultKeyringAccountStore = accountStore,
+                        vaultUserKeyStore = userKeyStore,
+                        lifecycleGate = lifecycleGate,
+                    )
+
+                    val vaultRepository = mockk<VaultRepository>(relaxed = true) {
+                        every { vaultStateEventFlow } returns realLockManager.vaultStateEventFlow
+                        coEvery { unlockVaultWithKeyringKey(any(), any()) } coAnswers {
+                            val key = firstArg<KeyringVerifiedUserKey>()
+                            val isStillCurrent = secondArg<() -> Boolean>()
+                            val activeAccount = authDiskSource.userState!!.activeAccount
+                            val cryptoState = authDiskSource.getAccountCryptographicState(
+                                userId = activeAccount.profile.userId,
+                            )!!
+                            realLockManager.unlockVaultWithKeyringKey(
+                                accountCryptographicState = cryptoState,
+                                userId = activeAccount.profile.userId,
+                                email = activeAccount.profile.email,
+                                kdf = activeAccount.profile.toSdkParams(),
+                                verifiedKey = key,
+                                organizationKeys = null,
+                                isStillCurrent = isStillCurrent,
+                            )
+                        }
+                        coEvery { syncIfNecessary() } just runs
+                    }
+
+                    val apiClient = VaultKeyringApiClient()
+                    val flowManager = VaultKeyringFlowManager(
+                        apiClient = apiClient,
+                        accountStore = accountStore,
+                        userKeyStore = userKeyStore,
+                        elapsedRealtimeMs = { clockMs.get() },
+                        isHostedBrand = true,
+                        hostedVaultOrigin = origin,
+                        hostedVaultHost = "127.0.0.1",
+                        hostedIssuerOrigin = issuerOrigin,
+                        authDiskSource = authDiskSource,
+                        lifecycleGate = lifecycleGate,
+                    )
+                    val coordinator = VaultKeyringSignInCoordinator(
+                        flowManager = flowManager,
+                        apiClient = apiClient,
+                        accountStore = accountStore,
+                        userKeyStore = userKeyStore,
+                        authDiskSource = authDiskSource,
+                        authSdkSource = authSdkSource,
+                        vaultSdkSource = vaultSdkSource,
+                        environmentRepository = environmentRepository,
+                        settingsRepository = settingsRepository,
+                        userStateManager = userStateManager,
+                        vaultRepository = vaultRepository,
+                        dispatcherManager = dispatchers,
+                        clock = Clock.fixed(Instant.ofEpochSecond(1_700_000_000L), ZoneOffset.UTC),
+                        hostedVaultOrigin = origin,
+                        deviceNameProvider = { "Pixel-Test" },
+                        lifecycleGate = lifecycleGate,
+                    )
+
+                    coordinator.startSignIn(allowLoopbackHttp = true)
+                    assertTrue(
+                        flowManager.deliverCallback(
+                            buildCallbackUriWithHandoff(),
+                            allowLoopbackHttp = true,
+                        ).await(),
+                    )
+
+                    val offer = withTimeout(5_000L) {
+                        coordinator.stateFlow.first {
+                            it is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                        } as VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                    }
+
+                    assertEquals(testUserUuid, authDiskSource.userState?.activeUserId)
+                    assertEquals(testUserUuid, offer.userId)
+                    assertTrue(realLockManager.isVaultUnlocked(testUserUuid))
+                    assertTrue(accountStore.hasValidKindRecord(testUserUuid))
+                    assertTrue(authDiskSource.hasKeyringAccountProvenance(testUserUuid))
+
+                    if (switchBackToADuringBiometricOffer) {
+                        // Switching back B -> A through the real observer must invalidate B's pending save.
+                        authDiskSource.userState = authDiskSource.userState?.copy(activeUserId = accountAId)
+                        assertFalse(coordinator.commitBiometricCacheSave(offer.cipher))
+                        assertFalse(userKeyStore.hasCachedRecord())
+                    } else {
+                        assertTrue(coordinator.commitBiometricCacheSave(offer.cipher))
+                        assertTrue(userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
+                    }
+                } finally {
+                    recordDir.deleteRecursively()
+                }
+            }
+
+            // 1. Account A active -> add account B via Krotri sign-in.
+            runWithRealObserver(
+                preExistingAccountB = false,
+                switchBackToADuringBiometricOffer = false,
+            )
+            // 2. Account A active, B already on device (locked) -> unlock B via Krotri sign-in.
+            runWithRealObserver(
+                preExistingAccountB = true,
+                switchBackToADuringBiometricOffer = false,
+            )
+            // 3. Switch back B -> A immediately after commit invalidates B's biometric cache save.
+            runWithRealObserver(
+                preExistingAccountB = false,
+                switchBackToADuringBiometricOffer = true,
+            )
         }
 
     private data class Harness(

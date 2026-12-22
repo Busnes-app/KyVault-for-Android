@@ -474,7 +474,7 @@ class VaultKeyringSignInCoordinator(
                         outcome = outcome,
                         accessToken = tokenResp.accessToken,
                         firstOpenEncryptedPrivateKey = firstOpenEncryptedPrivateKey,
-                        flowSnapshot = flowSnapshot,
+                        flowSnapshot = outcome.postCommitFlowSnapshot,
                         uiFlowId = uiFlowId,
                     )
                 }
@@ -709,18 +709,24 @@ class VaultKeyringSignInCoordinator(
         val previousHasLoggedIn = settingsRepository.hasUserLoggedInOrCreatedAccount
         val previousPendingAddition = userStateManager.hasPendingAccountAddition
 
-        persistAccountAndTokens(
-            tokenResp = tokenResp,
-            userId = userId,
-            email = email,
-            isEmailVerified = isEmailVerified,
-            name = name,
-            hasPremium = hasPremium,
-            hostedEnvUrlData = hostedEnvUrlData,
-        )
+        lifecycleGate.withExpectedFlowSwitchInsideGate(
+            fromUserId = previousUserState?.activeUserId,
+            toUserId = userId,
+        ) {
+            persistAccountAndTokens(
+                tokenResp = tokenResp,
+                userId = userId,
+                email = email,
+                isEmailVerified = isEmailVerified,
+                name = name,
+                hasPremium = hasPremium,
+                hostedEnvUrlData = hostedEnvUrlData,
+            )
+        }
 
         if (!lifecycleGate.isFlowCurrent(flowSnapshot) ||
             !lifecycleGate.isAccountCurrent(targetAccountSnapshot) ||
+            !VaultKeyringUuid.equalsCanonical(authDiskSource.userState?.activeUserId, userId) ||
             exchangeJob?.isActive == false
         ) {
             authDiskSource.userState = previousUserState
