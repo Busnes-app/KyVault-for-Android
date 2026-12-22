@@ -823,10 +823,12 @@ class VaultKeyringSignInCoordinatorTest {
             releaseToken.countDown()
             h.coordinator.awaitActiveExchangeForTest()
 
-            // Account B must remain active and account A must NOT be unlocked or receive new tokens.
+            // Account B must remain active and account A must NOT be unlocked or receive new tokens,
+            // and the interrupted flow reports a clear message rather than silently dropping to Idle.
             assertEquals(accountBId, h.authDiskSource.userState?.activeUserId)
             assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
             coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
+            assertTrue(h.coordinator.stateFlow.value is VaultKeyringSignInCoordinator.SignInState.Error)
         }
 
     @Test
@@ -849,7 +851,7 @@ class VaultKeyringSignInCoordinatorTest {
             )
             assertTrue(enteredCommit.await(5, java.util.concurrent.TimeUnit.SECONDS))
             assertNotNull(h.authDiskSource.getAccountTokens(testUserUuid))
-            val accountEpochBefore = h.lifecycleGate.currentAccountEpoch(testUserUuid)
+            val sessionEpochBefore = h.lifecycleGate.currentSessionEpoch(testUserUuid)
 
             // Tier 1 logout/wipe races with token persistence mid-commit.
             val logoutStarted = java.util.concurrent.CountDownLatch(1)
@@ -864,15 +866,15 @@ class VaultKeyringSignInCoordinatorTest {
             assertTrue(logoutStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
             val deadlineNs = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
             while ((logoutThread.state != Thread.State.BLOCKED ||
-                    h.lifecycleGate.currentAccountEpoch(testUserUuid) == accountEpochBefore) &&
+                    h.lifecycleGate.currentSessionEpoch(testUserUuid) == sessionEpochBefore) &&
                 logoutFinished.count > 0 &&
                 System.nanoTime() < deadlineNs
             ) {
                 Thread.yield()
             }
             assertTrue(
-                h.lifecycleGate.currentAccountEpoch(testUserUuid) > accountEpochBefore,
-                "Expected wipeForTier1 to advance accountEpoch while commit was paused",
+                h.lifecycleGate.currentSessionEpoch(testUserUuid) > sessionEpochBefore,
+                "Expected wipeForTier1 to advance sessionEpoch while commit was paused",
             )
             assertEquals(
                 Thread.State.BLOCKED,
@@ -2447,6 +2449,178 @@ class VaultKeyringSignInCoordinatorTest {
 
     private fun extractJsonString(json: String, key: String): String =
         Regex(""""$key"\s*:\s*"([^"]*)"""").find(json)?.groupValues?.get(1) ?: ""
+
+    @Test
+    @Suppress("LongMethod", "MaxLineLength")
+    fun `start for B while A is active survives A lock and A logout in background before callback and interrupts with message on real switch`() =
+        runBlocking {
+            val expectedKey = ByteArray(64) { (0x51 + it).toByte() }
+            serverUserKey = expectedKey.clone()
+            serverPrivateKey = "2.web-created-encrypted-private-key"
+            val accountAId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+            val accountCId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+
+            fun buildAccount(id: String, email: String) = AccountJson(
+                profile = AccountJson.Profile(
+                    userId = id,
+                    email = email,
+                    isEmailVerified = true,
+                    isTwoFactorEnabled = null,
+                    name = email,
+                    stamp = null,
+                    organizationId = null,
+                    avatarColorHex = null,
+                    hasPremiumPersonally = false,
+                    hasPremiumFromOrganization = null,
+                    forcePasswordResetReason = null,
+                    kdfType = null,
+                    kdfIterations = null,
+                    kdfMemory = null,
+                    kdfParallelism = null,
+                    userDecryptionOptions = null,
+                    creationDate = null,
+                ),
+                settings = AccountJson.Settings(
+                    environmentUrlData = EnvironmentUrlDataJson(base = origin),
+                ),
+            )
+
+            suspend fun runBackgroundEventBeforeCallback(
+                scenario: String,
+                includeAccountC: Boolean = false,
+                performBackgroundEvent: (
+                    lifecycleGate: VaultKeyringLifecycleGate,
+                    authDiskSource: FakeAuthDiskSource,
+                ) -> Unit,
+                expectSuccessForB: Boolean,
+            ) {
+                val h = createHarness()
+                val initialAccounts = buildMap {
+                    put(accountAId, buildAccount(accountAId, "account-a@krotri.app"))
+                    if (includeAccountC) {
+                        put(accountCId, buildAccount(accountCId, "account-c@krotri.app"))
+                    }
+                }
+                h.authDiskSource.userState = UserStateJson(
+                    activeUserId = accountAId,
+                    accounts = initialAccounts,
+                )
+                h.authDiskSource.storeAccountTokens(
+                    userId = accountAId,
+                    accountTokens = AccountTokensJson("a-access", "a-refresh", 1_800_000_000L),
+                )
+
+                val startResult = h.coordinator.startSignIn(allowLoopbackHttp = true)
+                assertTrue(
+                    startResult is VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl,
+                    "$scenario: startSignIn should succeed",
+                )
+
+                // App is now in the background while the Custom Tab is open for B.
+                performBackgroundEvent(h.lifecycleGate, h.authDiskSource)
+
+                assertTrue(
+                    h.flowManager.deliverCallback(
+                        buildCallbackUriWithHandoff(),
+                        allowLoopbackHttp = true,
+                    ).await(),
+                    "$scenario: callback should be delivered",
+                )
+                h.coordinator.awaitNextExchangeForTest()
+
+                if (expectSuccessForB) {
+                    assertEquals(
+                        testUserUuid,
+                        h.authDiskSource.userState?.activeUserId,
+                        "$scenario: B should become active after callback",
+                    )
+                    assertNotNull(
+                        h.authDiskSource.getAccountTokens(testUserUuid),
+                        "$scenario: B should have tokens persisted",
+                    )
+                    assertTrue(
+                        h.accountStore.hasValidKindRecord(testUserUuid),
+                        "$scenario: B should have keyring metadata persisted",
+                    )
+                    assertTrue(
+                        h.coordinator.stateFlow.value is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave,
+                        "$scenario: B should unlock and reach OfferBiometricCacheSave, was ${h.coordinator.stateFlow.value}",
+                    )
+                    coVerify(exactly = 1) {
+                        h.vaultRepository.unlockVaultWithKeyringKey(any(), any())
+                    }
+                } else {
+                    assertEquals(
+                        accountCId,
+                        h.authDiskSource.userState?.activeUserId,
+                        "$scenario: C should remain active after explicit switch",
+                    )
+                    assertNull(
+                        h.authDiskSource.getAccountTokens(testUserUuid),
+                        "$scenario: B must not persist tokens after explicit switch",
+                    )
+                    val err = h.coordinator.stateFlow.value
+                    assertTrue(
+                        err is VaultKeyringSignInCoordinator.SignInState.Error,
+                        "$scenario: switch interruption must surface Error message, not silent Idle (was $err)",
+                    )
+                    coVerify(exactly = 0) {
+                        h.vaultRepository.unlockVaultWithKeyringKey(any(), any())
+                    }
+                }
+            }
+
+            // 1. A locks in the background (e.g. Immediately timeout on Custom Tab launch) -> B succeeds!
+            runBackgroundEventBeforeCallback(
+                scenario = "A locks while browser is open",
+                performBackgroundEvent = { gate, _ ->
+                    gate.withGate { gate.bumpVaultLockedInsideGate(accountAId) }
+                },
+                expectSuccessForB = true,
+            )
+
+            // 2. A soft-logs out in the background -> B succeeds!
+            runBackgroundEventBeforeCallback(
+                scenario = "A soft-logs out while browser is open",
+                performBackgroundEvent = { gate, authDisk ->
+                    gate.requestAccountInvalidation(accountAId)
+                    gate.withGate {
+                        gate.bumpAccountInvalidatedInsideGate(accountAId)
+                        authDisk.storeAccountTokens(accountAId, null)
+                    }
+                },
+                expectSuccessForB = true,
+            )
+
+            // 3. A full-logs out in the background (userState becomes null) -> B succeeds!
+            runBackgroundEventBeforeCallback(
+                scenario = "A full-logs out while browser is open",
+                performBackgroundEvent = { gate, authDisk ->
+                    gate.requestAccountInvalidation(accountAId)
+                    gate.withGate {
+                        gate.bumpAccountInvalidatedInsideGate(accountAId)
+                        gate.setActiveUserInsideGate(null)
+                        authDisk.storeAccountTokens(accountAId, null)
+                        authDisk.userState = null
+                    }
+                },
+                expectSuccessForB = true,
+            )
+
+            // 4. Real explicit account switch A -> C while browser is open -> B ends WITH a message!
+            runBackgroundEventBeforeCallback(
+                scenario = "explicit switch A -> C while browser is open",
+                includeAccountC = true,
+                performBackgroundEvent = { gate, authDisk ->
+                    gate.requestAccountSwitch(accountAId, accountCId)
+                    gate.withGate {
+                        gate.bumpAccountSwitchInsideGate(accountAId, accountCId)
+                        authDisk.userState = authDisk.userState?.copy(activeUserId = accountCId)
+                    }
+                },
+                expectSuccessForB = false,
+            )
+        }
 
     private fun encodeUrl(raw: String): String =
         URLEncoder.encode(raw, StandardCharsets.UTF_8.name())

@@ -686,7 +686,7 @@ internal class AuthRepositoryImpl(
             .getAccountTokens(userId = userId)
             ?.refreshToken
             ?: return IllegalStateException("Must be logged in.").asFailure()
-        val refreshAccountSnapshot = lifecycleGate.captureAccountSnapshot(userId)
+        val refreshSessionSnapshot = lifecycleGate.captureSessionSnapshot(userId)
         var refreshTierHandled = false
         return identityService
             .refreshTokenSynchronously(refreshToken)
@@ -781,9 +781,10 @@ internal class AuthRepositoryImpl(
 
                     is RefreshTokenResponseJson.Success -> {
                         // Store the new token information only if the account was not logged out,
-                        // removed, or wiped while the refresh network call was in flight.
+                        // removed, wiped, or revoked while the refresh network call was in flight.
+                        // Plain vault locks and account switches do not move sessionEpochs.
                         val stored = lifecycleGate.withGate {
-                            if (!lifecycleGate.isAccountCurrent(refreshAccountSnapshot) ||
+                            if (!lifecycleGate.isSessionCurrent(refreshSessionSnapshot) ||
                                 authDiskSource.userState?.accounts?.get(userId) == null
                             ) {
                                 false

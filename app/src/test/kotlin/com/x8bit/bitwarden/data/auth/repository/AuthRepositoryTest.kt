@@ -976,6 +976,92 @@ class AuthRepositoryTest {
     }
 
     @Test
+    @Suppress("MaxLineLength")
+    fun `refreshAccessTokenSynchronously saves rotated tokens across vault lock and account switch and drops tokens on logout`() =
+        runTest {
+            val sharedGate = com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate()
+            val gatedRepository = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                identityService = identityService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                lifecycleGate = sharedGate,
+            )
+            val updatedAccountTokens = AccountTokensJson(
+                accessToken = ACCESS_TOKEN_2,
+                refreshToken = REFRESH_TOKEN_2,
+                expiresAtSec = FIXED_CLOCK.instant().epochSecond + ACCESS_TOKEN_2_EXPIRES_IN,
+            )
+
+            // 1. Plain vault lock during an in-flight refresh MUST still persist rotated tokens.
+            fakeAuthDiskSource.userState = MULTI_USER_STATE
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                sharedGate.withGate { sharedGate.bumpVaultLockedInsideGate(USER_ID_1) }
+                REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            }
+            val lockResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
+            assertEquals(REFRESH_TOKEN_RESPONSE_JSON.accessToken.asSuccess(), lockResult)
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, updatedAccountTokens)
+
+            // 2. Account switch during an in-flight refresh MUST still persist rotated tokens.
+            fakeAuthDiskSource.userState = MULTI_USER_STATE
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                sharedGate.requestAccountSwitch(USER_ID_1, USER_ID_2)
+                sharedGate.withGate {
+                    sharedGate.bumpAccountSwitchInsideGate(USER_ID_1, USER_ID_2)
+                    fakeAuthDiskSource.userState = MULTI_USER_STATE.copy(activeUserId = USER_ID_2)
+                }
+                REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            }
+            val switchResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
+            assertEquals(REFRESH_TOKEN_RESPONSE_JSON.accessToken.asSuccess(), switchResult)
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, updatedAccountTokens)
+
+            // 3. Logout / revocation of USER_ID_1 during an in-flight refresh MUST drop tokens.
+            fakeAuthDiskSource.userState = MULTI_USER_STATE
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                sharedGate.requestAccountInvalidation(USER_ID_1)
+                sharedGate.withGate {
+                    sharedGate.bumpAccountInvalidatedInsideGate(USER_ID_1)
+                    fakeAuthDiskSource.storeAccountTokens(USER_ID_1, null)
+                }
+                REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            }
+            val logoutResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
+            assertTrue(logoutResult.isFailure)
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, null)
+        }
+
+    @Test
     fun `createNewSsoUser when no active user returns failure`() = runTest {
         fakeAuthDiskSource.userState = null
 

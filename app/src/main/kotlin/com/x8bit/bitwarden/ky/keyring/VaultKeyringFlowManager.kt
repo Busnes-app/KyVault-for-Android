@@ -85,7 +85,7 @@ class VaultKeyringFlowManager(
             val verifiedKey: KeyringVerifiedUserKey,
             val metadata: VaultKeyringAccountStore.KeyringAccountMetadata,
             val wasFirstOpenInitialized: Boolean,
-            val accountSnapshot: VaultKeyringLifecycleGate.AccountSnapshot,
+            val sessionSnapshot: VaultKeyringLifecycleGate.SessionSnapshot,
             val postCommitFlowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         ) : UnlockWithKeyringOutcome() {
             /** Convenience defensive copy of the 64-byte user key bytes. */
@@ -155,9 +155,10 @@ class VaultKeyringFlowManager(
             (
                 KeyringVerifiedUserKey,
                 VaultKeyringAccountStore.KeyringAccountMetadata,
-                VaultKeyringLifecycleGate.AccountSnapshot,
+                VaultKeyringLifecycleGate.SessionSnapshot,
             ) -> VaultKeyringLifecycleGate.FlowSnapshot?
         )?,
+        val targetSessionSnapshot: VaultKeyringLifecycleGate.SessionSnapshot,
     )
 
     private val _events = MutableStateFlow<FlowEvent>(FlowEvent.Idle)
@@ -509,9 +510,10 @@ class VaultKeyringFlowManager(
             (
                 KeyringVerifiedUserKey,
                 VaultKeyringAccountStore.KeyringAccountMetadata,
-                VaultKeyringLifecycleGate.AccountSnapshot,
+                VaultKeyringLifecycleGate.SessionSnapshot,
             ) -> VaultKeyringLifecycleGate.FlowSnapshot?
         )? = null,
+        initialTargetSessionSnapshot: VaultKeyringLifecycleGate.SessionSnapshot? = null,
     ): UnlockWithKeyringOutcome {
         val canonicalUserId = VaultKeyringUuid.canonicalize(vaultUserUuid)
         val tokenSubject = VaultKeyringJsonGuard.extractJwtSubjectOrNull(accessToken)
@@ -531,6 +533,8 @@ class VaultKeyringFlowManager(
         )
 
         val accepted = completion.accepted
+        val targetSessionSnapshot = initialTargetSessionSnapshot
+            ?: lifecycleGate.captureSessionSnapshot(canonicalUserId)
         val ctx = CompletionContext(
             completionEpoch = completion.epoch,
             flowSnapshot = accepted.flowSnapshot,
@@ -539,6 +543,7 @@ class VaultKeyringFlowManager(
             initialWipeGen = initialWipeGen,
             expectedIssuer = accepted.flow.expectedIssuer,
             onAccountKindCommitted = onAccountKindCommitted,
+            targetSessionSnapshot = targetSessionSnapshot,
         )
 
         try {
@@ -902,14 +907,15 @@ class VaultKeyringFlowManager(
                                 snapshot = ctx.flowSnapshot,
                                 currentActiveUserId = authDiskSource?.userState?.activeUserId,
                                 checkActiveUserUnchanged = true,
-                            )
+                            ) ||
+                            !lifecycleGate.isSessionCurrent(ctx.targetSessionSnapshot)
                         ) {
                             return@withGate UnlockWithKeyringOutcome.Failed(
                                 VaultKeyringErrorCode.SEED_MISSING,
                                 "Keyring sign-in flow was cancelled or superseded.",
                             )
                         }
-                        val targetAccountSnapshot = lifecycleGate.captureAccountSnapshot(userId)
+                        val targetSessionSnapshot = ctx.targetSessionSnapshot
                         val hadProvenanceBefore =
                             authDiskSource?.hasKeyringAccountProvenance(userId) == true
                         val previousMetadata = accountStore.getMetadata(userId)
@@ -929,14 +935,14 @@ class VaultKeyringFlowManager(
                                 callback.invoke(
                                     verifiedKey,
                                     metadata,
-                                    targetAccountSnapshot,
+                                    targetSessionSnapshot,
                                 ) ?: lifecycleGate.postCommitFlowSnapshot(
                                     original = ctx.flowSnapshot,
-                                    committedTarget = targetAccountSnapshot,
+                                    committedTarget = targetSessionSnapshot,
                                 )
                             } else {
                                 if (!lifecycleGate.isFlowCurrent(ctx.flowSnapshot) ||
-                                    !lifecycleGate.isAccountCurrent(targetAccountSnapshot)
+                                    !lifecycleGate.isSessionCurrent(targetSessionSnapshot)
                                 ) {
                                     throw CancellationException(
                                         "Keyring sign-in invalidated during account commit.",
@@ -944,7 +950,7 @@ class VaultKeyringFlowManager(
                                 }
                                 lifecycleGate.postCommitFlowSnapshot(
                                     original = ctx.flowSnapshot,
-                                    committedTarget = targetAccountSnapshot,
+                                    committedTarget = targetSessionSnapshot,
                                 )
                             }
                         } catch (e: Throwable) {
@@ -968,7 +974,7 @@ class VaultKeyringFlowManager(
                             verifiedKey = verifiedKey,
                             metadata = metadata,
                             wasFirstOpenInitialized = wasFirstOpenInitialized,
-                            accountSnapshot = targetAccountSnapshot,
+                            sessionSnapshot = targetSessionSnapshot,
                             postCommitFlowSnapshot = postCommitSnapshot,
                         )
                     }
@@ -1123,7 +1129,8 @@ class VaultKeyringFlowManager(
                 snapshot = ctx.flowSnapshot,
                 currentActiveUserId = authDiskSource?.userState?.activeUserId,
                 checkActiveUserUnchanged = true,
-            )
+            ) ||
+            !lifecycleGate.isSessionCurrent(ctx.targetSessionSnapshot)
         ) {
             return UnlockWithKeyringOutcome.Failed(
                 VaultKeyringErrorCode.SEED_MISSING,

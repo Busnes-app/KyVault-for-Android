@@ -5,29 +5,28 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Single synchronous lifecycle gate and monotonic epoch coordinator for all Krotri keyring
- * sign-in, account-commit, vault-unlock, and biometric-cache transitions.
+ * sign-in, account-commit, token-refresh, vault-unlock, and biometric-cache transitions.
  *
- * The gate owns the canonical [currentActiveUserId] alongside monotonic epochs:
- * - [cancelEpoch]: raised on explicit sign-in cancellation, starting a new sign-in flow, or an
- *   external/direct account switch.
- * - [accountEpochs]: per-account monotonic counter raised on lock, logout, soft-logout, account
- *   removal, revocation, or switch involving that account.
- * - [unlockEpochs]: per-account monotonic counter raised whenever an in-flight unlock for that
- *   account must be invalidated (lock, switch away, logout, removal, revocation).
+ * The gate owns the canonical [currentActiveUserId] alongside four orthogonal monotonic epochs:
+ * - [userCancelEpoch]: raised ONLY on explicit sign-in cancellation (`cancelSignIn`,
+ *   `cancelPendingFlow`) or starting a new sign-in flow (`startSignIn`).
+ * - [switchEpoch]: raised ONLY on an explicit or external active-account switch
+ *   (`switchAccount`, ordinary login switching the active user, or an untracked external
+ *   `userState` change observed by `VaultLockManagerImpl`).
+ * - [sessionEpochs]: per-account monotonic counter raised ONLY on logout, soft-logout, account
+ *   removal, wipe, or revocation of **that** account — NEVER on a plain vault lock or account
+ *   switch. Used by token refresh (`AuthRepositoryImpl.refreshAccessTokenSynchronously`) and as
+ *   part of commit / unlock / biometric checks.
+ * - [unlockEpochs]: per-account monotonic counter raised on vault lock, switch away from that
+ *   account, logout, soft-logout, account removal, wipe, or revocation of **that** account.
  *
- * Every sign-in flow captures a [FlowSnapshot] before opening the browser. When the flow commits
- * its account inside [withGate], it atomically updates [currentActiveUserId] to the target user
- * and transitions to a post-commit [FlowSnapshot] bound only to [cancelEpoch] and the target
- * account's epoch. Subsequent timeout locks or soft-logouts on the previously active account only
- * advance the previous account's epochs and never invalidate the newly committed account, while
- * any in-flight unlock for the previous account is immediately invalidated.
- *
- * Direct active-account writers (`switchAccount`, `handleLoginCommonSuccess`, `logout`, and
- * keyring commit/rollback) update [currentActiveUserId] synchronously inside [withGate]. The
- * `VaultLockManagerImpl` switch observer compares the observed active account against the gate's
- * own [currentActiveUserId]: matching transitions are already accounted for and ignored without
- * timing-dependent one-shot state, while unmatched transitions matching disk state are treated as
- * external switches and raise switch epochs.
+ * Every sign-in flow captures a pre-commit [FlowSnapshot] before opening the browser. Pre-commit
+ * snapshots track only [userCancelEpoch] and [switchEpoch] (plus untracked external switches), so
+ * a background timeout lock or logout on an unrelated active account `A` while the Custom Tab is
+ * open never aborts a sign-in flow adding or unlocking `B`. When the flow commits `B` inside
+ * [withGate], [commitActiveUserForFlowInsideGate] atomically updates [currentActiveUserId] to `B`
+ * and returns a post-commit [FlowSnapshot] bound to [userCancelEpoch], [switchEpoch], and `B`'s
+ * own [sessionEpochs] and [unlockEpochs].
  *
  * ### Strict Lock Ordering (Acyclic) & Deadlock-Freedom Proof
  * Never hold [gateLock] across suspending calls, network I/O, SDK crypto initialization,
@@ -59,46 +58,66 @@ import java.util.concurrent.atomic.AtomicLong
 @Suppress("TooManyFunctions")
 class VaultKeyringLifecycleGate {
 
-    /**
-     * Snapshot of sign-in cancellation and tracked-account epochs.
-     *
-     * Before commit, [trackedUserId] is the active account when the flow started (or `null` if
-     * signed out). After commit, [commitActiveUserForFlowInsideGate] returns a post-commit
-     * snapshot whose [trackedUserId] is the committed target account so subsequent timeout locks
-     * or soft-logouts on the previous account do not invalidate the newly committed account.
-     */
-    data class FlowSnapshot(
-        val cancelEpoch: Long,
-        val trackedUserId: String?,
-        val trackedAccountEpoch: Long,
-    ) {
-        /** Alias retained for callers inspecting the initial/tracked active user ID. */
-        val initialActiveUserId: String? get() = trackedUserId
+    /** Categorizes whether a sign-in flow is still live, explicitly cancelled, or interrupted. */
+    enum class FlowStatus {
+        /** Flow is still valid and may continue. */
+        CURRENT,
+
+        /** Flow was explicitly cancelled by `cancelSignIn()` or superseded by a new `startSignIn()`. */
+        CANCELLED,
+
+        /** Flow was interrupted by an account switch, target logout/removal/revocation, or post-commit target lock. */
+        INTERRUPTED,
     }
 
     /**
-     * Snapshot of a single account's monotonic epoch captured at the start of a commit, unlock, or
-     * biometric-cache enrollment prompt.
+     * Snapshot of sign-in flow epochs.
+     *
+     * Before commit (`committedUserId == null`), the flow depends only on [userCancelEpoch] and
+     * [switchEpoch] — never on [initialActiveUserId]'s lock or session epochs, so an unrelated
+     * active account locking or logging out in the background while the browser is open cannot
+     * abort the flow.
+     *
+     * After commit (`committedUserId != null`), [commitActiveUserForFlowInsideGate] binds the
+     * snapshot to [committedUserId]'s own [committedSessionEpoch] and [committedUnlockEpoch] in
+     * addition to [userCancelEpoch] and [switchEpoch].
      */
-    data class AccountSnapshot(
+    data class FlowSnapshot(
+        val userCancelEpoch: Long,
+        val switchEpoch: Long,
+        val initialActiveUserId: String?,
+        val committedUserId: String? = null,
+        val committedSessionEpoch: Long = 0L,
+        val committedUnlockEpoch: Long = 0L,
+    ) {
+        val trackedUserId: String? get() = committedUserId ?: initialActiveUserId
+    }
+
+    /**
+     * Snapshot of a single account's session-invalidation epoch. Advances ONLY on logout,
+     * soft-logout, account removal, wipe, or revocation of [canonicalUserId] — NEVER on a vault
+     * lock or account switch.
+     */
+    data class SessionSnapshot(
         val canonicalUserId: String,
-        val accountEpoch: Long,
+        val sessionEpoch: Long,
     )
 
     /**
-     * Snapshot of a single account's monotonic epochs captured when `VaultLockManagerImpl` begins
-     * unlocking a vault. Invalidated by any lock, account switch away from that user, logout,
-     * account removal, or revocation.
+     * Snapshot of a single account's monotonic unlock and session epochs captured when
+     * `VaultLockManagerImpl` begins unlocking a vault. Invalidated by any lock, account switch
+     * away from that user, logout, soft-logout, account removal, wipe, or revocation.
      */
     data class UnlockSnapshot(
         val canonicalUserId: String,
         val unlockEpoch: Long,
-        val accountEpoch: Long,
+        val sessionEpoch: Long,
     )
 
     private val gateLock = Any()
-    private val cancelEpoch = AtomicLong(0L)
-    private val accountEpochs = ConcurrentHashMap<String, AtomicLong>()
+    private val userCancelEpoch = AtomicLong(0L)
+    private val switchEpoch = AtomicLong(0L)
+    private val sessionEpochs = ConcurrentHashMap<String, AtomicLong>()
     private val unlockEpochs = ConcurrentHashMap<String, AtomicLong>()
     private var activeUserInitialized: Boolean = false
     private var currentActiveUserId: String? = null
@@ -106,9 +125,9 @@ class VaultKeyringLifecycleGate {
     private fun canonicalOrNull(userId: String?): String? =
         userId?.takeIf { it.isNotBlank() }?.let(VaultKeyringUuid::canonicalize)
 
-    private fun accountEpochAtom(userId: String): AtomicLong {
+    private fun sessionEpochAtom(userId: String): AtomicLong {
         val canonical = VaultKeyringUuid.canonicalize(userId)
-        return accountEpochs.computeIfAbsent(canonical) { AtomicLong(0L) }
+        return sessionEpochs.computeIfAbsent(canonical) { AtomicLong(0L) }
     }
 
     private fun unlockEpochAtom(userId: String): AtomicLong {
@@ -117,9 +136,9 @@ class VaultKeyringLifecycleGate {
     }
 
     /**
-     * Captures the current cancellation and active-account epochs before opening the browser.
-     * When [syncActiveUser] is `true` (used at sign-in start after cancelling any prior flow) or
-     * before the gate's active user has been initialized, aligns [currentActiveUserId] with
+     * Captures the current pre-commit flow epochs before opening the browser. When
+     * [syncActiveUser] is `true` (used at sign-in start after cancelling any prior flow) or before
+     * the gate's active user has been initialized, aligns [currentActiveUserId] with
      * [activeUserId].
      */
     fun captureFlowSnapshot(
@@ -132,42 +151,50 @@ class VaultKeyringLifecycleGate {
             activeUserInitialized = true
         }
         FlowSnapshot(
-            cancelEpoch = cancelEpoch.get(),
-            trackedUserId = canonicalActive,
-            trackedAccountEpoch = canonicalActive?.let { accountEpochAtom(it).get() } ?: 0L,
+            userCancelEpoch = userCancelEpoch.get(),
+            switchEpoch = switchEpoch.get(),
+            initialActiveUserId = canonicalActive,
         )
     }
 
-    /** Captures the current per-account epoch for [userId]. */
-    fun captureAccountSnapshot(userId: String): AccountSnapshot = synchronized(gateLock) {
+    /**
+     * Captures the current per-account session-invalidation epoch for [userId]. Moves ONLY on
+     * logout, soft-logout, account removal, wipe, or revocation of [userId].
+     */
+    fun captureSessionSnapshot(userId: String): SessionSnapshot = synchronized(gateLock) {
         val canonical = VaultKeyringUuid.canonicalize(userId)
-        AccountSnapshot(
+        SessionSnapshot(
             canonicalUserId = canonical,
-            accountEpoch = accountEpochAtom(canonical).get(),
+            sessionEpoch = sessionEpochAtom(canonical).get(),
         )
     }
 
-    /** Captures the current per-account unlock and lifecycle epochs for [userId]. */
+    /** Captures the current per-account unlock and session epochs for [userId]. */
     fun captureUnlockSnapshot(userId: String): UnlockSnapshot = synchronized(gateLock) {
         val canonical = VaultKeyringUuid.canonicalize(userId)
         UnlockSnapshot(
             canonicalUserId = canonical,
             unlockEpoch = unlockEpochAtom(canonical).get(),
-            accountEpoch = accountEpochAtom(canonical).get(),
+            sessionEpoch = sessionEpochAtom(canonical).get(),
         )
     }
 
     /**
-     * Returns a post-commit [FlowSnapshot] tracking [original.cancelEpoch] and the newly active
-     * [committedTarget] account (rather than any previously active account switched away from).
+     * Returns a post-commit [FlowSnapshot] tracking [original.userCancelEpoch],
+     * [original.switchEpoch], and the newly committed [committedTarget] account's session and
+     * unlock epochs.
      */
     fun postCommitFlowSnapshot(
         original: FlowSnapshot,
-        committedTarget: AccountSnapshot,
+        committedTarget: SessionSnapshot,
+        committedUnlockEpoch: Long = unlockEpochAtom(committedTarget.canonicalUserId).get(),
     ): FlowSnapshot = FlowSnapshot(
-        cancelEpoch = original.cancelEpoch,
-        trackedUserId = committedTarget.canonicalUserId,
-        trackedAccountEpoch = committedTarget.accountEpoch,
+        userCancelEpoch = original.userCancelEpoch,
+        switchEpoch = original.switchEpoch,
+        initialActiveUserId = original.initialActiveUserId,
+        committedUserId = committedTarget.canonicalUserId,
+        committedSessionEpoch = committedTarget.sessionEpoch,
+        committedUnlockEpoch = committedUnlockEpoch,
     )
 
     /** Returns the gate's current active user ID; must be called inside [withGate]. */
@@ -176,85 +203,122 @@ class VaultKeyringLifecycleGate {
     }
 
     /** Returns the current cancellation epoch (primarily for deterministic test assertions). */
-    fun currentCancelEpoch(): Long = cancelEpoch.get()
+    fun currentCancelEpoch(): Long = userCancelEpoch.get()
 
-    /** Returns the current per-account epoch for [userId]. */
-    fun currentAccountEpoch(userId: String): Long = accountEpochAtom(userId).get()
+    /** Returns the current per-account session-invalidation epoch for [userId]. */
+    fun currentSessionEpoch(userId: String): Long = sessionEpochAtom(userId).get()
+
+    /** Returns the current per-account unlock epoch for [userId]. */
+    fun currentUnlockEpoch(userId: String): Long = unlockEpochAtom(userId).get()
 
     /**
-     * Returns `true` when [snapshot] has not been invalidated by any cancel, external switch, or
-     * (when [snapshot.trackedUserId] is non-null) lock/logout/removal/revocation on the tracked
-     * account, and when [checkActiveUserUnchanged] is `true`, both [currentActiveUserId] (disk)
-     * and the gate's owned active user still match [snapshot.trackedUserId].
+     * Evaluates whether [snapshot] is still [FlowStatus.CURRENT], was explicitly
+     * [FlowStatus.CANCELLED], or was [FlowStatus.INTERRUPTED] by an account switch, target
+     * session invalidation, or post-commit target lock.
      */
     @Suppress("ReturnCount")
+    fun flowStatus(
+        snapshot: FlowSnapshot,
+        currentActiveUserId: String? = null,
+        checkActiveUserUnchanged: Boolean = false,
+    ): FlowStatus {
+        if (userCancelEpoch.get() != snapshot.userCancelEpoch) return FlowStatus.CANCELLED
+        if (switchEpoch.get() != snapshot.switchEpoch) return FlowStatus.INTERRUPTED
+
+        val committed = snapshot.committedUserId
+        if (committed != null) {
+            if (sessionEpochAtom(committed).get() != snapshot.committedSessionEpoch) {
+                return FlowStatus.INTERRUPTED
+            }
+            if (unlockEpochAtom(committed).get() != snapshot.committedUnlockEpoch) {
+                return FlowStatus.INTERRUPTED
+            }
+            if (checkActiveUserUnchanged) {
+                val currentCanonical = canonicalOrNull(currentActiveUserId)
+                if (currentCanonical != committed) return FlowStatus.INTERRUPTED
+                val gateMatches = synchronized(gateLock) {
+                    !activeUserInitialized || this.currentActiveUserId == committed
+                }
+                if (!gateMatches) return FlowStatus.INTERRUPTED
+            }
+            return FlowStatus.CURRENT
+        }
+
+        // Pre-commit: never check initialActiveUserId's lock or session epoch so an unrelated
+        // active account locking or logging out in the background cannot abort this flow.
+        // Detect an untracked external userState switch (disk active user differs from what the
+        // gate owns and switched to a different non-null account).
+        if (checkActiveUserUnchanged) {
+            val currentCanonical = canonicalOrNull(currentActiveUserId)
+            val untrackedExternalSwitch = synchronized(gateLock) {
+                activeUserInitialized &&
+                    currentCanonical != this.currentActiveUserId &&
+                    currentCanonical != null &&
+                    currentCanonical != snapshot.initialActiveUserId
+            }
+            if (untrackedExternalSwitch) return FlowStatus.INTERRUPTED
+        }
+        return FlowStatus.CURRENT
+    }
+
+    /** Returns `true` iff [flowStatus] is [FlowStatus.CURRENT]. */
     fun isFlowCurrent(
         snapshot: FlowSnapshot,
         currentActiveUserId: String? = null,
         checkActiveUserUnchanged: Boolean = false,
-    ): Boolean {
-        if (cancelEpoch.get() != snapshot.cancelEpoch) return false
-        val tracked = snapshot.trackedUserId
-        if (tracked != null &&
-            accountEpochAtom(tracked).get() != snapshot.trackedAccountEpoch
-        ) {
-            return false
-        }
-        if (checkActiveUserUnchanged) {
-            val currentCanonical = canonicalOrNull(currentActiveUserId)
-            if (currentCanonical != tracked) return false
-            val gateMatches = synchronized(gateLock) {
-                !activeUserInitialized || this.currentActiveUserId == tracked
-            }
-            if (!gateMatches) return false
-        }
-        return true
-    }
+    ): Boolean = flowStatus(
+        snapshot = snapshot,
+        currentActiveUserId = currentActiveUserId,
+        checkActiveUserUnchanged = checkActiveUserUnchanged,
+    ) == FlowStatus.CURRENT
 
-    /** Returns `true` when [snapshot]'s per-account epoch has not advanced. */
-    fun isAccountCurrent(snapshot: AccountSnapshot): Boolean =
-        accountEpochAtom(snapshot.canonicalUserId).get() == snapshot.accountEpoch
+    /**
+     * Returns `true` when [snapshot]'s per-account session-invalidation epoch has not advanced
+     * (unaffected by plain vault locks or account switches).
+     */
+    fun isSessionCurrent(snapshot: SessionSnapshot): Boolean =
+        sessionEpochAtom(snapshot.canonicalUserId).get() == snapshot.sessionEpoch
 
-    /** Returns `true` when [snapshot]'s unlock and per-account epochs have not advanced. */
+    /** Returns `true` when [snapshot]'s unlock and session epochs have not advanced. */
     fun isUnlockCurrent(snapshot: UnlockSnapshot): Boolean =
         unlockEpochAtom(snapshot.canonicalUserId).get() == snapshot.unlockEpoch &&
-            accountEpochAtom(snapshot.canonicalUserId).get() == snapshot.accountEpoch
+            sessionEpochAtom(snapshot.canonicalUserId).get() == snapshot.sessionEpoch
 
     /**
-     * Atomically bumps [cancelEpoch] before acquiring [gateLock] so any commit currently executing
-     * inside [withGate] observes the cancellation immediately and rolls back.
+     * Atomically bumps [userCancelEpoch] before acquiring [gateLock] so any commit currently
+     * executing inside [withGate] observes explicit cancellation immediately and rolls back.
      */
-    fun requestCancel(): Long = cancelEpoch.incrementAndGet()
+    fun requestCancel(): Long = userCancelEpoch.incrementAndGet()
 
     /**
-     * Atomically bumps per-account and unlock epochs for [userId] before acquiring [gateLock] so
-     * any in-flight commit, unlock, or biometric save for [userId] observes the invalidation
-     * immediately without disturbing an unrelated account's post-commit flow.
+     * Atomically bumps session and unlock epochs for [userId] before acquiring [gateLock] so any
+     * in-flight commit, token refresh, unlock, or biometric save for [userId] observes logout,
+     * removal, wipe, or revocation immediately without disturbing unrelated accounts.
      */
     fun requestAccountInvalidation(userId: String?): Long {
         if (!userId.isNullOrBlank()) {
             unlockEpochAtom(userId).incrementAndGet()
-            return accountEpochAtom(userId).incrementAndGet()
+            return sessionEpochAtom(userId).incrementAndGet()
         }
-        return cancelEpoch.get()
+        return userCancelEpoch.get()
     }
 
     /**
-     * Atomically bumps switch epochs before acquiring [gateLock] during an explicit account switch
-     * so any in-flight sign-in commit observes the switch immediately and rolls back.
+     * Atomically bumps switch and unlock epochs before acquiring [gateLock] during an explicit
+     * account switch so any in-flight sign-in commit observes the switch immediately and rolls
+     * back, while leaving per-account [sessionEpochs] untouched so in-flight token refreshes are
+     * preserved.
      */
     fun requestAccountSwitch(previousUserId: String?, newActiveUserId: String?): Long {
         if (!previousUserId.isNullOrBlank()) {
-            accountEpochAtom(previousUserId).incrementAndGet()
             unlockEpochAtom(previousUserId).incrementAndGet()
         }
         if (!newActiveUserId.isNullOrBlank() &&
             !VaultKeyringUuid.equalsCanonical(previousUserId, newActiveUserId)
         ) {
-            accountEpochAtom(newActiveUserId).incrementAndGet()
             unlockEpochAtom(newActiveUserId).incrementAndGet()
         }
-        return cancelEpoch.incrementAndGet()
+        return switchEpoch.incrementAndGet()
     }
 
     /**
@@ -267,24 +331,26 @@ class VaultKeyringLifecycleGate {
      * Atomically records this flow's own active-account commit inside [withGate] before writing
      * `authDiskSource.userState`, invalidates any in-flight unlock for [fromUserId] when switching
      * away from a different user, and returns the post-commit [FlowSnapshot] bound solely to
-     * [toUserId] and [originalFlowSnapshot.cancelEpoch].
+     * [toUserId] and [originalFlowSnapshot]'s cancel/switch epochs.
      */
     fun commitActiveUserForFlowInsideGate(
         fromUserId: String?,
         toUserId: String,
         originalFlowSnapshot: FlowSnapshot,
-        targetAccountSnapshot: AccountSnapshot,
+        targetSessionSnapshot: SessionSnapshot,
     ): FlowSnapshot = synchronized(gateLock) {
         val canonicalFrom = canonicalOrNull(fromUserId)
         val canonicalTo = VaultKeyringUuid.canonicalize(toUserId)
         if (canonicalFrom != null && canonicalFrom != canonicalTo) {
             unlockEpochAtom(canonicalFrom).incrementAndGet()
         }
+        val targetUnlockEpoch = unlockEpochAtom(canonicalTo).get()
         currentActiveUserId = canonicalTo
         activeUserInitialized = true
         postCommitFlowSnapshot(
             original = originalFlowSnapshot,
-            committedTarget = targetAccountSnapshot,
+            committedTarget = targetSessionSnapshot,
+            committedUnlockEpoch = targetUnlockEpoch,
         )
     }
 
@@ -300,7 +366,8 @@ class VaultKeyringLifecycleGate {
 
     /**
      * Records a direct active-account update inside [withGate] (such as logout auto-switching to a
-     * remaining account or clearing `userState` to `null`) without bumping unrelated accounts.
+     * remaining account or clearing `userState` to `null`) without bumping [switchEpoch] or
+     * unrelated accounts' [sessionEpochs].
      */
     fun setActiveUserInsideGate(activeUserId: String?) {
         synchronized(gateLock) {
@@ -317,17 +384,6 @@ class VaultKeyringLifecycleGate {
     /**
      * Must be called inside [withGate] when `VaultLockManagerImpl` observes an active-account
      * switch from [previousUserId] to [observedNewUserId].
-     *
-     * Because the gate owns [currentActiveUserId], this needs no timing-dependent one-shot state:
-     * - If [observedNewUserId] already equals the gate's [currentActiveUserId], the switch was
-     *   already recorded synchronously by the committing or direct path (even if the observer ran
-     *   late after being paused); only [previousUserId]'s unlock epoch is ensured bumped.
-     * - If [observedNewUserId] differs from [currentActiveUserId] AND matches
-     *   [actualDiskActiveUserId], it is an untracked external `userState` switch: update
-     *   [currentActiveUserId] and raise full switch epochs.
-     * - If [observedNewUserId] differs from both [currentActiveUserId] and
-     *   [actualDiskActiveUserId], it is a stale delayed emission superseded by a newer direct
-     *   switch: do not overwrite [currentActiveUserId].
      */
     fun onObservedUserSwitchInsideGate(
         previousUserId: String,
@@ -362,55 +418,52 @@ class VaultKeyringLifecycleGate {
         }
     }
 
-    /**
-     * Must be called inside [withGate] on sign-in cancellation.
-     */
+    /** Must be called inside [withGate] on explicit sign-in cancellation or new sign-in start. */
     fun bumpSignInCancelledInsideGate() {
-        cancelEpoch.incrementAndGet()
+        userCancelEpoch.incrementAndGet()
     }
 
     /**
-     * Must be called inside [withGate] during an explicit or external account switch so the epoch
-     * bump, gate active user, and `userState` update are atomic.
+     * Must be called inside [withGate] during an explicit or external account switch so the
+     * [switchEpoch] bump, [unlockEpochs] bump, gate active user, and `userState` update are
+     * atomic. Leaves [sessionEpochs] untouched so in-flight token refreshes succeed.
      */
     fun bumpAccountSwitchInsideGate(previousUserId: String?, newActiveUserId: String?) {
         synchronized(gateLock) {
             if (!previousUserId.isNullOrBlank()) {
-                accountEpochAtom(previousUserId).incrementAndGet()
                 unlockEpochAtom(previousUserId).incrementAndGet()
             }
             if (!newActiveUserId.isNullOrBlank() &&
                 !VaultKeyringUuid.equalsCanonical(previousUserId, newActiveUserId)
             ) {
-                accountEpochAtom(newActiveUserId).incrementAndGet()
                 unlockEpochAtom(newActiveUserId).incrementAndGet()
             }
             currentActiveUserId = canonicalOrNull(newActiveUserId)
             activeUserInitialized = true
-            cancelEpoch.incrementAndGet()
+            switchEpoch.incrementAndGet()
         }
     }
 
     /**
-     * Must be called inside [withGate] during a vault lock so the epoch bump, `clearCrypto`,
-     * and `UNLOCKED` removal are atomic.
+     * Must be called inside [withGate] during a plain vault lock so the [unlockEpochs] bump,
+     * `clearCrypto`, and `UNLOCKED` removal are atomic. Leaves [sessionEpochs], [userCancelEpoch],
+     * and [switchEpoch] untouched so token refreshes and unrelated sign-in flows are never broken.
      */
     fun bumpVaultLockedInsideGate(userId: String) {
-        accountEpochAtom(userId).incrementAndGet()
         unlockEpochAtom(userId).incrementAndGet()
     }
 
     /**
-     * Must be called inside [withGate] during logout, soft-logout, account removal, or revocation.
-     * Bumps only [userId]'s account and unlock epochs so a switched-away user's immediate timeout
-     * soft-logout does not invalidate an unrelated newly active account's post-commit flow.
+     * Must be called inside [withGate] during logout, soft-logout, account removal, wipe, or
+     * revocation. Bumps only [userId]'s [sessionEpochs] and [unlockEpochs] so an unrelated
+     * account's sign-in flow or token refresh is never disrupted.
      */
     fun bumpAccountInvalidatedInsideGate(userId: String) {
-        accountEpochAtom(userId).incrementAndGet()
+        sessionEpochAtom(userId).incrementAndGet()
         unlockEpochAtom(userId).incrementAndGet()
     }
 
-    /** Synchronously invalidates any in-flight flow for [userId] on logout, removal, or wipe. */
+    /** Synchronously invalidates any in-flight flow/refresh/unlock for [userId] on logout, removal, or wipe. */
     fun onAccountInvalidated(userId: String) {
         requestAccountInvalidation(userId)
         synchronized(gateLock) {
