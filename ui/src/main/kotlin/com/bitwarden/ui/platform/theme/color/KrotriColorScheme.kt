@@ -159,7 +159,7 @@ val krotriLightColorScheme: BitwardenColorScheme = BitwardenColorScheme(
         fillSecondary = KrotriHeatherTokens.lightAccentMid,
         fillTertiary = KrotriHeatherTokens.lightPanel,
         fillAccent = KrotriHeatherTokens.lightAccentBright,
-        logo = KrotriHeatherTokens.lightAccent,
+        logo = KrotriHeatherTokens.lightInkStrong,
     ),
 )
 

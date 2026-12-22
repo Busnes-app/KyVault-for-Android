@@ -90,6 +90,8 @@ class KrotriColorSchemeTest {
                 (scheme.statusBadge.warning.text to scheme.statusBadge.warning.background),
             "statusBadge.primary" to
                 (scheme.statusBadge.primary.text to scheme.statusBadge.primary.background),
+            "illustration.logo on background.primary" to
+                (scheme.illustration.logo to scheme.background.primary),
         )
         pairs.forEach { (name, pair) ->
             val ratio = contrastRatio(pair.first, pair.second)
