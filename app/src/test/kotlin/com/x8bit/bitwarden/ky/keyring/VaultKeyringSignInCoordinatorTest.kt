@@ -128,6 +128,7 @@ class VaultKeyringSignInCoordinatorTest {
     private var bindingRawOverride: Pair<Int, String>? = null
     private var initializeReturns409: Boolean = false
     private var profilePrivateKey: String? = null
+    private var profileRawOverride: Pair<Int, String>? = null
     private var tokenExchangeHook: (() -> Unit)? = null
     private var nativeStartHook: (() -> Unit)? = null
     private val initializeCalls = AtomicInteger(0)
@@ -269,8 +270,13 @@ class VaultKeyringSignInCoordinatorTest {
         }
 
         server.createContext("/api/accounts/profile") { ex ->
-            val pk = profilePrivateKey ?: serverPrivateKey ?: "2.profile-private-key"
-            sendJson(ex, 200, """{"PrivateKey":"$pk"}""")
+            val override = profileRawOverride
+            if (override != null) {
+                sendJson(ex, override.first, override.second)
+            } else {
+                val pk = profilePrivateKey ?: serverPrivateKey ?: "2.profile-private-key"
+                sendJson(ex, 200, """{"PrivateKey":"$pk"}""")
+            }
         }
 
         server.start()
@@ -2159,6 +2165,127 @@ class VaultKeyringSignInCoordinatorTest {
             }
         }
     }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `malformed profile response returns null without escaping and leaves locked account that retries cleanly`() =
+        runBlocking {
+            val expectedKey = ByteArray(64) { (0x5A + it).toByte() }
+            serverUserKey = expectedKey.clone()
+            serverPrivateKey = null
+
+            val apiClient = VaultKeyringApiClient()
+            // 1. Direct client checks: wrong field types and HTML 200 both return null instead of throwing.
+            profileRawOverride = 200 to """{"PrivateKey":12345,"AccountKeys":"not-an-object"}"""
+            assertNull(apiClient.fetchAccountProfileCryptographicState(origin, "tok"))
+            profileRawOverride = 200 to "<html><body>captive portal profile</body></html>"
+            assertNull(apiClient.fetchAccountProfileCryptographicState(origin, "tok"))
+
+            // 2. End-to-end: malformed /api/accounts/profile after commit leaves a locked keyring
+            // account with a typed error (no uncaught SerializationException), and retrying unlocks cleanly.
+            val h = createHarness()
+            coEvery { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) } coAnswers {
+                val key = firstArg<KeyringVerifiedUserKey>()
+                val crypto = h.authDiskSource.getAccountCryptographicState(key.vaultUserUuid)
+                if (crypto == null) {
+                    VaultUnlockResult.InvalidStateError(IllegalStateException("Missing crypto state"))
+                } else {
+                    h.unlockedKeyBytes = key.copyRawKeyBytes()
+                    VaultUnlockResult.Success
+                }
+            }
+
+            profileRawOverride = 200 to """{"PrivateKey":12345,"AccountKeys":[]}"""
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            val err = withTimeout(5_000L) {
+                h.coordinator.stateFlow.first {
+                    it is VaultKeyringSignInCoordinator.SignInState.Error
+                } as VaultKeyringSignInCoordinator.SignInState.Error
+            }
+            assertEquals(VaultKeyringErrorCode.DECRYPT_FAILED, err.code)
+            assertEquals(
+                VaultKeyringSignInCoordinator.userFacingMessageFor(VaultKeyringErrorCode.DECRYPT_FAILED),
+                err.message,
+            )
+            assertEquals(testUserUuid, h.authDiskSource.userState?.activeUserId)
+            assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
+            assertNull(h.unlockedKeyBytes)
+
+            // Retry once profile returns valid keys -> unlocks and offers biometric cache cleanly.
+            profileRawOverride = null
+            profilePrivateKey = "2.recovered-profile-private-key"
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            withTimeout(5_000L) {
+                h.coordinator.stateFlow.first {
+                    it is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                }
+            }
+            assertArrayEquals(expectedKey, h.unlockedKeyBytes)
+            assertEquals(
+                WrappedAccountCryptographicState.V1("2.recovered-profile-private-key"),
+                h.authDiskSource.getAccountCryptographicState(testUserUuid),
+            )
+            h.coordinator.skipBiometricCacheSave()
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `revocation on unrelated background account does not cancel active Krotri sign-in for another account`() =
+        runBlocking {
+            val expectedKey = ByteArray(64) { (0x6B + it).toByte() }
+            serverUserKey = expectedKey.clone()
+            val backgroundAccountId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+            val enteredToken = java.util.concurrent.CountDownLatch(1)
+            val releaseToken = java.util.concurrent.CountDownLatch(1)
+            tokenExchangeHook = {
+                enteredToken.countDown()
+                releaseToken.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            val h = createHarness()
+            h.accountStore.registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = backgroundAccountId,
+                    issuer = issuerOrigin,
+                    orgId = testOrgId,
+                    kyUserId = "other-ky-user",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+            h.authDiskSource.storeKeyringAccountProvenance(backgroundAccountId, true)
+
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            assertTrue(enteredToken.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+            // Tier 1 & Tier 2 revocation on unrelated background account must not cancel this sign-in.
+            h.flowManager.wipeForTier2(backgroundAccountId)
+            assertTrue(h.flowManager.wipeForTier1(backgroundAccountId))
+            releaseToken.countDown()
+
+            val offer = withTimeout(5_000L) {
+                h.coordinator.stateFlow.first {
+                    it is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                } as VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+            }
+            assertEquals(testUserUuid, offer.userId)
+            assertArrayEquals(expectedKey, h.unlockedKeyBytes)
+            assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
+            assertFalse(h.accountStore.isKeyringAccount(backgroundAccountId))
+            assertTrue(h.coordinator.commitBiometricCacheSave(offer.cipher))
+            assertTrue(h.userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
+        }
 
     private data class Harness(
         val coordinator: VaultKeyringSignInCoordinator,

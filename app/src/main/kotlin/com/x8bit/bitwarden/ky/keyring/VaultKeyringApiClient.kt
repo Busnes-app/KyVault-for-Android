@@ -189,7 +189,15 @@ class VaultKeyringApiClient(
                     )
                 }
                 VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
-                json.decodeFromString(NativeStartResponse.serializer(), raw)
+                try {
+                    json.decodeFromString(NativeStartResponse.serializer(), raw)
+                } catch (e: SerializationException) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                        "Native start response was malformed.",
+                        e,
+                    )
+                }
             }
         } catch (e: IOException) {
             throw VaultKeyringException(
@@ -224,7 +232,15 @@ class VaultKeyringApiClient(
                     throw VaultKeyringException(code, "Native exchange failed with HTTP ${resp.code}.")
                 }
                 VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
-                val parsed = json.decodeFromString(NativeExchangeResponse.serializer(), raw)
+                val parsed = try {
+                    json.decodeFromString(NativeExchangeResponse.serializer(), raw)
+                } catch (e: SerializationException) {
+                    throw VaultKeyringException(
+                        VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                        "Native exchange response was malformed.",
+                        e,
+                    )
+                }
                 val returnedState = parsed.state
                 val stateMatches = !returnedState.isNullOrBlank() &&
                     MessageDigest.isEqual(
@@ -350,6 +366,8 @@ class VaultKeyringApiClient(
             }
         } catch (e: VaultKeyringException) {
             GetKeyringOutcome.Failed(0, e.message ?: "Invalid keyring response")
+        } catch (e: SerializationException) {
+            GetKeyringOutcome.Failed(0, "Malformed keyring response")
         } catch (e: IOException) {
             GetKeyringOutcome.Failed(0, e.message ?: "Network error")
         }
@@ -462,6 +480,8 @@ class VaultKeyringApiClient(
         } catch (_: IOException) {
             null
         } catch (_: VaultKeyringException) {
+            null
+        } catch (_: SerializationException) {
             null
         }
     }
