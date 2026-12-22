@@ -5,7 +5,7 @@ package com.x8bit.bitwarden.ui.auth.feature.login
 import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import com.bitwarden.data.repository.util.baseWebVaultUrlOrDefault
+import com.bitwarden.data.repository.util.baseWebVaultUrlOrNull
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.components.account.model.AccountSummary
 import com.bitwarden.ui.platform.resource.BitwardenString
@@ -154,15 +154,19 @@ class LoginViewModel @AssistedInject constructor(
     private fun handleReceiveLoginResult(action: LoginAction.Internal.ReceiveLoginResult) {
         when (val loginResult = action.loginResult) {
             is LoginResult.EncryptionKeyMigrationRequired -> {
-                val vaultUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
+                val vaultUrl = environmentRepository.environment.baseWebVaultUrlOrNull
 
                 mutableStateFlow.update {
                     it.copy(
                         dialogState = LoginState.DialogState.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString
-                                .this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
-                                .asText(vaultUrl.toUriOrNull()?.host ?: vaultUrl),
+                            message = if (vaultUrl == null) {
+                                BitwardenString.environment_page_incomplete_urls_error.asText()
+                            } else {
+                                BitwardenString
+                                    .this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
+                                    .asText(vaultUrl.toUriOrNull()?.host ?: vaultUrl)
+                            },
                         ),
                     )
                 }

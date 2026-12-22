@@ -1,5 +1,6 @@
 package com.x8bit.bitwarden.data.platform.manager.provider
 
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.baseApiUrl
 import com.bitwarden.data.repository.util.baseEventsUrl
@@ -106,5 +107,68 @@ class BaseUrlsProviderTest {
         assertEquals("https://identity.bitwarden.com", baseUrlsManager.getBaseIdentityUrl())
         assertEquals("https://api.bitwarden.com", baseUrlsManager.getBaseApiUrl())
         assertEquals("https://events.bitwarden.com", baseUrlsManager.getBaseEventsUrl())
+    }
+
+    @Test
+    fun `account-scoped URLs resolve to account server even when pre-sign-in server differs`() {
+        fakeEnvironmentDiskSource.preAuthEnvironmentUrlData = EnvironmentUrlDataJson(
+            base = "https://other.example",
+        )
+        fakeAuthDiskSource.userState = UserStateJson(
+            activeUserId = "userA",
+            accounts = mapOf(
+                "userA" to AccountJson(
+                    profile = mockk(),
+                    tokens = mockk(),
+                    settings = AccountJson.Settings(
+                        environmentUrlData = EnvironmentUrlDataJson(base = "https://server-a.example"),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals("https://server-a.example/api", baseUrlsManager.getBaseApiUrl(userId = "userA"))
+        assertEquals(
+            "https://server-a.example/identity",
+            baseUrlsManager.getBaseIdentityUrl(userId = "userA"),
+        )
+        assertEquals(
+            "https://server-a.example/events",
+            baseUrlsManager.getBaseEventsUrl(userId = "userA"),
+        )
+        assertEquals("https://other.example/api", baseUrlsManager.getBaseApiUrl())
+    }
+
+    @Test
+    fun `account-scoped URLs return null when account is absent or self-hosted config is incomplete`() {
+        fakeEnvironmentDiskSource.preAuthEnvironmentUrlData = EnvironmentUrlDataJson(
+            base = "https://other.example",
+        )
+        fakeAuthDiskSource.userState = UserStateJson(
+            activeUserId = "incompleteUser",
+            accounts = mapOf(
+                "incompleteUser" to AccountJson(
+                    profile = mockk(),
+                    tokens = mockk(),
+                    settings = AccountJson.Settings(
+                        environmentUrlData = EnvironmentUrlDataJson(
+                            base = "",
+                            api = "https://partial.example/api",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        assertNull(baseUrlsManager.getBaseApiUrl(userId = "missingUser"))
+        assertNull(baseUrlsManager.getBaseIdentityUrl(userId = "missingUser"))
+        assertNull(baseUrlsManager.getBaseEventsUrl(userId = "missingUser"))
+
+        assertEquals(
+            "https://partial.example/api",
+            baseUrlsManager.getBaseApiUrl(userId = "incompleteUser"),
+        )
+        assertNull(baseUrlsManager.getBaseIdentityUrl(userId = "incompleteUser"))
+        assertNull(baseUrlsManager.getBaseEventsUrl(userId = "incompleteUser"))
     }
 }

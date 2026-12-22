@@ -3,7 +3,9 @@ package com.bitwarden.data.repository.util
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class EnvironmentExtensionsTest {
@@ -24,13 +26,10 @@ class EnvironmentExtensionsTest {
     }
 
     @Test
-    fun `baseApiUrl should return default url if base is empty and api is null`() {
-        assertEquals(
-            "https://api.bitwarden.com",
-            Environment
-                .SelfHosted(DEFAULT_CUSTOM_ENVIRONMENT_URL_DATA.copy(base = "", api = ""))
-                .baseApiUrl,
-        )
+    fun `baseApiUrl should return empty and baseApiUrlOrNull null if self-hosted base and api are empty`() {
+        val env = Environment.SelfHosted(DEFAULT_CUSTOM_ENVIRONMENT_URL_DATA.copy(base = "", api = ""))
+        assertNull(env.baseApiUrlOrNull)
+        assertEquals("", env.baseApiUrl)
     }
 
     @Test
@@ -52,13 +51,10 @@ class EnvironmentExtensionsTest {
     }
 
     @Test
-    fun `baseEventsUrl should return default url if base is empty and events is null`() {
-        assertEquals(
-            "https://events.bitwarden.com",
-            Environment
-                .SelfHosted(DEFAULT_CUSTOM_ENVIRONMENT_URL_DATA.copy(base = "", events = ""))
-                .baseEventsUrl,
-        )
+    fun `baseEventsUrl should return empty and baseEventsUrlOrNull null if self-hosted base and events are empty`() {
+        val env = Environment.SelfHosted(DEFAULT_CUSTOM_ENVIRONMENT_URL_DATA.copy(base = "", events = ""))
+        assertNull(env.baseEventsUrlOrNull)
+        assertEquals("", env.baseEventsUrl)
     }
 
     @Test
@@ -80,15 +76,10 @@ class EnvironmentExtensionsTest {
     }
 
     @Test
-    fun `baseIdentityUrl should return default url if base is empty and identity is null`() {
-        val expectedUrl = "https://identity.bitwarden.com"
-
-        assertEquals(
-            expectedUrl,
-            Environment
-                .SelfHosted(DEFAULT_CUSTOM_ENVIRONMENT_URL_DATA.copy(base = "", identity = null))
-                .baseIdentityUrl,
-        )
+    fun `baseIdentityUrl should return empty and baseIdentityUrlOrNull null if self-hosted base and identity are empty`() {
+        val env = Environment.SelfHosted(DEFAULT_CUSTOM_ENVIRONMENT_URL_DATA.copy(base = "", identity = null))
+        assertNull(env.baseIdentityUrlOrNull)
+        assertEquals("", env.baseIdentityUrl)
     }
 
     @Test
@@ -133,11 +124,11 @@ class EnvironmentExtensionsTest {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `baseWebVaultUrlOrDefault should return the default when webvault and base are not populated`() {
+    fun `baseWebVaultUrlOrDefault should return empty for self-hosted when webvault and base are not populated`() {
         val result = Environment
             .SelfHosted(DEFAULT_CUSTOM_ENVIRONMENT_URL_DATA.copy(base = "", webVault = null))
             .baseWebVaultUrlOrDefault
-        assertEquals("https://vault.bitwarden.com", result)
+        assertEquals("", result)
     }
 
     @Test
@@ -155,11 +146,11 @@ class EnvironmentExtensionsTest {
     }
 
     @Test
-    fun `baseWebSendUrl should return the default when webvault and base are not populated`() {
-        val result = Environment
+    fun `baseWebSendUrl should return empty for self-hosted when webvault and base are not populated`() {
+        val env = Environment
             .SelfHosted(DEFAULT_CUSTOM_ENVIRONMENT_URL_DATA.copy(base = "", webVault = null))
-            .baseWebSendUrl
-        assertEquals("https://send.bitwarden.com/#", result)
+        assertNull(env.baseWebSendUrlOrNull)
+        assertEquals("", env.baseWebSendUrl)
     }
 
     @Test
@@ -194,15 +185,37 @@ class EnvironmentExtensionsTest {
     }
 
     @Test
-    fun `baseIconUrl should return default url if base is empty and icon is null`() {
-        val expectedUrl = "https://icons.bitwarden.net"
+    fun `baseIconUrl should return empty and baseIconUrlOrNull null if self-hosted base and icon are empty`() {
+        val env = Environment
+            .SelfHosted(DEFAULT_CUSTOM_ENVIRONMENT_URL_DATA.copy(base = "", icon = null))
+        assertNull(env.baseIconUrlOrNull)
+        assertEquals("", env.baseIconUrl)
+    }
 
-        assertEquals(
-            expectedUrl,
-            Environment
-                .SelfHosted(DEFAULT_CUSTOM_ENVIRONMENT_URL_DATA.copy(base = "", icon = null))
-                .baseIconUrl,
+    @Test
+    fun `isCompleteSelfHostedConfiguration requires base URL or all four custom service URLs`() {
+        assertTrue(EnvironmentUrlDataJson(base = "https://vault.example.com").isCompleteSelfHostedConfiguration)
+        assertTrue(
+            EnvironmentUrlDataJson(
+                base = "",
+                webVault = "https://vault.example.com",
+                api = "https://api.example.com",
+                identity = "https://identity.example.com",
+                icon = "https://icons.example.com",
+            ).isCompleteSelfHostedConfiguration,
         )
+        assertFalse(EnvironmentUrlDataJson(base = "").isCompleteSelfHostedConfiguration)
+        assertFalse(
+            EnvironmentUrlDataJson(
+                base = "",
+                webVault = "https://vault.example.com",
+                api = "https://api.example.com",
+                identity = "https://identity.example.com",
+                icon = null,
+            ).isCompleteSelfHostedConfiguration,
+        )
+        assertTrue(Environment.Prod.Us.isComplete)
+        assertFalse(Environment.SelfHosted(EnvironmentUrlDataJson(base = "")).isComplete)
     }
 
     @Test

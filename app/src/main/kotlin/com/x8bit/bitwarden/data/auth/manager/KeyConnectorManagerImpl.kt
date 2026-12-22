@@ -83,6 +83,7 @@ class KeyConnectorManagerImpl(
         kdfMemory: Int?,
         kdfParallelism: Int?,
         organizationIdentifier: String,
+        baseApiUrl: String?,
     ): Result<MigrateNewUserToKeyConnectorResult> =
         if (featureFlagManager.getFeatureFlag(FlagKey.V2EncryptionKeyConnector)) {
             authSdkSource
@@ -113,6 +114,7 @@ class KeyConnectorManagerImpl(
                 kdfMemory = kdfMemory,
                 kdfParallelism = kdfParallelism,
                 organizationIdentifier = organizationIdentifier,
+                baseApiUrl = baseApiUrl,
             )
         }
 
@@ -126,6 +128,7 @@ class KeyConnectorManagerImpl(
         kdfMemory: Int?,
         kdfParallelism: Int?,
         organizationIdentifier: String,
+        baseApiUrl: String?,
     ): Result<MigrateNewUserToKeyConnectorResult> =
         authSdkSource
             .makeKeyConnectorKeys()
@@ -151,6 +154,7 @@ class KeyConnectorManagerImpl(
                                 kdfParallelism = kdfParallelism,
                                 organizationIdentifier = organizationIdentifier,
                             ),
+                            baseApiUrl = baseApiUrl,
                         )
                     }
                     .map {

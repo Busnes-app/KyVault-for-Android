@@ -7,6 +7,7 @@ import com.bitwarden.core.data.manager.model.FlagKey
 import com.bitwarden.data.datasource.disk.model.ServerConfig
 import com.bitwarden.data.repository.ServerConfigRepository
 import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.isComplete
 import com.bitwarden.ui.platform.base.BackgroundEvent
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.base.util.isValidEmail
@@ -244,6 +245,17 @@ class LandingViewModel @Inject constructor(
     }
 
     private fun handleContinueButtonClicked() {
+        if (!environmentRepository.environment.isComplete) {
+            mutableStateFlow.update {
+                it.copy(
+                    dialog = LandingState.DialogState.Error(
+                        message = BitwardenString.environment_page_incomplete_urls_error.asText(),
+                    ),
+                )
+            }
+            return
+        }
+
         if (!state.emailInput.isValidEmail(useStrictValidation = false)) {
             mutableStateFlow.update {
                 it.copy(
@@ -276,6 +288,16 @@ class LandingViewModel @Inject constructor(
     }
 
     private fun handleCreateAccountClicked() {
+        if (!environmentRepository.environment.isComplete) {
+            mutableStateFlow.update {
+                it.copy(
+                    dialog = LandingState.DialogState.Error(
+                        message = BitwardenString.environment_page_incomplete_urls_error.asText(),
+                    ),
+                )
+            }
+            return
+        }
         sendEvent(LandingEvent.NavigateToStartRegistration)
     }
 

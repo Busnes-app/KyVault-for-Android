@@ -158,6 +158,10 @@ class AuthTokenManagerTest {
                 "Bearer $newAccessToken",
                 authenticatedRequest!!.header("Authorization"),
             )
+            assertEquals(
+                AuthenticatedUserIdTag(USER_ID),
+                authenticatedRequest.tag(AuthenticatedUserIdTag::class.java),
+            )
             verify(exactly = 1) {
                 refreshTokenProvider.refreshAccessTokenSynchronously(USER_ID)
             }
@@ -181,6 +185,10 @@ class AuthTokenManagerTest {
             assertEquals(
                 "Bearer $ACCESS_TOKEN",
                 response.request.header("Authorization"),
+            )
+            assertEquals(
+                AuthenticatedUserIdTag(USER_ID),
+                response.request.tag(AuthenticatedUserIdTag::class.java),
             )
         }
 

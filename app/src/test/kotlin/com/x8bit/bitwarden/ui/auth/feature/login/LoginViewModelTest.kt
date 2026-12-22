@@ -404,7 +404,7 @@ class LoginViewModelTest : BaseViewModelTest() {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `LoginButtonClick login returns EncryptionKeyMigrationRequired should update errorDialogState with default url`() =
+    fun `LoginButtonClick login returns EncryptionKeyMigrationRequired shows incomplete settings error when self-hosted web vault URL is missing`() =
         runTest {
             coEvery {
                 authRepository.login(
@@ -435,8 +435,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                     defaultSelfHostedState.copy(
                         dialogState = LoginState.DialogState.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString.this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
-                                .asText("vault.bitwarden.com"),
+                            message = BitwardenString.environment_page_incomplete_urls_error.asText(),
                         ),
                     ),
                     awaitItem(),

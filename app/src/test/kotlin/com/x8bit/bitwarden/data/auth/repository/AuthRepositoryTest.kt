@@ -687,13 +687,19 @@ class AuthRepositoryTest {
                 accountTokens = ACCOUNT_TOKENS_1,
             )
             coEvery {
-                identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
             } returns Throwable("Fail").asFailure()
 
             assertTrue(repository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
 
             coVerify(exactly = 1) {
-                identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
             }
         }
 
@@ -707,13 +713,19 @@ class AuthRepositoryTest {
                 accountTokens = ACCOUNT_TOKENS_1,
             )
             coEvery {
-                identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
             } returns RefreshTokenResponseJson.Error(error = "invalid_grant").asSuccess()
 
             assertTrue(repository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
 
             coVerify(exactly = 1) {
-                identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
                 userLogoutManager.softLogout(userId = USER_ID_1, reason = LogoutReason.InvalidGrant)
             }
         }
@@ -728,13 +740,19 @@ class AuthRepositoryTest {
                 accountTokens = ACCOUNT_TOKENS_1,
             )
             coEvery {
-                identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
             } returns RefreshTokenResponseJson.Forbidden(error = Throwable("Fail!")).asSuccess()
 
             assertTrue(repository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
 
             coVerify(exactly = 1) {
-                identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
                 userLogoutManager.softLogout(
                     userId = USER_ID_1,
                     reason = LogoutReason.RefreshForbidden,
@@ -752,13 +770,19 @@ class AuthRepositoryTest {
                 accountTokens = ACCOUNT_TOKENS_1,
             )
             coEvery {
-                identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
             } returns RefreshTokenResponseJson.Unauthorized(error = Throwable("Fail!")).asSuccess()
 
             assertTrue(repository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
 
             coVerify(exactly = 1) {
-                identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
                 userLogoutManager.softLogout(
                     userId = USER_ID_1,
                     reason = LogoutReason.RefreshUnauthorized,
@@ -832,7 +856,10 @@ class AuthRepositoryTest {
                 }
 
                 coEvery {
-                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                    identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
                 } returns RefreshTokenResponseJson.Forbidden(
                     error = forbiddenError,
                     rawBody = """{"error":"access_denied"}""",
@@ -855,7 +882,10 @@ class AuthRepositoryTest {
                 }
 
                 coEvery {
-                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                    identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
                 } returns RefreshTokenResponseJson.Unauthorized(
                     error = unauthorizedError,
                     rawBody = """{"error":"unauthorized"}""",
@@ -879,7 +909,10 @@ class AuthRepositoryTest {
 
                 // HTTP 400 device_revoked triggers Tier 1 full logout once.
                 coEvery {
-                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                    identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
                 } returns RefreshTokenResponseJson.Error(
                     error = "invalid_grant",
                     kyError = "device_revoked",
@@ -896,7 +929,10 @@ class AuthRepositoryTest {
 
                 // HTTP 400 session_expired stays Tier 3 (no logout or Tier 2 wipe).
                 coEvery {
-                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                    identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
                 } returns RefreshTokenResponseJson.Error(
                     error = "invalid_grant",
                     kyError = "session_expired",
@@ -914,7 +950,10 @@ class AuthRepositoryTest {
                 // Quotes, backslashes, and unicode in parsed error/kyError fail closed to Tier 2
                 // without JSON interpolation corruption or accidental Tier 3 classification.
                 coEvery {
-                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                    identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
                 } returns RefreshTokenResponseJson.Error(
                     error = """invalid_grant","ky_error":"session_expired""",
                     kyError = """bad\"\\☃""",
@@ -931,7 +970,10 @@ class AuthRepositoryTest {
 
                 // Unclassified HTTP errors returned directly as Failure still trigger tier handling once.
                 coEvery {
-                    identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+                    identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
                 } returns unhandled404Error.asFailure()
 
                 assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
@@ -960,7 +1002,10 @@ class AuthRepositoryTest {
         )
         fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
         coEvery {
-            identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+            identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
         } returns REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
 
         val result = repository.refreshAccessTokenSynchronously(USER_ID_1)
@@ -971,7 +1016,10 @@ class AuthRepositoryTest {
             accountTokens = updatedAccountTokens,
         )
         coVerify(exactly = 1) {
-            identityService.refreshTokenSynchronously(REFRESH_TOKEN)
+            identityService.refreshTokenSynchronously(
+            userId = any(),
+            refreshToken = REFRESH_TOKEN,
+        )
         }
     }
 
@@ -1022,7 +1070,7 @@ class AuthRepositoryTest {
             // 1. Plain vault lock during an in-flight refresh MUST still persist rotated tokens.
             fakeAuthDiskSource.userState = MULTI_USER_STATE
             fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+            every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } answers {
                 sharedGate.withGate { sharedGate.bumpVaultLockedInsideGate(USER_ID_1) }
                 REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
             }
@@ -1033,7 +1081,7 @@ class AuthRepositoryTest {
             // 2. Account switch during an in-flight refresh MUST still persist rotated tokens.
             fakeAuthDiskSource.userState = MULTI_USER_STATE
             fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+            every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } answers {
                 sharedGate.requestAccountSwitch(USER_ID_1, USER_ID_2)
                 sharedGate.withGate {
                     sharedGate.bumpAccountSwitchInsideGate(USER_ID_1, USER_ID_2)
@@ -1048,7 +1096,7 @@ class AuthRepositoryTest {
             // 3. Logout / revocation of USER_ID_1 during an in-flight refresh MUST drop tokens.
             fakeAuthDiskSource.userState = MULTI_USER_STATE
             fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+            every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } answers {
                 sharedGate.requestAccountInvalidation(USER_ID_1)
                 sharedGate.withGate {
                     sharedGate.bumpAccountInvalidatedInsideGate(USER_ID_1)
@@ -1065,7 +1113,7 @@ class AuthRepositoryTest {
             val releaseRefresh = java.util.concurrent.CountDownLatch(1)
             fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
             fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+            every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } answers {
                 refreshEntered.countDown()
                 assertTrue(releaseRefresh.await(5, java.util.concurrent.TimeUnit.SECONDS))
                 REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
@@ -1098,7 +1146,7 @@ class AuthRepositoryTest {
             )
             fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
             fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+            every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } answers {
                 sharedGate.withGate {
                     fakeAuthDiskSource.storeAccountTokens(USER_ID_1, replacedTokens)
                 }
@@ -1199,7 +1247,7 @@ class AuthRepositoryTest {
                     keyringWrapPresent = true
                     fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
                     fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-                    every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                    every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } answers {
                         // Simulate logout + fresh re-sign-in for the same user while refresh waits.
                         sharedGate.requestAccountInvalidation(USER_ID_1)
                         sharedGate.withGate {
@@ -1237,7 +1285,7 @@ class AuthRepositoryTest {
                 for (response in ordinaryErrorResponses) {
                     fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
                     fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-                    every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                    every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } answers {
                         sharedGate.requestAccountInvalidation(USER_ID_1)
                         sharedGate.withGate {
                             sharedGate.bumpAccountInvalidatedInsideGate(USER_ID_1)
@@ -1257,7 +1305,7 @@ class AuthRepositoryTest {
                 // 3. Without re-sign-in (current session & refresh token unchanged), tiers act as before.
                 fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
                 fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-                every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } returns
+                every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns
                     RefreshTokenResponseJson.Error(
                         error = "invalid_grant",
                         kyError = "device_revoked",
@@ -1271,7 +1319,7 @@ class AuthRepositoryTest {
                 }
 
                 fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-                every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } returns
+                every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns
                     RefreshTokenResponseJson.Forbidden(
                         error = forbiddenThrowable,
                         rawBody = """{"error":"access_denied"}""",
@@ -1285,7 +1333,7 @@ class AuthRepositoryTest {
                 }
 
                 fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-                every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } returns
+                every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns
                     RefreshTokenResponseJson.Unauthorized(
                         error = unauthorizedThrowable,
                         rawBody = """{"error":"invalid_grant"}""",
@@ -1299,7 +1347,7 @@ class AuthRepositoryTest {
                 }
 
                 fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-                every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } returns
+                every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns
                     RefreshTokenResponseJson.Error(error = "invalid_grant").asSuccess()
                 assertTrue(ordinaryRepo.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
                 verify(exactly = 1) {
@@ -4672,6 +4720,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    baseApiUrl = any(),
                 )
             } returns error.asFailure()
             every {
@@ -4722,6 +4771,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    baseApiUrl = any(),
                 )
             }
         }
@@ -4774,6 +4824,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    baseApiUrl = any(),
                 )
             } returns keyConnectorResult.asSuccess()
             coEvery {
@@ -4837,6 +4888,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    baseApiUrl = any(),
                 )
                 vaultRepository.unlockVault(
                     accountCryptographicState = keyConnectorResult.accountCryptographicState,
@@ -4963,6 +5015,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    baseApiUrl = any(),
                 )
             } returns keyConnectorResult.asSuccess()
 
@@ -7445,9 +7498,12 @@ class AuthRepositoryTest {
 
         var identityUrlDuringRefresh: String? = null
         every {
-            identityService.refreshTokenSynchronously("legacyRefreshToken")
+            identityService.refreshTokenSynchronously(
+                userId = legacyUserId,
+                refreshToken = "legacyRefreshToken",
+            )
         } answers {
-            identityUrlDuringRefresh = baseUrlsProvider.getBaseIdentityUrl()
+            identityUrlDuringRefresh = baseUrlsProvider.getBaseIdentityUrl(userId = legacyUserId)
             RefreshTokenResponseJson.Success(
                 accessToken = "newAccessToken",
                 expiresIn = 3600,
@@ -8573,6 +8629,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    baseApiUrl = any(),
                 )
             } coAnswers {
                 stalledInKeyConnector.complete(Unit)
@@ -8757,6 +8814,7 @@ class AuthRepositoryTest {
                     kdfMemory = PROFILE_1.kdfMemory,
                     kdfParallelism = PROFILE_1.kdfParallelism,
                     organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                    baseApiUrl = any(),
                 )
             } coAnswers {
                 stalledInKeyConnector.complete(Unit)

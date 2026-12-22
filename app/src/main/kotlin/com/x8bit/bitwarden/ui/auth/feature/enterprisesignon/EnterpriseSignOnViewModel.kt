@@ -4,8 +4,8 @@ import android.net.Uri
 import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import com.bitwarden.data.repository.util.baseIdentityUrl
-import com.bitwarden.data.repository.util.baseWebVaultUrlOrDefault
+import com.bitwarden.data.repository.util.baseIdentityUrlOrNull
+import com.bitwarden.data.repository.util.baseWebVaultUrlOrNull
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.manager.intent.model.AuthTabData
 import com.bitwarden.ui.platform.resource.BitwardenString
@@ -184,12 +184,15 @@ class EnterpriseSignOnViewModel @AssistedInject constructor(
             }
 
             is LoginResult.EncryptionKeyMigrationRequired -> {
-                val vaultUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
-
+                val vaultUrl = environmentRepository.environment.baseWebVaultUrlOrNull
                 showError(
-                    message = BitwardenString
-                        .this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
-                        .asText(vaultUrl.toUriOrNull()?.host ?: vaultUrl),
+                    message = if (vaultUrl == null) {
+                        BitwardenString.environment_page_incomplete_urls_error.asText()
+                    } else {
+                        BitwardenString
+                            .this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
+                            .asText(vaultUrl.toUriOrNull()?.host ?: vaultUrl)
+                    },
                 )
             }
 
@@ -410,8 +413,15 @@ class EnterpriseSignOnViewModel @AssistedInject constructor(
                 )
             }
 
+        val identityBaseUrl = environment.baseIdentityUrlOrNull
+        if (identityBaseUrl == null) {
+            showError(
+                message = BitwardenString.environment_page_incomplete_urls_error.asText(),
+            )
+            return
+        }
         val uri = generateUriForSso(
-            identityBaseUrl = environment.baseIdentityUrl,
+            identityBaseUrl = identityBaseUrl,
             redirectUrl = authTabData.callbackUrl,
             organizationIdentifier = organizationIdentifier,
             token = prevalidateSsoResult.token,

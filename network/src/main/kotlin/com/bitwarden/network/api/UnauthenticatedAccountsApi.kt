@@ -1,5 +1,6 @@
 package com.bitwarden.network.api
 
+import com.bitwarden.network.interceptor.ExplicitBaseUrlTag
 import com.bitwarden.network.model.KeyConnectorKeyRequestJson
 import com.bitwarden.network.model.NetworkResult
 import com.bitwarden.network.model.PasswordHintRequestJson
@@ -9,6 +10,7 @@ import com.bitwarden.network.util.HEADER_KEY_AUTHORIZATION
 import retrofit2.http.Body
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Tag
 
 /**
  * Defines raw calls under the /accounts API.
@@ -28,6 +30,7 @@ internal interface UnauthenticatedAccountsApi {
     suspend fun setKeyConnectorKey(
         @Body body: KeyConnectorKeyRequestJson,
         @Header(HEADER_KEY_AUTHORIZATION) bearerToken: String,
+        @Tag baseUrlTag: ExplicitBaseUrlTag? = null,
     ): NetworkResult<Unit>
 
     @POST("/accounts/resend-new-device-otp")

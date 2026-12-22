@@ -37,5 +37,6 @@ interface KeyConnectorManager {
         kdfMemory: Int?,
         kdfParallelism: Int?,
         organizationIdentifier: String,
+        baseApiUrl: String? = null,
     ): Result<MigrateNewUserToKeyConnectorResult>
 }

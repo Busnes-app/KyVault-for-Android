@@ -82,6 +82,7 @@ interface AccountsService {
     suspend fun setKeyConnectorKey(
         accessToken: String,
         body: KeyConnectorKeyRequestJson,
+        baseApiUrl: String? = null,
     ): Result<Unit>
 
     /**

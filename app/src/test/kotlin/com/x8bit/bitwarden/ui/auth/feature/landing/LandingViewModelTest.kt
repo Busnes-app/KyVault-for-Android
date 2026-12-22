@@ -892,6 +892,43 @@ class LandingViewModelTest : BaseViewModelTest() {
         savedStateHandle = savedStateHandle,
     )
 
+    @Test
+    fun `ContinueButtonClick and CreateAccountClick show clear error when saved self-hosted settings are incomplete`() =
+        runTest {
+            fakeEnvironmentRepository.environment = Environment.SelfHosted(
+                environmentUrlData = EnvironmentUrlDataJson(
+                    base = "",
+                    api = "https://api.example.com",
+                ),
+            )
+            val viewModel = createViewModel()
+            viewModel.trySendAction(LandingAction.EmailInputChanged("alice@example.com"))
+
+            viewModel.trySendAction(LandingAction.ContinueButtonClick)
+            assertEquals(
+                LandingState.DialogState.Error(
+                    message = BitwardenString.environment_page_incomplete_urls_error.asText(),
+                ),
+                viewModel.stateFlow.value.dialog,
+            )
+
+            viewModel.trySendAction(LandingAction.DialogDismiss)
+            viewModel.trySendAction(LandingAction.CreateAccountClick)
+            assertEquals(
+                LandingState.DialogState.Error(
+                    message = BitwardenString.environment_page_incomplete_urls_error.asText(),
+                ),
+                viewModel.stateFlow.value.dialog,
+            )
+
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(
+                    LandingAction.EnvironmentTypeSelect(Environment.Type.SELF_HOSTED),
+                )
+                assertEquals(LandingEvent.NavigateToEnvironment, awaitItem())
+            }
+        }
+
     //endregion Helper methods
 }
 

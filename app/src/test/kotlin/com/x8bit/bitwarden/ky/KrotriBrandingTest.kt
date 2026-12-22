@@ -253,7 +253,7 @@ class KrotriBrandingTest {
             "identity.bitwarden.com",
             URI.create(baseUrlsProvider.getBaseIdentityUrl()).host,
         )
-        assertFalse(baseUrlsProvider.getBaseIdentityUrl().contains("krotri"))
+        assertFalse(requireNotNull(baseUrlsProvider.getBaseIdentityUrl()).contains("krotri"))
 
         // Log out the last account (legacy US): pre-auth environment must reset to the flavor
         // default so LandingViewModel's displayed host matches the actual API & identity host.
@@ -305,7 +305,9 @@ class KrotriBrandingTest {
                 BuildConfig.HOSTED_VAULT_HOST,
                 URI.create(baseUrlsProvider.getBaseApiUrl()).host,
             )
-            assertFalse(baseUrlsProvider.getBaseIdentityUrl().contains("bitwarden.com"))
+            assertFalse(
+                requireNotNull(baseUrlsProvider.getBaseIdentityUrl()).contains("bitwarden.com"),
+            )
         }
     }
 

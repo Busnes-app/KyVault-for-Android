@@ -52,7 +52,12 @@ internal class AuthTokenManager(
             .header(name = HEADER_KEY_AUTHORIZATION)
             ?.substringAfter(delimiter = HEADER_VALUE_BEARER_PREFIX)
             ?: return null
-        return when (val userId = parseJwtTokenDataOrNull(accessToken)?.userId) {
+        val userId = response
+            .request
+            .tag(AuthenticatedUserIdTag::class.java)
+            ?.userId
+            ?: parseJwtTokenDataOrNull(accessToken)?.userId
+        return when (userId) {
             null -> {
                 // We are unable to get the user ID, let's just let the 401 pass through.
                 null
@@ -72,6 +77,10 @@ internal class AuthTokenManager(
                                     name = HEADER_KEY_AUTHORIZATION,
                                     value = "$HEADER_VALUE_BEARER_PREFIX$newAccessToken",
                                 )
+                                .tag(
+                                    AuthenticatedUserIdTag::class.java,
+                                    AuthenticatedUserIdTag(userId = userId),
+                                )
                                 .build()
                         },
                     )
@@ -81,7 +90,7 @@ internal class AuthTokenManager(
 
     @Throws(IOException::class)
     override fun intercept(chain: Interceptor.Chain): Response {
-        val token = getAccessToken() ?: run {
+        val (userId, token) = getAccessTokenWithUserId() ?: run {
             Timber.w("Auth token is missing! Proceeding without token.")
             return chain.proceed(chain.request())
         }
@@ -92,16 +101,22 @@ internal class AuthTokenManager(
                 name = HEADER_KEY_AUTHORIZATION,
                 value = "${HEADER_VALUE_BEARER_PREFIX}$token",
             )
+            .tag(
+                AuthenticatedUserIdTag::class.java,
+                AuthenticatedUserIdTag(userId = userId),
+            )
             .build()
         return chain.proceed(request)
     }
 
     @Synchronized
     @Throws(IOException::class)
-    private fun getAccessToken(): String? = authTokenProvider
+    private fun getAccessTokenWithUserId(): Pair<String, String>? = authTokenProvider
         .getAuthTokenDataOrNull()
         ?.let { authTokenData ->
-            getAccessToken(authTokenData = authTokenData).getOrElse { throw it.toIoException() }
+            val token = getAccessToken(authTokenData = authTokenData)
+                .getOrElse { throw it.toIoException() }
+            authTokenData.userId to token
         }
 
     @Synchronized

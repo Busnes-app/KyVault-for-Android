@@ -58,16 +58,29 @@ class SdkRepositoryFactoryImpl(
             authDiskSource = authDiskSource,
         )
 
-    override fun getClientSettings(): ClientSettings =
-        ClientSettings(
-            identityUrl = serviceClientConfig.baseUrlsProvider.getBaseIdentityUrl(),
-            apiUrl = serviceClientConfig.baseUrlsProvider.getBaseApiUrl(),
+    override fun getClientSettings(userId: String?): ClientSettings {
+        val hasStoredAccount = userId != null &&
+            authDiskSource.userState?.accounts?.containsKey(userId) == true
+        val identityUrl = if (hasStoredAccount) {
+            serviceClientConfig.baseUrlsProvider.getBaseIdentityUrl(userId = userId)
+        } else {
+            serviceClientConfig.baseUrlsProvider.getBaseIdentityUrl()
+        }
+        val apiUrl = if (hasStoredAccount) {
+            serviceClientConfig.baseUrlsProvider.getBaseApiUrl(userId = userId)
+        } else {
+            serviceClientConfig.baseUrlsProvider.getBaseApiUrl()
+        }
+        return ClientSettings(
+            identityUrl = identityUrl.orEmpty(),
+            apiUrl = apiUrl.orEmpty(),
             userAgent = serviceClientConfig.clientData.userAgent,
             deviceType = DeviceType.ANDROID,
             deviceIdentifier = serviceClientConfig.appIdProvider.uniqueAppId,
             bitwardenClientVersion = serviceClientConfig.clientData.clientVersion,
             bitwardenPackageType = null,
         )
+    }
 
     override fun getServerCommunicationConfigRepository(): ServerCommunicationConfigRepository =
         ServerCommunicationConfigRepositoryImpl(

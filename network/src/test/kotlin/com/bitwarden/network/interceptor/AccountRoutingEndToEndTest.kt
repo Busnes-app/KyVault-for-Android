@@ -1,0 +1,159 @@
+package com.bitwarden.network.interceptor
+
+import com.bitwarden.core.data.util.asSuccess
+import com.bitwarden.network.api.UnauthenticatedIdentityApi
+import com.bitwarden.network.core.NetworkResultCallAdapterFactory
+import com.bitwarden.network.model.AuthTokenData
+import com.bitwarden.network.provider.RefreshTokenProvider
+import com.bitwarden.network.service.IdentityServiceImpl
+import com.bitwarden.network.util.DeviceModelProvider
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.create
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+
+/**
+ * End-to-end HTTP routing tests confirming that token-bearing requests go to the token owner's
+ * configured server while tokenless requests use the pre-sign-in server.
+ */
+class AccountRoutingEndToEndTest {
+
+    private lateinit var accountAServer: MockWebServer
+    private lateinit var preAuthServerB: MockWebServer
+
+    @BeforeEach
+    fun setUp() {
+        accountAServer = MockWebServer().apply { start() }
+        preAuthServerB = MockWebServer().apply { start() }
+    }
+
+    @AfterEach
+    fun tearDown() {
+        accountAServer.shutdown()
+        preAuthServerB.shutdown()
+    }
+
+    @Test
+    fun `token-bearing API and refresh requests route to account A while pre-login routes to server B`() =
+        runTest {
+            val serverAOrigin = accountAServer.url("/").toString().trimEnd('/')
+            val serverBOrigin = preAuthServerB.url("/").toString().trimEnd('/')
+            val baseUrlsProvider = object : BaseUrlsProvider {
+                override fun getBaseApiUrl(): String = "$serverBOrigin/api"
+                override fun getBaseApiUrl(userId: String): String? =
+                    if (userId == "user-a") "$serverAOrigin/api" else null
+
+                override fun getBaseIdentityUrl(): String = "$serverBOrigin/identity"
+                override fun getBaseIdentityUrl(userId: String): String? =
+                    if (userId == "user-a") "$serverAOrigin/identity" else null
+
+                override fun getBaseEventsUrl(): String = "$serverBOrigin/events"
+                override fun getBaseEventsUrl(userId: String): String? =
+                    if (userId == "user-a") "$serverAOrigin/events" else null
+
+                override fun getBaseFillAssistUrl(): String? = null
+            }
+            val interceptors = BaseUrlInterceptors(baseUrlsProvider)
+            val authTokenManager = AuthTokenManager(
+                clock = Clock.fixed(Instant.parse("2026-12-22T12:00:00Z"), ZoneOffset.UTC),
+                authTokenProvider = object : AuthTokenProvider {
+                    override fun getAuthTokenDataOrNull(userId: String): AuthTokenData? =
+                        if (userId == "user-a") {
+                            AuthTokenData(
+                                userId = "user-a",
+                                accessToken = "access-a",
+                                expiresAtSec = Instant.parse("2026-12-22T13:00:00Z").epochSecond,
+                            )
+                        } else {
+                            null
+                        }
+
+                    override fun getAuthTokenDataOrNull(): AuthTokenData? =
+                        getAuthTokenDataOrNull("user-a")
+                },
+            ).apply {
+                refreshTokenProvider = object : RefreshTokenProvider {
+                    override fun refreshAccessTokenSynchronously(userId: String): Result<String> =
+                        "refreshed-$userId".asSuccess()
+                }
+            }
+
+            // 1. Authenticated API request goes to account A's server, not pre-sign-in server B.
+            accountAServer.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+            val apiClient = OkHttpClient.Builder()
+                .addInterceptor(authTokenManager)
+                .addInterceptor(interceptors.apiInterceptor)
+                .build()
+            apiClient.newCall(
+                Request.Builder().url("https://api.bitwarden.com/sync").build(),
+            ).execute().use { response ->
+                assertEquals(200, response.code)
+            }
+            assertEquals(1, accountAServer.requestCount)
+            assertEquals(0, preAuthServerB.requestCount)
+            val apiReq = accountAServer.takeRequest()
+            assertEquals("/api/sync", apiReq.path)
+            assertEquals("Bearer access-a", apiReq.getHeader("Authorization"))
+
+            // 2. Refresh token request for account A goes to account A's identity server.
+            accountAServer.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"access_token":"new-a","expires_in":3600,"token_type":"Bearer","refresh_token":"new-ref-a"}""",
+                ),
+            )
+            val json = Json { ignoreUnknownKeys = true }
+            val identityRetrofit = Retrofit.Builder()
+                .baseUrl("https://api.bitwarden.com")
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .addCallAdapterFactory(NetworkResultCallAdapterFactory())
+                .client(
+                    OkHttpClient.Builder()
+                        .addInterceptor(interceptors.identityInterceptor)
+                        .build(),
+                )
+                .build()
+            val identityService = IdentityServiceImpl(
+                unauthenticatedIdentityApi = identityRetrofit.create<UnauthenticatedIdentityApi>(),
+                json = json,
+                deviceModelProvider = mockk<DeviceModelProvider> {
+                    every { deviceModel } returns "Pixel-Test"
+                },
+            )
+            val refreshResult = identityService.refreshTokenSynchronously(
+                userId = "user-a",
+                refreshToken = "refresh-a",
+            )
+            assertTrue(refreshResult.isSuccess)
+            assertEquals(2, accountAServer.requestCount)
+            assertEquals(0, preAuthServerB.requestCount)
+            val refreshReq = accountAServer.takeRequest()
+            assertEquals("/identity/connect/token", refreshReq.path)
+
+            // 3. Tokenless pre-login request uses the pre-sign-in server B.
+            preAuthServerB.enqueue(
+                MockResponse().setResponseCode(200).setBody("""{"kdf":0,"kdfIterations":600000}"""),
+            )
+            val preLoginResult = identityService.preLogin("b@server-b.example")
+            assertTrue(preLoginResult.isSuccess)
+            assertEquals(2, accountAServer.requestCount)
+            assertEquals(1, preAuthServerB.requestCount)
+            val preLoginReq = preAuthServerB.takeRequest()
+            assertEquals("/identity/accounts/prelogin", preLoginReq.path)
+        }
+}

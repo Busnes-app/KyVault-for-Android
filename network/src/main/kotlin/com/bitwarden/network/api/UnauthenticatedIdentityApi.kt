@@ -1,5 +1,6 @@
 package com.bitwarden.network.api
 
+import com.bitwarden.network.interceptor.AuthenticatedUserIdTag
 import com.bitwarden.network.model.GetTokenResponseJson
 import com.bitwarden.network.model.NetworkResult
 import com.bitwarden.network.model.PreLoginRequestJson
@@ -18,6 +19,7 @@ import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Query
+import retrofit2.http.Tag
 
 /**
  * Defines raw calls under the /identity API.
@@ -62,6 +64,7 @@ internal interface UnauthenticatedIdentityApi {
         @Field(value = "client_id") clientId: String,
         @Field(value = "refresh_token") refreshToken: String,
         @Field(value = "grant_type") grantType: String,
+        @Tag userIdTag: AuthenticatedUserIdTag,
     ): Call<RefreshTokenResponseJson.Success>
 
     @POST("/accounts/prelogin")

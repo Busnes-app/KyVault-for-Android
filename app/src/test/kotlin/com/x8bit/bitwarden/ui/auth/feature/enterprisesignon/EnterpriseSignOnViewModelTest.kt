@@ -609,7 +609,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
 
     @Test
     @Suppress("MaxLineLength")
-    fun `ssoCallbackResultFlow Success with same state with login EncryptionKeyMigrationRequired should update dialogState with default url`() =
+    fun `ssoCallbackResultFlow Success with same state with login EncryptionKeyMigrationRequired shows incomplete settings error when self-hosted web vault URL is missing`() =
         runTest {
             val orgIdentifier = "Bitwarden"
             coEvery {
@@ -661,8 +661,7 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
                     DEFAULT_STATE.copy(
                         dialogState = EnterpriseSignOnState.DialogState.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString.this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
-                                .asText("vault.bitwarden.com"),
+                            message = BitwardenString.environment_page_incomplete_urls_error.asText(),
                         ),
                         orgIdentifierInput = orgIdentifier,
                     ),

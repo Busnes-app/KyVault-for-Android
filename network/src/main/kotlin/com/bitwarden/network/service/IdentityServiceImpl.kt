@@ -1,6 +1,7 @@
 package com.bitwarden.network.service
 
 import com.bitwarden.network.api.UnauthenticatedIdentityApi
+import com.bitwarden.network.interceptor.AuthenticatedUserIdTag
 import com.bitwarden.network.model.GetTokenResponseJson
 import com.bitwarden.network.model.IdentityTokenAuthModel
 import com.bitwarden.network.model.PreLoginRequestJson
@@ -95,12 +96,14 @@ internal class IdentityServiceImpl(
         }
 
     override fun refreshTokenSynchronously(
+        userId: String,
         refreshToken: String,
     ): Result<RefreshTokenResponseJson> = unauthenticatedIdentityApi
         .refreshTokenCall(
             clientId = "mobile",
             grantType = "refresh_token",
             refreshToken = refreshToken,
+            userIdTag = AuthenticatedUserIdTag(userId = userId),
         )
         .executeForNetworkResult()
         .toResult()

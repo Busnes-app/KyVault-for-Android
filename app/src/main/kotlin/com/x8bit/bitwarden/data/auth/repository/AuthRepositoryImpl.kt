@@ -17,8 +17,10 @@ import com.bitwarden.core.data.util.flatMap
 import com.bitwarden.crypto.HashPurpose
 import com.bitwarden.crypto.Kdf
 import com.bitwarden.data.datasource.disk.ConfigDiskSource
+import com.bitwarden.data.repository.util.baseApiUrlOrNull
 import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
+import com.bitwarden.network.exception.MissingBaseUrlException
 import com.bitwarden.network.model.AccountKeysJson
 import com.bitwarden.network.model.CreateAccountKeysResponseJson
 import com.bitwarden.network.model.DeleteAccountResponseJson
@@ -691,7 +693,10 @@ internal class AuthRepositoryImpl(
         } ?: return IllegalStateException("Must be logged in.").asFailure()
         var refreshTierHandled = false
         return identityService
-            .refreshTokenSynchronously(refreshToken)
+            .refreshTokenSynchronously(
+                userId = userId,
+                refreshToken = refreshToken,
+            )
             .flatMap { refreshTokenResponse ->
                 // Check to make sure the user is still logged in after making the request
                 authDiskSource
@@ -1784,6 +1789,11 @@ internal class AuthRepositoryImpl(
         .fold(
             onFailure = { throwable ->
                 when {
+                    throwable.findMissingBaseUrlExceptionOrNull() != null -> LoginResult.Error(
+                        errorMessage = INCOMPLETE_ENVIRONMENT_ERROR_MESSAGE,
+                        error = throwable,
+                    )
+
                     throwable.isSslHandShakeError() -> LoginResult.CertificateError
                     configDiskSource.serverConfig?.isOfficialBitwardenServer == false -> {
                         LoginResult.UnofficialServerError
@@ -1951,6 +1961,7 @@ internal class AuthRepositoryImpl(
                         keyConnectorUrl = keyConnectorUrl,
                         orgIdentifier = orgIdentifier,
                         loginResponse = loginResponse,
+                        baseApiUrl = environmentUrlData.toEnvironmentUrls().baseApiUrlOrNull,
                     )
                 } else {
                     unlockVaultWithPasswordOnLoginSuccess(
@@ -2103,6 +2114,7 @@ internal class AuthRepositoryImpl(
         keyConnectorUrl: String,
         orgIdentifier: String,
         loginResponse: GetTokenResponseJson.Success,
+        baseApiUrl: String?,
     ): VaultUnlockResult? {
         val key = loginResponse.key
         val privateKey = loginResponse.privateKeyOrNull()
@@ -2136,6 +2148,7 @@ internal class AuthRepositoryImpl(
                     kdfMemory = loginResponse.kdfMemory,
                     kdfParallelism = loginResponse.kdfParallelism,
                     organizationIdentifier = orgIdentifier,
+                    baseApiUrl = baseApiUrl,
                 )
                 .map { keyConnector ->
                     val accountCryptographicState = keyConnector.accountCryptographicState
@@ -2363,3 +2376,15 @@ internal class AuthRepositoryImpl(
 private fun GetTokenResponseJson.Success.privateKeyOrNull(): String? =
     this.accountKeys?.publicKeyEncryptionKeyPair?.wrappedPrivateKey
         ?: this.privateKey
+
+private const val INCOMPLETE_ENVIRONMENT_ERROR_MESSAGE: String =
+    "Enter a Server URL, or fill in all custom service URLs (Web Vault, API, Identity, and Icons)."
+
+private fun Throwable.findMissingBaseUrlExceptionOrNull(): MissingBaseUrlException? {
+    var current: Throwable? = this
+    while (current != null) {
+        if (current is MissingBaseUrlException) return current
+        current = current.cause
+    }
+    return null
+}

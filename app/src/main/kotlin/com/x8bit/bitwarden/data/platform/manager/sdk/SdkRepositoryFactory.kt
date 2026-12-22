@@ -31,7 +31,7 @@ interface SdkRepositoryFactory {
     /**
      * Retrieves or creates a [ClientSettings] for use with the Bitwarden SDK.
      */
-    fun getClientSettings(): ClientSettings
+    fun getClientSettings(userId: String? = null): ClientSettings
 
     /**
      * Retrieves or creates a [ServerCommunicationConfigRepository] for use with the Bitwarden SDK.
