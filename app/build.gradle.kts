@@ -179,6 +179,12 @@ configure<ApplicationExtension> {
         }
     }
 
+    sourceSets {
+        listOf("krotriPlayDebug", "krotriGithubDebug", "krotriFdroidDebug").forEach { variant ->
+            maybeCreate(variant).res.directories.add("src/krotriDebug/res")
+        }
+    }
+
     compileOptions {
         sourceCompatibility(libs.versions.jvmTarget.get())
         targetCompatibility(libs.versions.jvmTarget.get())
@@ -231,6 +237,17 @@ kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.fromTarget(libs.versions.jvmTarget.get()))
     }
+}
+
+tasks.matching { it.name.startsWith("testKrotri") && it.name.endsWith("UnitTest") }.configureEach {
+    dependsOn(
+        "packageKrotriPlayDebugResources",
+        "packageKrotriPlayReleaseResources",
+        "packageKrotriGithubDebugResources",
+        "packageKrotriGithubReleaseResources",
+        "packageKrotriFdroidDebugResources",
+        "packageKrotriFdroidReleaseResources",
+    )
 }
 
 dependencies {

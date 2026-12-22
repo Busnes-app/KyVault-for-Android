@@ -9,6 +9,7 @@ import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
 import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.core.data.util.asSuccess
+import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.manager.flightrecorder.FlightRecorderManager
 import com.bitwarden.network.model.KdfTypeJson
@@ -39,6 +40,8 @@ import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkPolicy
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -1649,6 +1652,64 @@ class SettingsRepositoryTest {
             mutableActivePolicyFlow.emit(listOf(neverPolicy))
             // Clear the value completely
             fakeSettingsDiskSource.assertVaultTimeoutInMinutes(userId = USER_ID, expected = null)
+        }
+
+    @Test
+    fun `keyring account biometrics, timeout defaults, and Never refusal use keyring stores`() =
+        runTest {
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            ).apply {
+                registerOrVerifyAccount(
+                    VaultKeyringAccountStore.KeyringAccountMetadata(
+                        vaultUserUuid = USER_ID,
+                        issuer = "https://id.krotri.app",
+                        orgId = "org-1",
+                        kyUserId = "ky-1",
+                        keyVersion = 1,
+                        hasMasterPassword = false,
+                    ),
+                )
+            }
+            val userKeyStoreChanges = kotlinx.coroutines.flow.MutableStateFlow(0L)
+            var cached = true
+            val mockUserKeyStore = mockk<VaultUserKeyStore> {
+                every { changesFlow } returns userKeyStoreChanges
+                every { hasCachedKeyFor(USER_ID, "https://id.krotri.app") } answers { cached }
+            }
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
+            val repo = SettingsRepositoryImpl(
+                autofillManager = autofillManager,
+                autofillEnabledManager = autofillEnabledManager,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                vaultSdkSource = vaultSdkSource,
+                accessibilityEnabledManager = fakeAccessibilityEnabledManager,
+                dispatcherManager = FakeDispatcherManager(),
+                policyManager = policyManager,
+                flightRecorderManager = flightRecorderManager,
+                buildInfoManager = buildInfoManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+
+            assertTrue(repo.isUnlockWithBiometricsEnabled)
+            assertFalse(repo.isUnlockWithPinEnabled)
+
+            // setDefaultsIfNecessary keeps LOCK when cached keyring biometrics exist.
+            repo.setDefaultsIfNecessary(USER_ID)
+            fakeSettingsDiskSource.assertVaultTimeoutAction(USER_ID, VaultTimeoutAction.LOCK)
+
+            // Never timeout is refused for keyring accounts.
+            repo.storeVaultTimeout(USER_ID, VaultTimeout.FiveMinutes)
+            repo.storeVaultTimeout(USER_ID, VaultTimeout.Never)
+            assertEquals(VaultTimeout.FiveMinutes, repo.getVaultTimeoutStateFlow(USER_ID).value)
+
+            // Removing cached keyring key flips biometrics off.
+            cached = false
+            userKeyStoreChanges.value = 1L
+            assertFalse(repo.isUnlockWithBiometricsEnabled)
         }
 }
 

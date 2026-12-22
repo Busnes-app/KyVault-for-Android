@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: authenticator verification code -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,18 A82,82 0 1,1 99.99,18 Z" />
+
+    <!-- Authenticator card -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M30,52 H170 A12,12 0 0,1 182,64 V136 A12,12 0 0,1 170,148 H30 A12,12 0 0,1 18,136 V64 A12,12 0 0,1 30,52 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M30,52 H170 A12,12 0 0,1 182,64 V136 A12,12 0 0,1 170,148 H30 A12,12 0 0,1 18,136 V64 A12,12 0 0,1 30,52 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3.2" />
+
+    <!-- TOTP countdown ring on left -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M56,76 A24,24 0 1,1 55.99,76 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M56,76 A24,24 0 1,1 33,107 M56,88 V100 L65,105"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.4" />
+
+    <!-- Six-digit code groups -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M96,82 H130 A6,6 0 0,1 136,88 V112 A6,6 0 0,1 130,118 H96 A6,6 0 0,1 90,112 V88 A6,6 0 0,1 96,82 Z M144,82 H166 A6,6 0 0,1 172,88 V112 A6,6 0 0,1 166,118 H144 A6,6 0 0,1 138,112 V88 A6,6 0 0,1 144,82 Z" />
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M102,96 A3.5,3.5 0 1,1 102,103 A3.5,3.5 0 1,1 102,96 Z M113,96 A3.5,3.5 0 1,1 113,103 A3.5,3.5 0 1,1 113,96 Z M124,96 A3.5,3.5 0 1,1 124,103 A3.5,3.5 0 1,1 124,96 Z M149,96 A3.5,3.5 0 1,1 149,103 A3.5,3.5 0 1,1 149,96 Z M161,96 A3.5,3.5 0 1,1 161,103 A3.5,3.5 0 1,1 161,96 Z" />
+</vector>

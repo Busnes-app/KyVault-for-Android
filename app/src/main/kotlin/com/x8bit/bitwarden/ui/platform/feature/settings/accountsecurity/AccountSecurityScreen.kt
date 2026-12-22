@@ -63,6 +63,7 @@ import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.bitwarden.ui.util.Text
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.bitwarden.ui.util.asText
 import com.x8bit.bitwarden.data.auth.repository.model.PolicyInformation
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
@@ -107,7 +108,9 @@ fun AccountSecurityScreen(
             AccountSecurityEvent.NavigateToDeleteAccount -> onNavigateToDeleteAccount()
 
             AccountSecurityEvent.NavigateToFingerprintPhrase -> {
-                intentManager.launchUri("http://bitwarden.com/help/fingerprint-phrase".toUri())
+                intentManager.launchUri(
+                    KyBrandConfig.helpUrl("http://bitwarden.com/help/fingerprint-phrase").toUri(),
+                )
             }
 
             AccountSecurityEvent.NavigateToPendingRequests -> onNavigateToPendingRequests()
@@ -198,7 +201,7 @@ fun AccountSecurityScreen(
                 )
             }
 
-            if (!state.isManageDevicesEnabled) {
+            if (!state.hasKeyringWrap && !state.isManageDevicesEnabled) {
                 BitwardenListHeaderText(
                     label = stringResource(id = BitwardenString.account_access_requests),
                     modifier = Modifier
@@ -221,10 +224,11 @@ fun AccountSecurityScreen(
             }
 
             val biometricSupportStatus = biometricsManager.biometricSupportStatus
-            if (biometricSupportStatus != BiometricSupportStatus.NOT_SUPPORTED ||
-                !state.removeUnlockWithPinPolicyEnabled ||
-                state.isUnlockWithPinEnabled
-            ) {
+            val hasStandardUnlockOptions =
+                biometricSupportStatus != BiometricSupportStatus.NOT_SUPPORTED ||
+                    !state.removeUnlockWithPinPolicyEnabled ||
+                    state.isUnlockWithPinEnabled
+            if (!state.hasKeyringWrap && hasStandardUnlockOptions) {
                 if (!state.isManageDevicesEnabled) {
                     Spacer(Modifier.height(16.dp))
                 }
@@ -237,21 +241,25 @@ fun AccountSecurityScreen(
                 )
                 Spacer(modifier = Modifier.height(height = 8.dp))
             }
-            BitwardenUnlockWithBiometricsSwitch(
-                biometricSupportStatus = biometricSupportStatus,
-                isChecked = state.isUnlockWithBiometricsEnabled || showBiometricsPrompt,
-                onDisableBiometrics = {
-                    viewModel.trySendAction(AccountSecurityAction.UnlockWithBiometricToggleDisabled)
-                },
-                onEnableBiometrics = {
-                    viewModel.trySendAction(AccountSecurityAction.EnableBiometricsClick)
-                },
-                cardStyle = CardStyle.Full,
-                modifier = Modifier
-                    .testTag("UnlockWithBiometricsSwitch")
-                    .fillMaxWidth()
-                    .standardHorizontalMargin(),
-            )
+            if (!state.hasKeyringWrap) {
+                BitwardenUnlockWithBiometricsSwitch(
+                    biometricSupportStatus = biometricSupportStatus,
+                    isChecked = state.isUnlockWithBiometricsEnabled || showBiometricsPrompt,
+                    onDisableBiometrics = {
+                        viewModel.trySendAction(
+                            AccountSecurityAction.UnlockWithBiometricToggleDisabled,
+                        )
+                    },
+                    onEnableBiometrics = {
+                        viewModel.trySendAction(AccountSecurityAction.EnableBiometricsClick)
+                    },
+                    cardStyle = CardStyle.Full,
+                    modifier = Modifier
+                        .testTag("UnlockWithBiometricsSwitch")
+                        .fillMaxWidth()
+                        .standardHorizontalMargin(),
+                )
+            }
             if (!state.hasKeyringWrap &&
                 (!state.removeUnlockWithPinPolicyEnabled || state.isUnlockWithPinEnabled)
             ) {
@@ -375,7 +383,7 @@ fun AccountSecurityScreen(
                     .standardHorizontalMargin()
                     .fillMaxWidth(),
             )
-            if (state.isManageDevicesEnabled) {
+            if (state.isManageDevicesEnabled && !state.hasKeyringWrap) {
                 BitwardenTextRow(
                     text = stringResource(id = BitwardenString.devices),
                     onClick = {

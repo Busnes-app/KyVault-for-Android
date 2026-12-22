@@ -24,6 +24,9 @@ import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyRecordFormat
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.model.UnlockType
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.unlockScreenInputLabel
@@ -36,12 +39,14 @@ import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import javax.crypto.Cipher
 
@@ -1549,6 +1554,404 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             authRepository.hasPendingAccountAddition = true
         }
     }
+
+    @Test
+    fun `keyring biometrics uses VaultUserKeyStore and drops late callback after user switch`() =
+        runTest {
+            val keyringIssuer = "https://id.krotri.app"
+            val keyringScope = VaultUserKeyRecordFormat.Scope(
+                packageName = "org.kysecurity.vault",
+                issuer = keyringIssuer,
+                orgId = "org-1",
+                userId = "ky-1",
+                vaultUserUuid = USER_ID,
+                keyVersion = 1,
+            )
+            val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { isKeyringAccount(USER_ID) } returns true
+                every { hasKeyringWrap(USER_ID) } returns true
+                every { isKeyringAccount("otherUserId") } returns false
+                every { hasKeyringWrap("otherUserId") } returns false
+                every { getAccountKind(USER_ID) } returns
+                    VaultKeyringAccountStore.KeyringAccountIdentity(
+                        vaultUserUuid = USER_ID,
+                        issuer = keyringIssuer,
+                        orgId = "org-1",
+                        kyUserId = "ky-1",
+                    )
+                every { getRecordScope(USER_ID) } returns keyringScope
+            }
+            val keyringUserKeyStore = mockk<VaultUserKeyStore> {
+                every { changesFlow } returns MutableStateFlow(0L)
+                every { hasCachedKeyFor(USER_ID, keyringIssuer) } returns true
+                every { prepareUnlock(USER_ID, keyringIssuer) } returns
+                    VaultUserKeyStore.PrepareResult.Ready(CIPHER)
+            }
+            val keyringAccount = DEFAULT_ACCOUNT.copy(
+                hasMasterPassword = false,
+                isBiometricsEnabled = true,
+                hasKeyringWrap = true,
+            )
+            val otherAccount = DEFAULT_ACCOUNT.copy(
+                userId = "otherUserId",
+                email = "other@bitwarden.com",
+                hasKeyringWrap = false,
+            )
+            mutableUserStateFlow.value = UserState(
+                activeUserId = USER_ID,
+                accounts = listOf(keyringAccount, otherAccount),
+            )
+
+            val viewModel = VaultUnlockViewModel(
+                route = AuthGraph.VaultUnlockRoute(unlockType = UnlockType.STANDARD),
+                savedStateHandle = SavedStateHandle(),
+                authRepository = authRepository,
+                vaultRepo = vaultRepository,
+                bitwardenCredentialManager = bitwardenCredentialManager,
+                specialCircumstanceManager = specialCircumstanceManager,
+                appResumeManager = appResumeManager,
+                vaultLockManager = vaultLockManager,
+                vaultUserKeyStore = keyringUserKeyStore,
+                vaultKeyringAccountStore = keyringAccountStore,
+            )
+
+            viewModel.eventFlow.test {
+                assertEquals(VaultUnlockEvent.PromptForBiometrics(CIPHER), awaitItem())
+            }
+            // Legacy cipher path must NEVER be invoked for a keyring account.
+            verify(exactly = 0) {
+                authRepository.getOrCreateCipher(USER_ID)
+                authRepository.clearBiometrics(USER_ID)
+            }
+
+            // Switch active account while prompt is open, then deliver late biometric callback.
+            mutableUserStateFlow.value = UserState(
+                activeUserId = "otherUserId",
+                accounts = listOf(keyringAccount, otherAccount),
+            )
+            viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockSuccess(CIPHER))
+
+            // Late callback must be dropped without finishing unlock or unlocking the wrong user.
+            verify(exactly = 0) {
+                keyringUserKeyStore.finishUnlock(any(), any())
+            }
+            coVerify(exactly = 0) {
+                vaultRepository.unlockVaultWithKeyringKey(any())
+                vaultRepository.unlockVaultWithBiometrics(any())
+            }
+        }
+
+    @Test
+    fun `account switch during suspended keyring unlock re-locks account A and preserves B UI`() =
+        runTest {
+            val keyringIssuer = "https://id.krotri.app"
+            val scopeA = VaultUserKeyRecordFormat.Scope(
+                packageName = "org.kysecurity.vault",
+                issuer = keyringIssuer,
+                orgId = "org-1",
+                userId = "ky-A",
+                vaultUserUuid = USER_ID,
+                keyVersion = 1,
+            )
+            val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { isKeyringAccount(USER_ID) } returns true
+                every { hasKeyringWrap(USER_ID) } returns true
+                every { isKeyringAccount("userB") } returns false
+                every { hasKeyringWrap("userB") } returns false
+                every { getAccountKind(USER_ID) } returns
+                    VaultKeyringAccountStore.KeyringAccountIdentity(
+                        vaultUserUuid = USER_ID,
+                        issuer = keyringIssuer,
+                        orgId = "org-1",
+                        kyUserId = "ky-A",
+                    )
+                every { getRecordScope(USER_ID) } returns scopeA
+            }
+            val verifiedKey = mockk<com.x8bit.bitwarden.ky.keyring.KeyringVerifiedUserKey>(
+                relaxed = true,
+            )
+            val keyringUserKeyStore = mockk<VaultUserKeyStore> {
+                every { changesFlow } returns MutableStateFlow(0L)
+                every { hasCachedKeyFor(USER_ID, keyringIssuer) } returns true
+                every { prepareUnlock(USER_ID, keyringIssuer) } returns
+                    VaultUserKeyStore.PrepareResult.Ready(CIPHER)
+                every { finishUnlock(CIPHER, scopeA) } returns
+                    VaultUserKeyStore.DecryptResult.Success(verifiedKey)
+            }
+            val unlockStarted = CompletableDeferred<Unit>()
+            val finishUnlockDeferred = CompletableDeferred<VaultUnlockResult>()
+            var capturedIsStillCurrent: (() -> Boolean)? = null
+            val localVaultRepo = mockk<VaultRepository>(relaxed = true) {
+                coEvery { unlockVaultWithKeyringKey(verifiedKey, any()) } coAnswers {
+                    capturedIsStillCurrent = secondArg()
+                    assertTrue(capturedIsStillCurrent!!.invoke())
+                    unlockStarted.complete(Unit)
+                    finishUnlockDeferred.await()
+                }
+            }
+            val accountA = DEFAULT_ACCOUNT.copy(
+                userId = USER_ID,
+                email = "a@krotri.app",
+                isVaultUnlocked = false,
+                hasMasterPassword = false,
+                isBiometricsEnabled = true,
+                hasKeyringWrap = true,
+            )
+            val accountB = DEFAULT_ACCOUNT.copy(
+                userId = "userB",
+                email = "b@bitwarden.com",
+                isVaultUnlocked = false,
+                hasMasterPassword = true,
+                isBiometricsEnabled = false,
+                hasKeyringWrap = false,
+            )
+            mutableUserStateFlow.value = UserState(
+                activeUserId = USER_ID,
+                accounts = listOf(accountA, accountB),
+            )
+
+            val viewModel = VaultUnlockViewModel(
+                route = AuthGraph.VaultUnlockRoute(unlockType = UnlockType.STANDARD),
+                savedStateHandle = SavedStateHandle(),
+                authRepository = authRepository,
+                vaultRepo = localVaultRepo,
+                bitwardenCredentialManager = bitwardenCredentialManager,
+                specialCircumstanceManager = specialCircumstanceManager,
+                appResumeManager = appResumeManager,
+                vaultLockManager = vaultLockManager,
+                vaultUserKeyStore = keyringUserKeyStore,
+                vaultKeyringAccountStore = keyringAccountStore,
+            )
+
+            // Trigger biometric unlock on A; it suspends inside unlockVaultWithKeyringKey.
+            viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockSuccess(CIPHER))
+            unlockStarted.await()
+
+            // Switch active account A -> B while SDK init is suspended.
+            mutableUserStateFlow.value = UserState(
+                activeUserId = "userB",
+                accounts = listOf(accountA, accountB),
+            )
+            val stateOnB = viewModel.stateFlow.value
+            assertEquals("userB", stateOnB.userId)
+            assertFalse(capturedIsStillCurrent!!.invoke())
+
+            // Complete suspended SDK unlock for A -> must immediately re-lock A and keep B intact.
+            finishUnlockDeferred.complete(VaultUnlockResult.Success)
+            verify(exactly = 1) {
+                localVaultRepo.lockVault(userId = USER_ID, isUserInitiated = false)
+            }
+            assertEquals("userB", viewModel.stateFlow.value.userId)
+            assertEquals(stateOnB.dialog, viewModel.stateFlow.value.dialog)
+        }
+
+    @Test
+    fun `switch A to B to A during suspended keyring unlock re-locks A via generation check`() =
+        runTest {
+            val keyringIssuer = "https://id.krotri.app"
+            val scopeA = VaultUserKeyRecordFormat.Scope(
+                packageName = "org.kysecurity.vault",
+                issuer = keyringIssuer,
+                orgId = "org-1",
+                userId = "ky-A",
+                vaultUserUuid = USER_ID,
+                keyVersion = 1,
+            )
+            val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { isKeyringAccount(USER_ID) } returns true
+                every { hasKeyringWrap(USER_ID) } returns true
+                every { isKeyringAccount("userB") } returns false
+                every { hasKeyringWrap("userB") } returns false
+                every { getAccountKind(USER_ID) } returns
+                    VaultKeyringAccountStore.KeyringAccountIdentity(
+                        vaultUserUuid = USER_ID,
+                        issuer = keyringIssuer,
+                        orgId = "org-1",
+                        kyUserId = "ky-A",
+                    )
+                every { getRecordScope(USER_ID) } returns scopeA
+            }
+            val verifiedKey = mockk<com.x8bit.bitwarden.ky.keyring.KeyringVerifiedUserKey>(
+                relaxed = true,
+            )
+            val keyringUserKeyStore = mockk<VaultUserKeyStore> {
+                every { changesFlow } returns MutableStateFlow(0L)
+                every { hasCachedKeyFor(USER_ID, keyringIssuer) } returns true
+                every { prepareUnlock(USER_ID, keyringIssuer) } returns
+                    VaultUserKeyStore.PrepareResult.Ready(CIPHER)
+                every { finishUnlock(CIPHER, scopeA) } returns
+                    VaultUserKeyStore.DecryptResult.Success(verifiedKey)
+            }
+            val unlockStarted = CompletableDeferred<Unit>()
+            val finishUnlockDeferred = CompletableDeferred<VaultUnlockResult>()
+            var capturedIsStillCurrent: (() -> Boolean)? = null
+            val localVaultRepo = mockk<VaultRepository>(relaxed = true) {
+                coEvery { unlockVaultWithKeyringKey(verifiedKey, any()) } coAnswers {
+                    capturedIsStillCurrent = secondArg()
+                    assertTrue(capturedIsStillCurrent!!.invoke())
+                    unlockStarted.complete(Unit)
+                    finishUnlockDeferred.await()
+                }
+            }
+            val accountA = DEFAULT_ACCOUNT.copy(
+                userId = USER_ID,
+                email = "a@krotri.app",
+                isVaultUnlocked = false,
+                hasMasterPassword = false,
+                isBiometricsEnabled = true,
+                hasKeyringWrap = true,
+            )
+            val accountB = DEFAULT_ACCOUNT.copy(
+                userId = "userB",
+                email = "b@bitwarden.com",
+                isVaultUnlocked = false,
+                hasMasterPassword = true,
+                isBiometricsEnabled = false,
+                hasKeyringWrap = false,
+            )
+            mutableUserStateFlow.value = UserState(
+                activeUserId = USER_ID,
+                accounts = listOf(accountA, accountB),
+            )
+
+            val viewModel = VaultUnlockViewModel(
+                route = AuthGraph.VaultUnlockRoute(unlockType = UnlockType.STANDARD),
+                savedStateHandle = SavedStateHandle(),
+                authRepository = authRepository,
+                vaultRepo = localVaultRepo,
+                bitwardenCredentialManager = bitwardenCredentialManager,
+                specialCircumstanceManager = specialCircumstanceManager,
+                appResumeManager = appResumeManager,
+                vaultLockManager = vaultLockManager,
+                vaultUserKeyStore = keyringUserKeyStore,
+                vaultKeyringAccountStore = keyringAccountStore,
+            )
+
+            viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockSuccess(CIPHER))
+            unlockStarted.await()
+
+            // Switch A -> B -> A while SDK unlock is suspended; generation changes 0 -> 1 -> 2.
+            mutableUserStateFlow.value = UserState(
+                activeUserId = "userB",
+                accounts = listOf(accountA, accountB),
+            )
+            mutableUserStateFlow.value = UserState(
+                activeUserId = USER_ID,
+                accounts = listOf(accountA, accountB),
+            )
+            assertFalse(capturedIsStillCurrent!!.invoke())
+
+            finishUnlockDeferred.complete(VaultUnlockResult.InvalidStateError(null))
+            verify(exactly = 0) {
+                localVaultRepo.lockVault(userId = USER_ID, isUserInitiated = false)
+            }
+            assertEquals(null, viewModel.stateFlow.value.dialog)
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `Tier 2 wipe during paused keyring SDK initialization invalidates unlock and keeps vault locked`() =
+        runTest {
+            val keyringIssuer = "https://id.krotri.app"
+            val scopeA = VaultUserKeyRecordFormat.Scope(
+                packageName = "org.kysecurity.vault",
+                issuer = keyringIssuer,
+                orgId = "org-1",
+                userId = "ky-A",
+                vaultUserUuid = USER_ID,
+                keyVersion = 1,
+            )
+            val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { isKeyringAccount(USER_ID) } returns true
+                every { hasKeyringWrap(USER_ID) } returns true
+                every { getAccountKind(USER_ID) } returns
+                    VaultKeyringAccountStore.KeyringAccountIdentity(
+                        vaultUserUuid = USER_ID,
+                        issuer = keyringIssuer,
+                        orgId = "org-1",
+                        kyUserId = "ky-A",
+                    )
+                every { getRecordScope(USER_ID) } returns scopeA
+            }
+            val verifiedKey = mockk<com.x8bit.bitwarden.ky.keyring.KeyringVerifiedUserKey>(
+                relaxed = true,
+            )
+            val cacheRevisionFlow = MutableStateFlow(1L)
+            val keyringUserKeyStore = mockk<VaultUserKeyStore> {
+                every { changesFlow } returns cacheRevisionFlow
+                every { hasCachedKeyFor(USER_ID, keyringIssuer) } returns true
+                every { prepareUnlock(USER_ID, keyringIssuer) } returns
+                    VaultUserKeyStore.PrepareResult.Ready(CIPHER)
+                every { finishUnlock(CIPHER, scopeA) } returns
+                    VaultUserKeyStore.DecryptResult.Success(verifiedKey)
+            }
+            val unlockStarted = CompletableDeferred<Unit>()
+            val finishUnlockDeferred = CompletableDeferred<Unit>()
+            var capturedIsStillCurrent: (() -> Boolean)? = null
+            var publishedUnlocked = false
+            val localVaultRepo = mockk<VaultRepository>(relaxed = true) {
+                coEvery { unlockVaultWithKeyringKey(verifiedKey, any()) } coAnswers {
+                    capturedIsStillCurrent = secondArg()
+                    assertTrue(capturedIsStillCurrent!!.invoke())
+                    unlockStarted.complete(Unit)
+                    finishUnlockDeferred.await()
+                    if (!capturedIsStillCurrent!!.invoke()) {
+                        VaultUnlockResult.InvalidStateError(null)
+                    } else {
+                        publishedUnlocked = true
+                        VaultUnlockResult.Success
+                    }
+                }
+            }
+            val accountA = DEFAULT_ACCOUNT.copy(
+                userId = USER_ID,
+                email = "a@krotri.app",
+                isLoggedIn = true,
+                isVaultUnlocked = false,
+                hasMasterPassword = false,
+                isBiometricsEnabled = true,
+                hasKeyringWrap = true,
+            )
+            mutableUserStateFlow.value = UserState(
+                activeUserId = USER_ID,
+                accounts = listOf(accountA),
+            )
+
+            val viewModel = VaultUnlockViewModel(
+                route = AuthGraph.VaultUnlockRoute(unlockType = UnlockType.STANDARD),
+                savedStateHandle = SavedStateHandle(),
+                authRepository = authRepository,
+                vaultRepo = localVaultRepo,
+                bitwardenCredentialManager = bitwardenCredentialManager,
+                specialCircumstanceManager = specialCircumstanceManager,
+                appResumeManager = appResumeManager,
+                vaultLockManager = vaultLockManager,
+                vaultUserKeyStore = keyringUserKeyStore,
+                vaultKeyringAccountStore = keyringAccountStore,
+            )
+
+            viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockSuccess(CIPHER))
+            unlockStarted.await()
+
+            // Simulate Tier 2 wipe for the same active account (bumps cached key revision and
+            // clears tokens while activeUserId and accountGeneration remain unchanged).
+            cacheRevisionFlow.value = 2L
+            assertFalse(capturedIsStillCurrent!!.invoke())
+
+            // Even if cache revision stayed equal, clearing tokens (isLoggedIn = false) also
+            // invalidates the in-flight unlock.
+            cacheRevisionFlow.value = 1L
+            mutableUserStateFlow.value = UserState(
+                activeUserId = USER_ID,
+                accounts = listOf(accountA.copy(isLoggedIn = false)),
+            )
+            assertFalse(capturedIsStillCurrent!!.invoke())
+
+            cacheRevisionFlow.value = 2L
+            finishUnlockDeferred.complete(Unit)
+            assertFalse(publishedUnlocked)
+            assertEquals(null, viewModel.stateFlow.value.dialog)
+        }
 
     private fun createViewModel(
         state: VaultUnlockState? = null,

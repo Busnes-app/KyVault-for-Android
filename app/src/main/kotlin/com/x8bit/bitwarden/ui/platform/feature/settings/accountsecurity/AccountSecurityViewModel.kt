@@ -68,7 +68,8 @@ class AccountSecurityViewModel @Inject constructor(
                 authRepository.isBiometricIntegrityValid(userId = userId),
             isUnlockWithPasswordEnabled = userState.activeAccount.hasMasterPassword,
             isUnlockWithPinEnabled = settingsRepository.isUnlockWithPinEnabled,
-            isManageDevicesEnabled = featureFlagManager.getFeatureFlag(FlagKey.ManageDevices),
+            isManageDevicesEnabled = featureFlagManager.getFeatureFlag(FlagKey.ManageDevices) &&
+                !userState.activeAccount.hasKeyringWrap,
             shouldShowEnableAuthenticatorSync = isBuildVersionAtLeast(Build.VERSION_CODES.S),
             userId = userId,
             vaultTimeout = settingsRepository.vaultTimeout,
@@ -230,6 +231,7 @@ class AccountSecurityViewModel @Inject constructor(
     }
 
     private fun handleEnableBiometricsClick() {
+        if (state.hasKeyringWrap) return
         authRepository
             .createCipherOrNull(userId = state.userId)
             ?.let {
@@ -270,6 +272,7 @@ class AccountSecurityViewModel @Inject constructor(
     }
 
     private fun handlePendingLoginRequestsClick() {
+        if (state.hasKeyringWrap) return
         sendEvent(AccountSecurityEvent.NavigateToPendingRequests)
     }
 
@@ -323,6 +326,7 @@ class AccountSecurityViewModel @Inject constructor(
     }
 
     private fun handleUnlockWithBiometricToggleDisabled() {
+        if (state.hasKeyringWrap) return
         authRepository.clearBiometrics(userId = state.userId)
         mutableStateFlow.update { it.copy(isUnlockWithBiometricsEnabled = false) }
         validateVaultTimeoutAction()
@@ -331,6 +335,7 @@ class AccountSecurityViewModel @Inject constructor(
     private fun handleUnlockWithBiometricToggleEnabled(
         action: AccountSecurityAction.UnlockWithBiometricToggleEnabled,
     ) {
+        if (state.hasKeyringWrap) return
         mutableStateFlow.update {
             it.copy(
                 dialog = AccountSecurityDialog.Loading(BitwardenString.saving.asText()),
@@ -344,6 +349,7 @@ class AccountSecurityViewModel @Inject constructor(
     }
 
     private fun handleUnlockWithPinToggle(action: AccountSecurityAction.UnlockWithPinToggle) {
+        if (state.hasKeyringWrap) return
         mutableStateFlow.update {
             it.copy(isUnlockWithPinEnabled = action.unlockWithPinState.isUnlockWithPinEnabled)
         }
@@ -367,6 +373,7 @@ class AccountSecurityViewModel @Inject constructor(
     }
 
     private fun handleManageDevicesClick() {
+        if (state.hasKeyringWrap) return
         sendEvent(AccountSecurityEvent.NavigateToManageDevices)
     }
 
@@ -411,7 +418,8 @@ class AccountSecurityViewModel @Inject constructor(
     ) {
         mutableStateFlow.update {
             it.copy(
-                removeUnlockWithPinPolicyEnabled = action.removeUnlockWithPinPolicyEnabled,
+                removeUnlockWithPinPolicyEnabled = action.removeUnlockWithPinPolicyEnabled ||
+                    it.hasKeyringWrap,
             )
         }
     }
@@ -518,7 +526,9 @@ class AccountSecurityViewModel @Inject constructor(
     private fun handleManageDevicesFlagUpdateReceive(
         action: AccountSecurityAction.Internal.ManageDevicesFlagUpdateReceive,
     ) {
-        mutableStateFlow.update { it.copy(isManageDevicesEnabled = action.isEnabled) }
+        mutableStateFlow.update {
+            it.copy(isManageDevicesEnabled = action.isEnabled && !it.hasKeyringWrap)
+        }
     }
 
     private fun dismissUnlockNotificationBadge() {

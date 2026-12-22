@@ -16,6 +16,7 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.serializer.WrappedAccountCryptographicStateSerializer
 import com.x8bit.bitwarden.data.auth.repository.util.toAccountCryptographicState
 import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.LegacySecureStorageMigrator
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.onSubscription
@@ -63,6 +64,7 @@ private const val LAST_LOCK_TIMESTAMP = "lastLockTimestamp"
 private const val PROFILE_ACCOUNT_KEYS_KEY = "profileAccountKeys"
 private const val V2_UPGRADE_TOKEN = "v2UpgradeToken"
 private const val USER_KEY_ID_KEY = "userKeyId"
+private const val KEYRING_ACCOUNT_PROVENANCE_KEY = "keyringAccountProvenance"
 private const val V2_ENCRYPTED_MIGRATIONS_GRACE_PERIOD_START =
     "v2EncryptedMigrationsGracePeriodStart"
 
@@ -71,11 +73,12 @@ private const val V2_ENCRYPTED_MIGRATIONS_GRACE_PERIOD_START =
  */
 @Suppress("TooManyFunctions", "LargeClass")
 class AuthDiskSourceImpl(
-    encryptedSharedPreferences: SharedPreferences,
-    keystoreEncryptedPreferences: SharedPreferences,
-    sharedPreferences: SharedPreferences,
+    private val encryptedSharedPreferences: SharedPreferences,
+    private val keystoreEncryptedPreferences: SharedPreferences,
+    private val sharedPreferences: SharedPreferences,
     legacySecureStorageMigrator: LegacySecureStorageMigrator,
     private val json: Json,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : BaseEncryptedDiskSource(
     encryptedSharedPreferences = encryptedSharedPreferences,
     keystoreEncryptedPreferences = keystoreEncryptedPreferences,
@@ -206,6 +209,9 @@ class AuthDiskSourceImpl(
             pinProtectedUserKeyEnvelope = null,
         )
         storeV2UpgradeToken(userId = userId, v2UpgradeToken = null)
+        if (hasKeyringAccountProvenance(userId = userId)) {
+            storeKeyringAccountProvenance(userId = userId, isKeyring = false)
+        }
         storeUserKeyId(userId = userId, userKeyId = null)
 
         // Certain values are never removed as required by the feature requirements:
@@ -213,6 +219,49 @@ class AuthDiskSourceImpl(
         // * PendingAuthRequest
         // * OnboardingStatus
         // * V2EncryptedMigrationsGracePeriodStart
+    }
+
+    @Suppress("ReturnCount")
+    override fun scrubOrdinaryCredentialsSynchronously(userId: String): Boolean {
+        ephemeralPinProtectedUserKeys.remove(userId)
+        ephemeralPinProtectedUserKeyEnvelopes.remove(userId)
+
+        val plainKeys = listOf(
+            SHOULD_TRUST_DEVICE_KEY,
+            ENCRYPTED_PIN_KEY,
+            PIN_LENGTH_KEY,
+            PIN_PROTECTED_USER_KEY_KEY,
+            PIN_PROTECTED_USER_KEY_KEY_ENVELOPE,
+        )
+        val plainEditor = sharedPreferences.edit()
+        for (baseKey in plainKeys) {
+            plainEditor.remove("bwPreferencesStorage:${baseKey.appendIdentifier(userId)}")
+        }
+        if (!plainEditor.commit()) return false
+
+        val encryptedKeys = listOf(
+            DEVICE_KEY_KEY,
+            USER_AUTO_UNLOCK_KEY_KEY,
+            BIOMETRICS_UNLOCK_KEY,
+            BIOMETRICS_INIT_VECTOR_KEY,
+        )
+        val keystoreEditor = keystoreEncryptedPreferences.edit()
+        for (baseKey in encryptedKeys) {
+            keystoreEditor.remove(baseKey.appendIdentifier(userId))
+        }
+        if (!keystoreEditor.commit()) return false
+
+        val legacyEditor = encryptedSharedPreferences.edit()
+        for (baseKey in encryptedKeys) {
+            legacyEditor.remove("bwSecureStorage:${baseKey.appendIdentifier(userId)}")
+        }
+        if (!legacyEditor.commit()) return false
+
+        getMutableBiometricUnlockKeyFlow(userId = userId).tryEmit(null)
+        getMutablePinProtectedUserKeyFlow(userId = userId).tryEmit(null)
+        getMutableEphemeralPinProtectedUserKeyEnvelopeFlow(userId = userId).tryEmit(null)
+        getMutablePersistentPinProtectedUserKeyEnvelopeFlow(userId = userId).tryEmit(null)
+        return true
     }
 
     override fun getAuthenticatorSyncUnlockKey(userId: String): String? =
@@ -257,6 +306,10 @@ class AuthDiskSourceImpl(
     ): Boolean? = getBoolean(key = SHOULD_TRUST_DEVICE_KEY.appendIdentifier(userId))
 
     override fun storeShouldTrustDevice(userId: String, shouldTrustDevice: Boolean?) {
+        if (shouldTrustDevice == true && isKeyringAccount(userId)) {
+            Timber.w("Refusing shouldTrustDevice=true write for keyring account.")
+            return
+        }
         putBoolean(SHOULD_TRUST_DEVICE_KEY.appendIdentifier(userId), shouldTrustDevice)
     }
 
@@ -311,6 +364,10 @@ class AuthDiskSourceImpl(
         userId: String,
         userAutoUnlockKey: String?,
     ) {
+        if (userAutoUnlockKey != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing userAutoUnlockKey write for keyring account.")
+            return
+        }
         putEncryptedString(
             key = USER_AUTO_UNLOCK_KEY_KEY.appendIdentifier(userId),
             value = userAutoUnlockKey,
@@ -325,6 +382,10 @@ class AuthDiskSourceImpl(
         userId: String,
         deviceKey: String?,
     ) {
+        if (deviceKey != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing deviceKey write for keyring account.")
+            return
+        }
         putEncryptedString(key = DEVICE_KEY_KEY.appendIdentifier(userId), value = deviceKey)
     }
 
@@ -349,6 +410,10 @@ class AuthDiskSourceImpl(
             ?.toByteArray(Charsets.ISO_8859_1)
 
     override fun storeUserBiometricInitVector(userId: String, iv: ByteArray?) {
+        if (iv != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing userBiometricInitVector write for keyring account.")
+            return
+        }
         putEncryptedString(
             key = BIOMETRICS_INIT_VECTOR_KEY.appendIdentifier(userId),
             value = iv?.toString(Charsets.ISO_8859_1),
@@ -362,6 +427,10 @@ class AuthDiskSourceImpl(
         userId: String,
         biometricsKey: String?,
     ) {
+        if (biometricsKey != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing userBiometricUnlockKey write for keyring account.")
+            return
+        }
         putEncryptedString(
             key = BIOMETRICS_UNLOCK_KEY.appendIdentifier(userId),
             value = biometricsKey,
@@ -390,6 +459,10 @@ class AuthDiskSourceImpl(
         pinProtectedUserKey: String?,
         inMemoryOnly: Boolean,
     ) {
+        if (pinProtectedUserKey != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing pinProtectedUserKey write for keyring account.")
+            return
+        }
         ephemeralPinProtectedUserKeys[userId] = pinProtectedUserKey
         if (inMemoryOnly) return
         putString(
@@ -424,6 +497,10 @@ class AuthDiskSourceImpl(
         userId: String,
         pinProtectedUserKeyEnvelope: String?,
     ) {
+        if (pinProtectedUserKeyEnvelope != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing ephemeralPinProtectedUserKeyEnvelope write for keyring account.")
+            return
+        }
         ephemeralPinProtectedUserKeyEnvelopes[userId] = pinProtectedUserKeyEnvelope
         getMutableEphemeralPinProtectedUserKeyEnvelopeFlow(userId = userId)
             .tryEmit(pinProtectedUserKeyEnvelope)
@@ -433,6 +510,10 @@ class AuthDiskSourceImpl(
         userId: String,
         pinProtectedUserKeyEnvelope: String?,
     ) {
+        if (pinProtectedUserKeyEnvelope != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing persistentPinProtectedUserKeyEnvelope write for keyring account.")
+            return
+        }
         putString(
             key = PIN_PROTECTED_USER_KEY_KEY_ENVELOPE.appendIdentifier(userId),
             value = pinProtectedUserKeyEnvelope,
@@ -468,6 +549,10 @@ class AuthDiskSourceImpl(
         userId: String,
         encryptedPin: String?,
     ) {
+        if (encryptedPin != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing encryptedPin write for keyring account.")
+            return
+        }
         putString(
             key = ENCRYPTED_PIN_KEY.appendIdentifier(userId),
             value = encryptedPin,
@@ -478,11 +563,43 @@ class AuthDiskSourceImpl(
         getInt(key = PIN_LENGTH_KEY.appendIdentifier(userId))
 
     override fun storePinLength(userId: String, pinLength: Int?) {
+        if (pinLength != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing pinLength write for keyring account.")
+            return
+        }
         putInt(
             key = PIN_LENGTH_KEY.appendIdentifier(userId),
             value = pinLength,
         )
     }
+
+    override fun hasKeyringAccountProvenance(userId: String): Boolean = runCatching {
+        sharedPreferences.getBoolean(
+            provenancePrefKey(userId),
+            false,
+        )
+    }.getOrDefault(false)
+
+    override fun storeKeyringAccountProvenance(
+        userId: String,
+        isKeyring: Boolean,
+    ): Boolean = sharedPreferences
+        .edit()
+        .apply {
+            if (isKeyring) {
+                putBoolean(provenancePrefKey(userId), true)
+            } else {
+                remove(provenancePrefKey(userId))
+            }
+        }
+        .commit()
+
+    private fun provenancePrefKey(userId: String): String =
+        "bwPreferencesStorage:${KEYRING_ACCOUNT_PROVENANCE_KEY.appendIdentifier(userId)}"
+
+    private fun isKeyringAccount(userId: String): Boolean =
+        vaultKeyringAccountStore?.isKeyringAccount(userId) == true ||
+            hasKeyringAccountProvenance(userId)
 
     override fun getOrganizationKeys(userId: String): Map<String, String>? =
         getString(key = ORGANIZATION_KEYS_KEY.appendIdentifier(userId))
@@ -578,6 +695,13 @@ class AuthDiskSourceImpl(
             .onSubscription { emit(getAccountTokens(userId = userId)) }
 
     override fun storeAccountTokens(userId: String, accountTokens: AccountTokensJson?) {
+        if (accountTokens != null && isKeyringAccount(userId)) {
+            val committed = storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+            if (!committed) {
+                Timber.w("Refusing keyring token write because provenance commit failed.")
+                return
+            }
+        }
         putEncryptedString(
             key = ACCOUNT_TOKENS_KEY.appendIdentifier(userId),
             value = accountTokens?.let { json.encodeToString(it) },

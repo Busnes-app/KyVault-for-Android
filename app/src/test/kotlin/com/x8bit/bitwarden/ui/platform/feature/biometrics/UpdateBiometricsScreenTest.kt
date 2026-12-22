@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.update
 import org.junit.Before
 import org.junit.Test
 import javax.crypto.Cipher
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class UpdateBiometricsScreenTest : BitwardenComposeTest() {
     private var onDismissCalled = false
@@ -68,10 +69,15 @@ class UpdateBiometricsScreenTest : BitwardenComposeTest() {
             .onNodeWithText(text = "Keep unlocking with biometrics")
             .performScrollTo()
             .assertIsDisplayed()
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault"
+        } else {
+            "Bitwarden"
+        }
         composeTestRule
             .onNodeWithText(
                 text = "We’ve made a security update. " +
-                    "Confirm your biometrics again to keep using them to unlock Bitwarden.",
+                    "Confirm your biometrics again to keep using them to unlock $brandName.",
             )
             .performScrollTo()
             .assertIsDisplayed()

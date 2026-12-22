@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: import / export vault items -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,18 A82,82 0 1,1 99.99,18 Z" />
+
+    <!-- Vault tray card -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,100 H164 A10,10 0 0,1 174,110 V154 A10,10 0 0,1 164,164 H36 A10,10 0 0,1 26,154 V110 A10,10 0 0,1 36,100 Z" />
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M42,116 H158 A6,6 0 0,1 164,122 V146 A6,6 0 0,1 158,152 H42 A6,6 0 0,1 36,146 V122 A6,6 0 0,1 42,116 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M36,100 H164 A10,10 0 0,1 174,110 V154 A10,10 0 0,1 164,164 H36 A10,10 0 0,1 26,154 V110 A10,10 0 0,1 36,100 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3.2" />
+
+    <!-- Incoming credential card -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M78,34 H122 A10,10 0 0,1 132,44 V78 A10,10 0 0,1 122,88 H78 A10,10 0 0,1 68,78 V44 A10,10 0 0,1 78,34 Z" />
+    <path
+        android:name="strokeOnAccent"
+        android:pathData="M100,48 V74 M89,64 L100,75 L111,64"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.8" />
+
+    <!-- Tray detail lines -->
+    <path
+        android:name="strokeLine"
+        android:pathData="M56,134 H144"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+</vector>

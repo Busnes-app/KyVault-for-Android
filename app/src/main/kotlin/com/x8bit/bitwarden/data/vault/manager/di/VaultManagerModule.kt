@@ -50,6 +50,8 @@ import com.x8bit.bitwarden.data.vault.manager.VaultMigrationManagerImpl
 import com.x8bit.bitwarden.data.vault.manager.VaultSyncManager
 import com.x8bit.bitwarden.data.vault.manager.VaultSyncManagerImpl
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -185,6 +187,8 @@ object VaultManagerModule {
         pinProtectedUserKeyManager: PinProtectedUserKeyManager,
         passwordPolicyManager: PasswordPolicyManager,
         keyRotationManager: KeyRotationManager,
+        vaultKeyringAccountStore: VaultKeyringAccountStore,
+        vaultUserKeyStore: VaultUserKeyStore,
     ): VaultLockManager =
         VaultLockManagerImpl(
             context = context,
@@ -202,6 +206,8 @@ object VaultManagerModule {
             pinProtectedUserKeyManager = pinProtectedUserKeyManager,
             passwordPolicyManager = passwordPolicyManager,
             keyRotationManager = keyRotationManager,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
+            vaultUserKeyStore = vaultUserKeyStore,
         )
 
     @Provides

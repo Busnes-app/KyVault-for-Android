@@ -26,6 +26,8 @@ import com.x8bit.bitwarden.data.platform.repository.model.VaultSection
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +62,8 @@ class SettingsRepositoryImpl(
     accessibilityEnabledManager: AccessibilityEnabledManager,
     policyManager: PolicyManager,
     dispatcherManager: DispatcherManager,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
+    private val vaultUserKeyStore: VaultUserKeyStore? = null,
 ) : SettingsRepository,
     FlightRecorderManager by flightRecorderManager {
     private val activeUserId: String? get() = authDiskSource.userState?.activeUserId
@@ -275,34 +279,57 @@ class SettingsRepositoryImpl(
 
     override val isUnlockWithBiometricsEnabled: Boolean
         get() = activeUserId
-            ?.let { authDiskSource.getUserBiometricUnlockKey(userId = it) != null }
+            ?.let { userId ->
+                if (isKeyringAccount(userId)) {
+                    hasKeyringCachedBiometrics(userId)
+                } else {
+                    authDiskSource.getUserBiometricUnlockKey(userId = userId) != null
+                }
+            }
             ?: false
 
     override val isUnlockWithBiometricsEnabledFlow: Flow<Boolean>
         get() = activeUserId
             ?.let { userId ->
-                authDiskSource
-                    .getUserBiometricUnlockKeyFlow(userId)
-                    .map { it != null }
+                val keyringChanges = vaultKeyringAccountStore?.changesFlow ?: flowOf(0L)
+                val userKeyStoreChanges = vaultUserKeyStore?.changesFlow ?: flowOf(0L)
+                combine(
+                    authDiskSource.getUserBiometricUnlockKeyFlow(userId),
+                    keyringChanges,
+                    userKeyStoreChanges,
+                ) { biometricKey, _, _ ->
+                    if (isKeyringAccount(userId)) {
+                        hasKeyringCachedBiometrics(userId)
+                    } else {
+                        biometricKey != null
+                    }
+                }
             }
             ?: flowOf(false)
 
     override val isUnlockWithPinEnabled: Boolean
         get() = activeUserId
-            ?.let { authDiskSource.getEncryptedPin(userId = it) != null }
+            ?.let { userId ->
+                !isKeyringAccount(userId) &&
+                    authDiskSource.getEncryptedPin(userId = userId) != null
+            }
             ?: false
 
     override val isUnlockWithPinEnabledFlow: Flow<Boolean>
         get() = activeUserId
             ?.let { userId ->
+                val keyringChanges = vaultKeyringAccountStore?.changesFlow ?: flowOf(0L)
                 combine(
                     authDiskSource.getPinProtectedUserKeyFlow(userId = userId),
                     authDiskSource.getEphemeralPinProtectedUserKeyEnvelopeFlow(userId = userId),
                     authDiskSource.getPersistentPinProtectedUserKeyEnvelopeFlow(userId = userId),
-                ) { pinUserKey, ephemeralPinUserKeyEnvelope, persistentPinUserKeyEnvelope ->
-                    pinUserKey != null ||
-                        ephemeralPinUserKeyEnvelope != null ||
-                        persistentPinUserKeyEnvelope != null
+                    keyringChanges,
+                ) { pinUserKey, ephemeralPinUserKeyEnvelope, persistentPinUserKeyEnvelope, _ ->
+                    !isKeyringAccount(userId) && (
+                        pinUserKey != null ||
+                            ephemeralPinUserKeyEnvelope != null ||
+                            persistentPinUserKeyEnvelope != null
+                        )
                 }
             }
             ?: flowOf(false)
@@ -447,15 +474,21 @@ class SettingsRepositoryImpl(
 
     override fun setDefaultsIfNecessary(userId: String) {
         // Set Vault Settings defaults
-        val hasMasterPassword = authDiskSource
+        val isKeyring = isKeyringAccount(userId)
+        val hasMasterPassword = !isKeyring && authDiskSource
             .userState
             ?.activeAccount
             ?.profile
             ?.userDecryptionOptions
             ?.hasMasterPassword != false
         val timeoutAction = settingsDiskSource.getVaultTimeoutAction(userId = userId)
-        val hasPin = authDiskSource.getPinProtectedUserKeyEnvelope(userId = userId) != null
-        val hasBiometrics = authDiskSource.getUserBiometricUnlockKey(userId = userId) != null
+        val hasPin = !isKeyring &&
+            authDiskSource.getPinProtectedUserKeyEnvelope(userId = userId) != null
+        val hasBiometrics = if (isKeyring) {
+            hasKeyringCachedBiometrics(userId)
+        } else {
+            authDiskSource.getUserBiometricUnlockKey(userId = userId) != null
+        }
         // The timeout action cannot be "lock" if you do not have master password, pin, or
         // biometrics unlock enabled.
         val hasInvalidTimeoutAction = timeoutAction == VaultTimeoutAction.LOCK &&
@@ -466,7 +499,7 @@ class SettingsRepositoryImpl(
             storeVaultTimeout(userId, VaultTimeout.FifteenMinutes)
             storeVaultTimeoutAction(
                 userId = userId,
-                vaultTimeoutAction = if (!hasMasterPassword) {
+                vaultTimeoutAction = if (!hasMasterPassword && !(isKeyring && hasBiometrics)) {
                     // Always logout by default when there is no master password
                     VaultTimeoutAction.LOGOUT
                 } else {
@@ -476,19 +509,28 @@ class SettingsRepositoryImpl(
         }
     }
 
-    override fun getVaultTimeoutStateFlow(userId: String): StateFlow<VaultTimeout> =
-        settingsDiskSource
-            .getVaultTimeoutInMinutesFlow(userId = userId)
-            .map { it.toVaultTimeout() }
+    override fun getVaultTimeoutStateFlow(userId: String): StateFlow<VaultTimeout> {
+        val keyringChanges = vaultKeyringAccountStore?.changesFlow ?: flowOf(0L)
+        return combine(
+            settingsDiskSource.getVaultTimeoutInMinutesFlow(userId = userId),
+            keyringChanges,
+        ) { timeoutMinutes, _ ->
+            resolveVaultTimeout(userId = userId, timeoutMinutes = timeoutMinutes)
+        }
             .stateIn(
                 scope = unconfinedScope,
                 started = SharingStarted.Eagerly,
-                initialValue = settingsDiskSource
-                    .getVaultTimeoutInMinutes(userId = userId)
-                    .toVaultTimeout(),
+                initialValue = resolveVaultTimeout(
+                    userId = userId,
+                    timeoutMinutes = settingsDiskSource.getVaultTimeoutInMinutes(userId = userId),
+                ),
             )
+    }
 
     override fun storeVaultTimeout(userId: String, vaultTimeout: VaultTimeout) {
+        if (isKeyringAccount(userId) && vaultTimeout is VaultTimeout.Never) {
+            return
+        }
         settingsDiskSource.storeVaultTimeoutInMinutes(
             userId = userId,
             vaultTimeoutInMinutes = vaultTimeout.vaultTimeoutInMinutes,
@@ -622,6 +664,13 @@ class SettingsRepositoryImpl(
     override suspend fun setupBiometricsKey(cipher: Cipher): BiometricsKeyResult {
         val userId = activeUserId
             ?: return BiometricsKeyResult.Error(error = NoActiveUserException())
+        if (isKeyringAccount(userId)) {
+            return BiometricsKeyResult.Error(
+                error = IllegalStateException(
+                    "Legacy biometrics key setup is not available for keyring accounts.",
+                ),
+            )
+        }
         return vaultSdkSource
             .getUserEncryptionKey(userId = userId)
             .onSuccess { biometricsKey ->
@@ -649,6 +698,9 @@ class SettingsRepositoryImpl(
         shouldRequireMasterPasswordOnRestart: Boolean,
     ) {
         val userId = activeUserId ?: return
+        if (isKeyringAccount(userId)) {
+            return
+        }
         unconfinedScope.launch {
             vaultSdkSource
                 .enrollPin(
@@ -733,6 +785,29 @@ class SettingsRepositoryImpl(
                     .getAppRegisteredForExport()
                     ?: false,
             )
+    }
+
+    private fun isKeyringAccount(userId: String): Boolean =
+        vaultKeyringAccountStore?.isKeyringAccount(userId) == true
+
+    private fun hasKeyringCachedBiometrics(userId: String): Boolean {
+        val kind = vaultKeyringAccountStore?.getAccountKind(userId) ?: return false
+        return vaultUserKeyStore?.hasCachedKeyFor(
+            vaultUserUuid = userId,
+            issuer = kind.issuer,
+        ) == true
+    }
+
+    private fun resolveVaultTimeout(
+        userId: String,
+        timeoutMinutes: Int?,
+    ): VaultTimeout {
+        val timeout = timeoutMinutes.toVaultTimeout()
+        return if (isKeyringAccount(userId) && timeout is VaultTimeout.Never) {
+            VaultTimeout.FifteenMinutes
+        } else {
+            timeout
+        }
     }
 
     /**

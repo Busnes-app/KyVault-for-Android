@@ -42,6 +42,7 @@ import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 @Suppress("LargeClass")
 class ExportVaultViewModelTest : BaseViewModelTest() {
@@ -645,7 +646,7 @@ class ExportVaultViewModelTest : BaseViewModelTest() {
 
                 assertEquals(
                     ExportVaultEvent.NavigateToSelectExportDataLocation(
-                        fileName = "bitwarden_export_20231027120000.json",
+                        fileName = "${KyBrandConfig.exportFilePrefix()}_20231027120000.json",
                     ),
                     awaitItem(),
                 )

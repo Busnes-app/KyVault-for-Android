@@ -45,7 +45,7 @@ data class PendingVaultNativeFlow(
     val idpCodeChallenge: String,
     val vaultCodeVerifier: String,
     val vaultCodeChallenge: String,
-    val expiresAtMs: Long,
+    val expiresAtMonotonicMs: Long,
     val fresh: Boolean = false,
 ) {
     fun wipe() {
@@ -112,7 +112,11 @@ object VaultKeyringProtocol {
         val seed = ByteArray(VaultXWing.SEED_BYTES)
         random.nextBytes(seed)
         val priv = VaultXWing.fromSeed(seed)
-        val keyringPk = encodeBase64UrlNoPad(priv.publicKey.bytes)
+        val keyringPk = try {
+            encodeBase64UrlNoPad(priv.publicKey.bytes)
+        } finally {
+            priv.wipe()
+        }
         require(keyringPk.length == XWING_PK_B64_LEN) { "Unexpected X-Wing public key length: ${keyringPk.length}" }
 
         val stateBytes = ByteArray(32).also { random.nextBytes(it) }
@@ -410,6 +414,8 @@ object VaultKeyringProtocol {
                 "Could not open keyring handoff packet.",
                 e,
             )
+        } finally {
+            priv.wipe()
         }
         if (subkey.size != SUBKEY_BYTES) {
             subkey.fill(0)

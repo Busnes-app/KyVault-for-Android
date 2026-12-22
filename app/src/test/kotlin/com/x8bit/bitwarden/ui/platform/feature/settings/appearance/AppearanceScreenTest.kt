@@ -31,6 +31,7 @@ import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class AppearanceScreenTest : BitwardenComposeTest() {
 
@@ -196,7 +197,11 @@ class AppearanceScreenTest : BitwardenComposeTest() {
     fun `on NavigateToWebsiteIconsHelp should call launchUri`() {
         mutableEventFlow.tryEmit(AppearanceEvent.NavigateToWebsiteIconsHelp)
         verify {
-            intentManager.launchUri("https://bitwarden.com/help/website-icons/".toUri())
+            intentManager.launchUri(
+                KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/website-icons/")
+                    .toUri(),
+            )
         }
     }
 

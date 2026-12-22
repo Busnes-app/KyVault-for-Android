@@ -27,6 +27,7 @@ import com.bitwarden.crypto.HashPurpose
 import com.bitwarden.crypto.Kdf
 import com.bitwarden.crypto.RsaKeyPair
 import com.bitwarden.crypto.TrustDeviceResponse
+import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.datasource.disk.model.ServerConfig
 import com.bitwarden.data.datasource.disk.util.FakeConfigDiskSource
@@ -149,6 +150,7 @@ import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -160,6 +162,8 @@ import io.mockk.runs
 import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonNull
@@ -177,6 +181,8 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import javax.net.ssl.SSLHandshakeException
+import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
+import com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl
 
 @Suppress("LargeClass")
 class AuthRepositoryTest {
@@ -7071,6 +7077,57 @@ class AuthRepositoryTest {
         }
     }
 
+    @Suppress("MaxLineLength")
+    @Test
+    fun `switchAccount with stored account having null environmentUrlData preserves legacy US server and identity host on token refresh`() {
+        val legacyUserId = USER_ID_1
+        val legacyAccount = ACCOUNT_1.copy(
+            settings = ACCOUNT_1.settings.copy(environmentUrlData = null),
+        )
+        fakeAuthDiskSource.userState = UserStateJson(
+            activeUserId = legacyUserId,
+            accounts = mapOf(legacyUserId to legacyAccount),
+        )
+        fakeAuthDiskSource.storeAccountTokens(
+            userId = legacyUserId,
+            accountTokens = AccountTokensJson(
+                accessToken = "oldAccessToken",
+                refreshToken = "legacyRefreshToken",
+                expiresAtSec = 0L,
+            ),
+        )
+        fakeEnvironmentRepository.environment = Environment.SelfHosted(
+            EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+        )
+        val fakeEnvDiskSource = FakeEnvironmentDiskSource()
+        val baseUrlsProvider = BaseUrlsProviderImpl(
+            environmentDiskSource = fakeEnvDiskSource,
+            authDiskSource = fakeAuthDiskSource,
+        )
+
+        var identityUrlDuringRefresh: String? = null
+        every {
+            identityService.refreshTokenSynchronously("legacyRefreshToken")
+        } answers {
+            identityUrlDuringRefresh = baseUrlsProvider.getBaseIdentityUrl()
+            RefreshTokenResponseJson.Success(
+                accessToken = "newAccessToken",
+                expiresIn = 3600,
+                tokenType = "Bearer",
+                refreshToken = "newRefreshToken",
+            ).asSuccess()
+        }
+
+        repository.switchAccount(userId = legacyUserId)
+        fakeEnvDiskSource.preAuthEnvironmentUrlData =
+            fakeEnvironmentRepository.environment.environmentUrlData
+        val refreshResult = repository.refreshAccessTokenSynchronously(userId = legacyUserId)
+
+        assertEquals(Environment.Prod.Us, fakeEnvironmentRepository.environment)
+        assertEquals("newAccessToken".asSuccess(), refreshResult)
+        assertEquals("https://identity.bitwarden.com", identityUrlDuringRefresh)
+    }
+
     @Test
     fun `getIsKnownDevice should return failure when service returns failure`() = runTest {
         val error = Throwable("Fail!")
@@ -7725,6 +7782,752 @@ class AuthRepositoryTest {
                 continueResult,
             )
         }
+
+    @Test
+    fun `password login refuses existing keyring account before mutating state`() =
+        runTest {
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            ).apply {
+                registerOrVerifyAccount(
+                    VaultKeyringAccountStore.KeyringAccountMetadata(
+                        vaultUserUuid = USER_ID_1,
+                        issuer = "https://id.krotri.app",
+                        orgId = "org-1",
+                        kyUserId = "ky-1",
+                        keyVersion = 1,
+                        hasMasterPassword = false,
+                    ),
+                )
+            }
+            val guardedRepo = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = keyringStore,
+            )
+            setupPasswordLoginSuccess()
+
+            val result = guardedRepo.login(
+                email = EMAIL,
+                password = PASSWORD,
+            )
+
+            assertTrue(result is LoginResult.Error)
+            assertNull(fakeAuthDiskSource.userState)
+            assertNull(fakeAuthDiskSource.getAccountTokens(USER_ID_1))
+            coVerify(exactly = 0) {
+                vaultRepository.unlockVault(
+                    accountCryptographicState = any(),
+                    userId = any(),
+                    email = any(),
+                    kdf = any(),
+                    initUserCryptoMethod = any(),
+                    organizationKeys = any(),
+                )
+            }
+        }
+
+    @Test
+    fun `password login fails closed on provenance, corrupt cache, or wipe-pending`() =
+        runTest {
+            val keyringPrefs = FakeSharedPreferences()
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = keyringPrefs,
+                packageName = "org.kysecurity.vault",
+            )
+            val mockUserKeyStore = mockk<VaultUserKeyStore> {
+                every { hasCachedRecordForAccount(USER_ID_1) } returns false
+                every { inspectOwnershipForAccount(USER_ID_1) } returns
+                    VaultUserKeyStore.CacheOwnershipState.NONE
+                every { wipeCorruptOrUnowned() } returns false
+            }
+            val guardedRepo = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+            setupPasswordLoginSuccess()
+
+            // 1. Durable provenance with missing kind record refuses password login.
+            fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, true)
+            assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+            fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, false)
+
+            // 2. Owned cached keyring key without valid kind refuses password login.
+            every { mockUserKeyStore.hasCachedRecordForAccount(USER_ID_1) } returns true
+            every { mockUserKeyStore.inspectOwnershipForAccount(USER_ID_1) } returns
+                VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER
+            assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+            every { mockUserKeyStore.hasCachedRecordForAccount(USER_ID_1) } returns false
+            every { mockUserKeyStore.inspectOwnershipForAccount(USER_ID_1) } returns
+                VaultUserKeyStore.CacheOwnershipState.NONE
+
+            // 3. Legacy has_wrap=true without valid kind refuses password login.
+            keyringPrefs.edit().putBoolean("vault_kr_${USER_ID_1}_has_wrap", true).commit()
+            assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+
+            // 4. Active wipe-pending marker refuses password login until cleanup commits.
+            val failingEditor =
+                mockk<android.content.SharedPreferences.Editor>(relaxed = true) {
+                    every { commit() } returns false
+                }
+            val failingPrefs = mockk<android.content.SharedPreferences>(relaxed = true) {
+                every { edit() } returns failingEditor
+                every { contains("vault_kr_${USER_ID_1}_kind") } returns true
+            }
+            val wipePendingStore = VaultKeyringAccountStore(
+                prefs = failingPrefs,
+                packageName = "org.kysecurity.vault",
+            )
+            assertFalse(wipePendingStore.clearAccount(USER_ID_1))
+            val wipePendingRepo = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = wipePendingStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+            assertTrue(wipePendingRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
+            assertNull(fakeAuthDiskSource.userState)
+            assertNull(fakeAuthDiskSource.getAccountTokens(USER_ID_1))
+        }
+
+    @Test
+    fun `shared account creation mutex serializes concurrent ordinary login and keyring signup`() =
+        runTest {
+            val keyringPrefs = FakeSharedPreferences()
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = keyringPrefs,
+                packageName = "org.kysecurity.vault",
+            )
+            val mockUserKeyStore = mockk<VaultUserKeyStore> {
+                every { hasCachedRecordForAccount(USER_ID_1) } returns false
+                every { inspectOwnershipForAccount(USER_ID_1) } returns
+                    VaultUserKeyStore.CacheOwnershipState.NONE
+                every { wipeCorruptOrUnowned() } returns false
+            }
+            val guardedRepo = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+            setupPasswordLoginSuccess()
+
+            // Order 1: keyring registration holds the shared mutex while ordinary login arrives.
+            val keyringEntered = CompletableDeferred<Unit>()
+            val releaseKeyring = CompletableDeferred<Unit>()
+            val keyringJob = async {
+                keyringStore.withAccountCreationLock {
+                    keyringEntered.complete(Unit)
+                    releaseKeyring.await()
+                    keyringStore.registerOrVerifyAccount(
+                        VaultKeyringAccountStore.KeyringAccountMetadata(
+                            vaultUserUuid = USER_ID_1,
+                            issuer = "https://id.krotri.app",
+                            orgId = "org-1",
+                            kyUserId = "ky-1",
+                            keyVersion = 1,
+                            hasMasterPassword = false,
+                        ),
+                    )
+                    fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, true)
+                }
+            }
+            keyringEntered.await()
+
+            val ordinaryLoginJob = async {
+                guardedRepo.login(EMAIL, PASSWORD)
+            }
+            testScheduler.runCurrent()
+            assertFalse(ordinaryLoginJob.isCompleted)
+
+            releaseKeyring.complete(Unit)
+            keyringJob.await()
+            val ordinaryOutcome = ordinaryLoginJob.await()
+            assertTrue(ordinaryOutcome is LoginResult.Error)
+            assertNull(fakeAuthDiskSource.userState)
+            assertNull(fakeAuthDiskSource.getAccountTokens(USER_ID_1))
+
+            // Order 2: ordinary login writes tokens under the short lock window and pauses in
+            // unlockVault (lock released); keyring registration checks under the lock, sees
+            // ordinary A's in-flight tokens, and refuses immediately without waiting for unlock.
+            keyringStore.clearAccount(USER_ID_1)
+            fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, false)
+            val enteredUnlock = CompletableDeferred<Unit>()
+            val releaseUnlock = CompletableDeferred<Unit>()
+            coEvery {
+                vaultRepository.unlockVault(
+                    accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE_V2,
+                    userId = USER_ID_1,
+                    email = EMAIL,
+                    kdf = ACCOUNT_1.profile.toSdkParams(),
+                    initUserCryptoMethod = InitUserCryptoMethod.MasterPasswordUnlock(
+                        password = PASSWORD,
+                        masterPasswordUnlock = MOCK_MASTER_PASSWORD_UNLOCK,
+                    ),
+                    organizationKeys = null,
+                )
+            } coAnswers {
+                enteredUnlock.complete(Unit)
+                releaseUnlock.await()
+                VaultUnlockResult.Success
+            }
+
+            val winningOrdinaryJob = async {
+                guardedRepo.login(EMAIL, PASSWORD)
+            }
+            enteredUnlock.await()
+
+            val keyringRefused = async {
+                keyringStore.withAccountCreationLock {
+                    val hasUser = fakeAuthDiskSource.userState?.accounts?.containsKey(USER_ID_1)
+                    val hasTokens = fakeAuthDiskSource.getAccountTokens(USER_ID_1)
+                        ?.accessToken
+                        ?.isNotBlank() == true
+                    (hasUser == true || hasTokens) && !keyringStore.isKeyringAccount(USER_ID_1)
+                }
+            }
+            testScheduler.runCurrent()
+            assertTrue(keyringRefused.isCompleted)
+            assertTrue(keyringRefused.await())
+
+            releaseUnlock.complete(Unit)
+            assertEquals(LoginResult.Success, winningOrdinaryJob.await())
+            assertFalse(keyringStore.isKeyringAccount(USER_ID_1))
+            assertEquals(SINGLE_USER_STATE_1, fakeAuthDiskSource.userState)
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `stalled Key Connector login for account A does not block concurrent login for account B`() =
+        runTest {
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            )
+            val mockUserKeyStore = mockk<VaultUserKeyStore>(relaxed = true)
+            every {
+                mockUserKeyStore.inspectOwnershipForAccount(any())
+            } returns VaultUserKeyStore.CacheOwnershipState.NONE
+            val guardedRepo = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+
+            val keyConnectorUrl = "https://keyconnector.example.test"
+            val masterKey = "masterKey"
+            val keyConnectorResponse = GET_TOKEN_RESPONSE_SUCCESS.copy(
+                key = null,
+                privateKey = null,
+                accountKeys = null,
+                userDecryptionOptions = USER_DECRYPTION_OPTIONS.copy(
+                    hasMasterPassword = false,
+                    trustedDeviceUserDecryptionOptions = null,
+                    keyConnectorUserDecryptionOptions = KeyConnectorUserDecryptionOptionsJson(
+                        keyConnectorUrl = keyConnectorUrl,
+                    ),
+                ),
+            )
+            val keyConnectorResult = MigrateNewUserToKeyConnectorResult(
+                privateKey = PRIVATE_KEY,
+                masterKey = masterKey,
+                encryptedUserKey = ENCRYPTED_USER_KEY,
+                accountCryptographicState = WrappedAccountCryptographicState.V1(
+                    privateKey = PRIVATE_KEY,
+                ),
+            )
+            coEvery {
+                identityService.getToken(
+                    email = EMAIL,
+                    authModel = IdentityTokenAuthModel.SingleSignOn(
+                        ssoCode = SSO_CODE,
+                        ssoCodeVerifier = SSO_CODE_VERIFIER,
+                        ssoRedirectUri = SSO_REDIRECT_URI,
+                    ),
+                    uniqueAppId = UNIQUE_APP_ID,
+                    deeplinkScheme = DEEPLINK_SCHEME,
+                )
+            } returns keyConnectorResponse.asSuccess()
+            coEvery { vaultRepository.syncIfNecessary() } just runs
+            every {
+                keyConnectorResponse.toUserState(
+                    previousUserState = null,
+                    environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,
+                    passwordPassesPolicy = true,
+                )
+            } returns SINGLE_USER_STATE_1
+            every {
+                keyConnectorResponse.toUserState(
+                    previousUserState = SINGLE_USER_STATE_2,
+                    environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,
+                    passwordPassesPolicy = true,
+                )
+            } returns SINGLE_USER_STATE_1.copy(
+                accounts = SINGLE_USER_STATE_2.accounts + SINGLE_USER_STATE_1.accounts,
+            )
+
+            // First call prompts domain confirmation; second call enters Key Connector network I/O.
+            assertEquals(
+                LoginResult.ConfirmKeyConnectorDomain(keyConnectorUrl),
+                guardedRepo.login(
+                    email = EMAIL,
+                    ssoCode = SSO_CODE,
+                    ssoCodeVerifier = SSO_CODE_VERIFIER,
+                    ssoRedirectUri = SSO_REDIRECT_URI,
+                    organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                ),
+            )
+
+            val stalledInKeyConnector = CompletableDeferred<Unit>()
+            val releaseKeyConnector = CompletableDeferred<Unit>()
+            coEvery {
+                keyConnectorManager.migrateNewUserToKeyConnector(
+                    userId = USER_ID_1,
+                    accountKeys = null,
+                    url = keyConnectorUrl,
+                    accessToken = ACCESS_TOKEN,
+                    kdfType = PROFILE_1.kdfType!!,
+                    kdfIterations = PROFILE_1.kdfIterations,
+                    kdfMemory = PROFILE_1.kdfMemory,
+                    kdfParallelism = PROFILE_1.kdfParallelism,
+                    organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                )
+            } coAnswers {
+                stalledInKeyConnector.complete(Unit)
+                releaseKeyConnector.await()
+                keyConnectorResult.asSuccess()
+            }
+            coEvery {
+                vaultRepository.unlockVault(
+                    accountCryptographicState = keyConnectorResult.accountCryptographicState,
+                    userId = USER_ID_1,
+                    email = EMAIL,
+                    kdf = ACCOUNT_1.profile.toSdkParams(),
+                    initUserCryptoMethod = InitUserCryptoMethod.KeyConnector(
+                        masterKey = masterKey,
+                        userKey = ENCRYPTED_USER_KEY,
+                    ),
+                    organizationKeys = null,
+                )
+            } returns VaultUnlockResult.Success
+
+            val accountAJob = async {
+                guardedRepo.continueKeyConnectorLogin(
+                    orgIdentifier = ORGANIZATION_IDENTIFIER,
+                    email = EMAIL,
+                )
+            }
+            stalledInKeyConnector.await()
+
+            // While account A is stalled inside Key Connector network work, account B must be
+            // able to acquire the account-creation lock and finish without waiting on A.
+            val accountBJob = async {
+                keyringStore.withAccountCreationLock {
+                    fakeAuthDiskSource.userState = SINGLE_USER_STATE_2
+                    true
+                }
+            }
+            testScheduler.runCurrent()
+            assertTrue(accountBJob.isCompleted)
+            assertTrue(accountBJob.await())
+
+            releaseKeyConnector.complete(Unit)
+            assertEquals(LoginResult.Success, accountAJob.await())
+            assertTrue(fakeAuthDiskSource.userState?.accounts?.containsKey(USER_ID_1) == true)
+            assertTrue(fakeAuthDiskSource.userState?.accounts?.containsKey(USER_ID_2) == true)
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `environment change during stalled Key Connector login preserves account A original server`() =
+        runTest {
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            )
+            val mockUserKeyStore = mockk<VaultUserKeyStore>(relaxed = true)
+            every {
+                mockUserKeyStore.inspectOwnershipForAccount(any())
+            } returns VaultUserKeyStore.CacheOwnershipState.NONE
+            val guardedRepo = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+
+            val keyConnectorUrl = "https://keyconnector.example.test"
+            val masterKey = "masterKey"
+            val keyConnectorResponse = GET_TOKEN_RESPONSE_SUCCESS.copy(
+                key = null,
+                privateKey = null,
+                accountKeys = null,
+                userDecryptionOptions = USER_DECRYPTION_OPTIONS.copy(
+                    hasMasterPassword = false,
+                    trustedDeviceUserDecryptionOptions = null,
+                    keyConnectorUserDecryptionOptions = KeyConnectorUserDecryptionOptionsJson(
+                        keyConnectorUrl = keyConnectorUrl,
+                    ),
+                ),
+            )
+            val keyConnectorResult = MigrateNewUserToKeyConnectorResult(
+                privateKey = PRIVATE_KEY,
+                masterKey = masterKey,
+                encryptedUserKey = ENCRYPTED_USER_KEY,
+                accountCryptographicState = WrappedAccountCryptographicState.V1(
+                    privateKey = PRIVATE_KEY,
+                ),
+            )
+            coEvery {
+                identityService.getToken(
+                    email = EMAIL,
+                    authModel = IdentityTokenAuthModel.SingleSignOn(
+                        ssoCode = SSO_CODE,
+                        ssoCodeVerifier = SSO_CODE_VERIFIER,
+                        ssoRedirectUri = SSO_REDIRECT_URI,
+                    ),
+                    uniqueAppId = UNIQUE_APP_ID,
+                    deeplinkScheme = DEEPLINK_SCHEME,
+                )
+            } returns keyConnectorResponse.asSuccess()
+            coEvery { vaultRepository.syncIfNecessary() } just runs
+            every {
+                keyConnectorResponse.toUserState(
+                    previousUserState = null,
+                    environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,
+                    passwordPassesPolicy = true,
+                )
+            } returns SINGLE_USER_STATE_1
+            every {
+                keyConnectorResponse.toUserState(
+                    previousUserState = SINGLE_USER_STATE_2,
+                    environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,
+                    passwordPassesPolicy = true,
+                )
+            } returns SINGLE_USER_STATE_1.copy(
+                accounts = SINGLE_USER_STATE_2.accounts + SINGLE_USER_STATE_1.accounts,
+            )
+            every {
+                keyConnectorResponse.toUserState(
+                    previousUserState = SINGLE_USER_STATE_2,
+                    environmentUrlData = EnvironmentUrlDataJson.DEFAULT_EU,
+                    passwordPassesPolicy = true,
+                )
+            } returns SINGLE_USER_STATE_1.copy(
+                accounts = SINGLE_USER_STATE_2.accounts + mapOf(
+                    USER_ID_1 to ACCOUNT_1.copy(
+                        settings = AccountJson.Settings(
+                            environmentUrlData = EnvironmentUrlDataJson.DEFAULT_EU,
+                        ),
+                    ),
+                ),
+            )
+
+            assertEquals(
+                LoginResult.ConfirmKeyConnectorDomain(keyConnectorUrl),
+                guardedRepo.login(
+                    email = EMAIL,
+                    ssoCode = SSO_CODE,
+                    ssoCodeVerifier = SSO_CODE_VERIFIER,
+                    ssoRedirectUri = SSO_REDIRECT_URI,
+                    organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                ),
+            )
+
+            val stalledInKeyConnector = CompletableDeferred<Unit>()
+            val releaseKeyConnector = CompletableDeferred<Unit>()
+            coEvery {
+                keyConnectorManager.migrateNewUserToKeyConnector(
+                    userId = USER_ID_1,
+                    accountKeys = null,
+                    url = keyConnectorUrl,
+                    accessToken = ACCESS_TOKEN,
+                    kdfType = PROFILE_1.kdfType!!,
+                    kdfIterations = PROFILE_1.kdfIterations,
+                    kdfMemory = PROFILE_1.kdfMemory,
+                    kdfParallelism = PROFILE_1.kdfParallelism,
+                    organizationIdentifier = ORGANIZATION_IDENTIFIER,
+                )
+            } coAnswers {
+                stalledInKeyConnector.complete(Unit)
+                releaseKeyConnector.await()
+                keyConnectorResult.asSuccess()
+            }
+            coEvery {
+                vaultRepository.unlockVault(
+                    accountCryptographicState = keyConnectorResult.accountCryptographicState,
+                    userId = USER_ID_1,
+                    email = EMAIL,
+                    kdf = ACCOUNT_1.profile.toSdkParams(),
+                    initUserCryptoMethod = InitUserCryptoMethod.KeyConnector(
+                        masterKey = masterKey,
+                        userKey = ENCRYPTED_USER_KEY,
+                    ),
+                    organizationKeys = null,
+                )
+            } returns VaultUnlockResult.Success
+
+            val accountAJob = async {
+                guardedRepo.continueKeyConnectorLogin(
+                    orgIdentifier = ORGANIZATION_IDENTIFIER,
+                    email = EMAIL,
+                )
+            }
+            stalledInKeyConnector.await()
+
+            // Switch the active environment to EU and add account B while A is stalled.
+            fakeEnvironmentRepository.environment = Environment.Prod.Eu
+            keyringStore.withAccountCreationLock {
+                fakeAuthDiskSource.userState = SINGLE_USER_STATE_2
+            }
+
+            releaseKeyConnector.complete(Unit)
+            assertEquals(LoginResult.Success, accountAJob.await())
+            assertEquals(
+                EnvironmentUrlDataJson.DEFAULT_US,
+                fakeAuthDiskSource.userState
+                    ?.accounts
+                    ?.get(USER_ID_1)
+                    ?.settings
+                    ?.environmentUrlData,
+            )
+            assertTrue(fakeAuthDiskSource.userState?.accounts?.containsKey(USER_ID_2) == true)
+            verify(exactly = 0) {
+                keyConnectorResponse.toUserState(
+                    previousUserState = any(),
+                    environmentUrlData = EnvironmentUrlDataJson.DEFAULT_EU,
+                    passwordPassesPolicy = any(),
+                )
+            }
+        }
+
+    @Test
+    fun `unreadable keyring preferences do not block ordinary password login`() = runTest {
+        val throwingPrefs = mockk<android.content.SharedPreferences> {
+            every { contains(any()) } throws RuntimeException("corrupt prefs")
+            every { getString(any(), any()) } throws ClassCastException("wrong type")
+            every { getInt(any(), any()) } throws ClassCastException("wrong type")
+            every { getBoolean(any(), any()) } throws ClassCastException("wrong type")
+        }
+        val keyringStore = VaultKeyringAccountStore(
+            prefs = throwingPrefs,
+            packageName = "org.kysecurity.vault",
+        )
+        val mockUserKeyStore = mockk<VaultUserKeyStore>(relaxed = true)
+        every {
+            mockUserKeyStore.inspectOwnershipForAccount(any())
+        } returns VaultUserKeyStore.CacheOwnershipState.NONE
+        val guardedRepo = AuthRepositoryImpl(
+            clock = FIXED_CLOCK,
+            accountsService = accountsService,
+            devicesService = devicesService,
+            identityService = identityService,
+            organizationService = organizationService,
+            authSdkSource = authSdkSource,
+            vaultSdkSource = vaultSdkSource,
+            haveIBeenPwnedService = haveIBeenPwnedService,
+            authDiskSource = fakeAuthDiskSource,
+            settingsDiskSource = fakeSettingsDiskSource,
+            configDiskSource = configDiskSource,
+            environmentRepository = fakeEnvironmentRepository,
+            settingsRepository = settingsRepository,
+            vaultRepository = vaultRepository,
+            authRequestManager = authRequestManager,
+            biometricsEncryptionManager = mockk(),
+            keyConnectorManager = keyConnectorManager,
+            trustedDeviceManager = trustedDeviceManager,
+            userLogoutManager = userLogoutManager,
+            dispatcherManager = dispatcherManager,
+            pushManager = pushManager,
+            passwordPolicyManager = passwordPolicyManager,
+            logsManager = logsManager,
+            userStateManager = userStateManager,
+            kdfManager = kdfManager,
+            toastManager = toastManager,
+            featureFlagManager = featureFlagManager,
+            organizationManager = organizationManager,
+            onboardingManager = onboardingManager,
+            authStateManager = authStateManager,
+            vaultKeyringAccountStore = keyringStore,
+            vaultUserKeyStore = mockUserKeyStore,
+        )
+        setupPasswordLoginSuccess()
+
+        assertEquals(LoginResult.Success, guardedRepo.login(EMAIL, PASSWORD))
+        assertEquals(SINGLE_USER_STATE_1, fakeAuthDiskSource.userState)
+    }
 
     private fun setupPasswordLoginSuccess() {
         coEvery {

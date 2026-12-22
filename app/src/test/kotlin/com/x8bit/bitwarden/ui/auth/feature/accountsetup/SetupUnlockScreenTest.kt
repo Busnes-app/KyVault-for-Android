@@ -34,6 +34,7 @@ import org.junit.Before
 import org.junit.Test
 import org.robolectric.annotation.Config
 import javax.crypto.Cipher
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 @Suppress("LargeClass")
 class SetupUnlockScreenTest : BitwardenComposeTest() {
@@ -302,10 +303,15 @@ class SetupUnlockScreenTest : BitwardenComposeTest() {
             .onAllNodesWithText(text = "Enter your PIN code")
             .filterToOne(hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault"
+        } else {
+            "Bitwarden"
+        }
         composeTestRule
             .onAllNodesWithText(
                 text = "Your PIN must be at least 4 characters. Your PIN settings will be reset " +
-                    "if you manually log out of the Bitwarden app.",
+                    "if you manually log out of the $brandName app.",
             )
             .filterToOne(hasAnyAncestor(isDialog()))
             .assertIsDisplayed()

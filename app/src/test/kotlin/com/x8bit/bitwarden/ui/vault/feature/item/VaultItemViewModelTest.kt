@@ -82,6 +82,7 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.time.Instant
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 @Suppress("LargeClass")
 class VaultItemViewModelTest : BaseViewModelTest() {
@@ -2081,7 +2082,9 @@ class VaultItemViewModelTest : BaseViewModelTest() {
                 )
                 assertEquals(
                     VaultItemEvent.NavigateToUri(
-                        "https://bitwarden.com/help/integrated-authenticator",
+                        KyBrandConfig.helpUrl(
+                            "https://bitwarden.com/help/integrated-authenticator",
+                        ),
                     ),
                     awaitItem(),
                 )

@@ -28,7 +28,7 @@
     <permission
         android:name="${applicationId}.permission.AUTHENTICATOR_BRIDGE_SERVICE"
         android:knownCerts="@array/known_authenticator_app_certs"
-        android:label="Bitwarden Bridge"
+        android:label="@string/authenticator_bridge_permission_label"
         android:protectionLevel="signature|knownSigner"
         tools:targetApi="s" />
 

@@ -8,6 +8,8 @@ import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.manager.file.FileManager
 import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.baseApiUrl
+import com.bitwarden.data.repository.util.baseIdentityUrl
 import com.bitwarden.ui.platform.base.BaseViewModelTest
 import com.bitwarden.ui.platform.components.snackbar.model.BitwardenSnackbarData
 import com.bitwarden.ui.platform.manager.snackbar.SnackbarRelayManager
@@ -18,6 +20,7 @@ import com.x8bit.bitwarden.data.platform.datasource.disk.model.MutualTlsKeyHost
 import com.x8bit.bitwarden.data.platform.manager.CertificateManager
 import com.x8bit.bitwarden.data.platform.manager.model.ImportPrivateKeyResult
 import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.manager.keychain.model.PrivateKeyAliasSelectionResult
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import io.mockk.coEvery
@@ -122,6 +125,40 @@ class EnvironmentViewModelTest : BaseViewModelTest() {
             assertEquals(EnvironmentEvent.NavigateBack, awaitItem())
         }
     }
+
+    @Test
+    fun `SaveClick with all blank URLs restores default hosted environment in Krotri flavor`() =
+        runTest {
+            fakeEnvironmentRepository.environment = KyBrandConfig.defaultEnvironment()
+            val viewModel = createViewModel()
+
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(EnvironmentAction.SaveClick)
+                assertEquals(EnvironmentEvent.NavigateBack, awaitItem())
+            }
+
+            if (KyBrandConfig.isKrotriBrand) {
+                assertEquals(
+                    KyBrandConfig.defaultEnvironment(),
+                    fakeEnvironmentRepository.environment,
+                )
+                assertEquals(
+                    "${KyBrandConfig.hostedVaultOrigin}/api",
+                    fakeEnvironmentRepository.environment.baseApiUrl,
+                )
+                assertEquals(
+                    "${KyBrandConfig.hostedVaultOrigin}/identity",
+                    fakeEnvironmentRepository.environment.baseIdentityUrl,
+                )
+            } else {
+                assertEquals(
+                    Environment.SelfHosted(
+                        environmentUrlData = EnvironmentUrlDataJson(base = ""),
+                    ),
+                    fakeEnvironmentRepository.environment,
+                )
+            }
+        }
 
     @Test
     fun `SaveClick should show the error dialog when any URLs are invalid`() = runTest {
@@ -810,6 +847,43 @@ class EnvironmentViewModelTest : BaseViewModelTest() {
             viewModel.stateFlow.value,
         )
     }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `SaveClick with all blank URLs and a client certificate should preserve keyUri`() =
+        runTest {
+            val viewModel = createViewModel()
+            viewModel.trySendAction(
+                EnvironmentAction.SystemCertificateSelectionResultReceive(
+                    privateKeyAliasSelectionResult = PrivateKeyAliasSelectionResult.Success(
+                        alias = "mockAlias",
+                    ),
+                ),
+            )
+
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(EnvironmentAction.SaveClick)
+                assertEquals(
+                    EnvironmentEvent.NavigateBack,
+                    awaitItem(),
+                )
+            }
+
+            val expectedBase = if (KyBrandConfig.isKrotriBrand) {
+                KyBrandConfig.hostedVaultOrigin
+            } else {
+                ""
+            }
+            assertEquals(
+                Environment.SelfHosted(
+                    environmentUrlData = EnvironmentUrlDataJson(
+                        base = expectedBase,
+                        keyUri = "cert://KEY_CHAIN/mockAlias",
+                    ),
+                ),
+                fakeEnvironmentRepository.environment,
+            )
+        }
 
     //region Helper methods
 

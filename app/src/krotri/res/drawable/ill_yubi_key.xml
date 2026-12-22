@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: hardware security key -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="124dp"
+    android:height="124dp"
+    android:viewportWidth="124"
+    android:viewportHeight="124">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M62,10 A52,52 0 1,1 61.99,10 Z" />
+
+    <!-- USB connector tip -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M48,20 H76 V42 H48 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M48,20 H76 V42 H48 Z M56,28 V34 M68,28 V34"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.8" />
+
+    <!-- Key housing -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M42,42 H82 A8,8 0 0,1 90,50 V94 A10,10 0 0,1 80,104 H44 A10,10 0 0,1 34,94 V50 A8,8 0 0,1 42,42 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M42,42 H82 A8,8 0 0,1 90,50 V94 A10,10 0 0,1 80,104 H44 A10,10 0 0,1 34,94 V50 A8,8 0 0,1 42,42 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3" />
+
+    <!-- Capacitive touch disc -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M62,56 A15,15 0 1,1 61.99,56 Z" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M62,65 A6,6 0 1,1 61.99,65 Z" />
+
+    <!-- Keyring cutout -->
+    <path
+        android:name="strokeLine"
+        android:pathData="M62,92 A4.5,4.5 0 1,1 61.99,92 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="2.6" />
+</vector>

@@ -4,6 +4,8 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -162,7 +164,7 @@ class VaultUserKeyStoreTest {
             setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
             backend.keys.keys,
         )
-        assertTrue(stagedEnc.cipher != null)
+        assertNotNull(stagedEnc.cipher)
 
         // User cancels BiometricPrompt before commitSave().
         store.cancelSave()
@@ -333,5 +335,291 @@ class VaultUserKeyStoreTest {
         assertEquals(VaultUserKeyStore.PrepareResult.Invalidated, store.prepareUnlock())
         assertFalse(store.hasCachedRecord())
         assertTrue(backend.keys.isEmpty())
+    }
+
+    @Test
+    fun `missing record file cleans orphaned aliases on prepareUnlock and wipeForAccount`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val keyA = ByteArray(64) { (it + 41).toByte() }
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, keyA, scope))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+
+        // Case 1: Delete the bundle file while leaving the Keystore alias behind.
+        assertTrue(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).delete())
+        assertFalse(store.hasCachedRecord())
+
+        // prepareUnlock for the owning account cleans up the orphaned alias.
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.Invalidated,
+            store.prepareUnlock(
+                expectedVaultUserUuid = scope.vaultUserUuid,
+                expectedIssuer = scope.issuer,
+            ),
+        )
+        assertTrue(backend.keys.isEmpty())
+        assertFalse(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).exists())
+
+        // Case 2: Legacy pointer without inline record and missing separate record file.
+        val encReady2 = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady2.cipher, keyA, scope))
+        File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).writeText(
+            """{"alias":"${VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS}",""" +
+                """"vaultUserUuid":"${scope.vaultUserUuid}","issuer":"${scope.issuer}"}""",
+            Charsets.UTF_8,
+        )
+        assertFalse(store.hasCachedRecord())
+
+        assertTrue(store.wipeForAccount(scope.vaultUserUuid, scope.issuer))
+        assertTrue(backend.keys.isEmpty())
+        assertFalse(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).exists())
+    }
+
+    @Test
+    fun `prepareUnlock checks owner before cleaning staging alias or missing record`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val scopeB = scope.copy(userId = "user-B", vaultUserUuid = "vault-uuid-B")
+        val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
+        val keyB = ByteArray(64) { (it + 61).toByte() }
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, keyB, scopeB))
+        // Stage an alternate key (simulating an interrupted re-save for B).
+        assertTrue(store.prepareSave() is VaultUserKeyStore.PrepareResult.Ready)
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+
+        // Account A calling prepareUnlock must stop at owner check without touching B's aliases.
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.DifferentAccount,
+            store.prepareUnlock(
+                expectedVaultUserUuid = scopeA.vaultUserUuid,
+                expectedIssuer = scopeA.issuer,
+            ),
+        )
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+
+        // Even with a legacy pointer naming B and no separate record file, A must not wipe B.
+        File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).writeText(
+            """{"alias":"${VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS}",""" +
+                """"vaultUserUuid":"${scopeB.vaultUserUuid}","issuer":"${scopeB.issuer}"}""",
+            Charsets.UTF_8,
+        )
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.DifferentAccount,
+            store.prepareUnlock(
+                expectedVaultUserUuid = scopeA.vaultUserUuid,
+                expectedIssuer = scopeA.issuer,
+            ),
+        )
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+    }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `commitSave writes single atomic bundle and crash before rename never leaves CORRUPT_OR_UNOWNED`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val key1 = ByteArray(64) { (it + 11).toByte() }
+        val key2 = ByteArray(64) { (it + 22).toByte() }
+
+        // 1. Crash before rename on initial commitSave -> NONE, never CORRUPT_OR_UNOWNED.
+        val firstEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        store.atomicWriteOverrideForTest = { target, bytes ->
+            File(tempDir, "${target.name}.tmp").writeBytes(bytes)
+            throw java.security.GeneralSecurityException("simulated crash before rename")
+        }
+        assertFalse(store.commitSave(firstEnc.cipher, key1, scope))
+        assertFalse(File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).exists())
+        assertFalse(File(tempDir, VaultUserKeyStore.ALT_RECORD_FILENAME).exists())
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.NONE,
+            store.inspectOwnershipForAccount("ordinary-user"),
+        )
+
+        // 2. Normal commitSave writes ONLY the single bundle file (no separate record files).
+        store.atomicWriteOverrideForTest = null
+        val secondEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(secondEnc.cipher, key1, scope))
+        assertTrue(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).isFile)
+        assertFalse(File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).exists())
+        assertFalse(File(tempDir, VaultUserKeyStore.ALT_RECORD_FILENAME).exists())
+
+        // 3. Crash before rename during re-save keeps prior valid cache, never CORRUPT_OR_UNOWNED.
+        val reSaveEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        store.atomicWriteOverrideForTest = { target, bytes ->
+            File(tempDir, "${target.name}.tmp").writeBytes(bytes)
+            throw java.security.GeneralSecurityException("simulated crash before rename")
+        }
+        assertFalse(store.commitSave(reSaveEnc.cipher, key2, scope.copy(keyVersion = 2)))
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER,
+            store.inspectOwnershipForAccount(scope.vaultUserUuid),
+        )
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.OWNED_BY_OTHER,
+            store.inspectOwnershipForAccount("ordinary-user"),
+        )
+        val decReady = store.prepareUnlock(
+            expectedVaultUserUuid = scope.vaultUserUuid,
+            expectedIssuer = scope.issuer,
+        ) as VaultUserKeyStore.PrepareResult.Ready
+        val unlocked = store.finishUnlock(decReady.cipher, scope)
+            as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(key1, unlocked.userKey)
+    }
+
+    @Test
+    fun `hasCachedKeyFor and verifiedKey bind owner, track changesFlow, and wipe key bytes`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val userKey = ByteArray(64) { (it + 19).toByte() }
+        val initialGen = store.changesFlow.value
+
+        assertFalse(store.hasCachedKeyFor(scope.vaultUserUuid, scope.issuer))
+        assertFalse(store.hasCachedRecordForAccount(scope.vaultUserUuid))
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, userKey, scope))
+        assertTrue(store.changesFlow.value > initialGen)
+
+        assertTrue(store.hasCachedKeyFor(scope.vaultUserUuid, scope.issuer))
+        assertTrue(store.hasCachedRecordForAccount(scope.vaultUserUuid))
+        assertFalse(store.hasCachedKeyFor("other-uuid", scope.issuer))
+        assertFalse(store.hasCachedKeyFor(scope.vaultUserUuid, "https://other.issuer"))
+
+        val decReady = store.prepareUnlock(
+            expectedVaultUserUuid = scope.vaultUserUuid,
+            expectedIssuer = scope.issuer,
+        ) as VaultUserKeyStore.PrepareResult.Ready
+        val success = store.finishUnlock(decReady.cipher, scope)
+            as VaultUserKeyStore.DecryptResult.Success
+        assertEquals(scope.vaultUserUuid, success.verifiedKey.vaultUserUuid)
+        assertEquals(scope.issuer, success.verifiedKey.issuer)
+        assertArrayEquals(userKey, success.verifiedKey.copyRawKeyBytes())
+        success.verifiedKey.wipe()
+        assertThrows(IllegalStateException::class.java) {
+            success.verifiedKey.copyRawKeyBytes()
+        }
+
+        // Deleting Keystore alias makes hasCachedKeyFor return false even if record file remains.
+        backend.keys.clear()
+        assertFalse(store.hasCachedKeyFor(scope.vaultUserUuid, scope.issuer))
+    }
+
+    @Test
+    fun `inspectOwnershipForAccount distinguishes none, owned, other, and corrupt states`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val userKey = ByteArray(64) { (it + 5).toByte() }
+        val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
+
+        // 1. Empty directory -> NONE.
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.NONE,
+            store.inspectOwnershipForAccount(scopeA.vaultUserUuid),
+        )
+        assertFalse(store.hasCachedRecordForAccount(scopeA.vaultUserUuid))
+
+        // 2. Valid cache for A -> OWNED_BY_USER for A, OWNED_BY_OTHER for B (no interference).
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, userKey, scopeA))
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER,
+            store.inspectOwnershipForAccount(scopeA.vaultUserUuid),
+        )
+        assertTrue(store.hasCachedRecordForAccount(scopeA.vaultUserUuid))
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.OWNED_BY_OTHER,
+            store.inspectOwnershipForAccount("vault-uuid-B"),
+        )
+        assertFalse(store.hasCachedRecordForAccount("vault-uuid-B"))
+        // wipeCorruptOrUnowned must never delete a valid cache owned by A.
+        assertFalse(store.wipeCorruptOrUnowned())
+        assertTrue(store.hasCachedKeyFor(scopeA.vaultUserUuid, scopeA.issuer))
+
+        // 3. Missing pointer with legacy record blob on disk -> CORRUPT_OR_UNOWNED.
+        val pointerFile = File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME)
+        assertTrue(pointerFile.delete())
+        File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).writeBytes(ByteArray(93) { 0x22 })
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
+            store.inspectOwnershipForAccount("vault-uuid-B"),
+        )
+        assertFalse(store.hasCachedRecordForAccount("vault-uuid-B"))
+        assertTrue(store.wipeCorruptOrUnowned())
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.NONE,
+            store.inspectOwnershipForAccount("vault-uuid-B"),
+        )
+
+        // 4. Malformed pointer JSON -> CORRUPT_OR_UNOWNED.
+        pointerFile.writeText("""{"alias":"bad"}""", Charsets.UTF_8)
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
+            store.inspectOwnershipForAccount(scopeA.vaultUserUuid),
+        )
+        assertTrue(store.wipeCorruptOrUnowned())
+        assertFalse(pointerFile.exists())
+
+        // 5. Legacy unowned pointer (plain alias string) -> CORRUPT_OR_UNOWNED.
+        pointerFile.writeText(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, Charsets.UTF_8)
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
+            store.inspectOwnershipForAccount(scopeA.vaultUserUuid),
+        )
+        assertTrue(store.wipeCorruptOrUnowned())
+        assertFalse(pointerFile.exists())
+    }
+
+    @Test
+    fun `commitSave preserves existing cache and cleans staging alias on IOException failures`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val firstKey = ByteArray(64) { (it + 15).toByte() }
+        val secondKey = ByteArray(64) { (it + 45).toByte() }
+
+        val firstEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(firstEnc.cipher, firstKey, scope))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+
+        // 1. Atomic move failure -> returns false, old key & alias intact, staging deleted.
+        val moveFailEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        store.atomicWriteOverrideForTest = { _, _ ->
+            throw java.io.IOException("simulated atomic move failure")
+        }
+        assertFalse(store.commitSave(moveFailEnc.cipher, secondKey, scope.copy(keyVersion = 2)))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+        val dec1 = store.prepareUnlock(
+            expectedVaultUserUuid = scope.vaultUserUuid,
+            expectedIssuer = scope.issuer,
+        ) as VaultUserKeyStore.PrepareResult.Ready
+        val res1 = store.finishUnlock(dec1.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(firstKey, res1.userKey)
+
+        // 2. Full-disk write failure (IOException) -> returns false, no throw, old cache intact.
+        val diskFullEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        store.atomicWriteOverrideForTest = { _, _ ->
+            throw java.io.IOException("No space left on device")
+        }
+        assertFalse(store.commitSave(diskFullEnc.cipher, secondKey, scope.copy(keyVersion = 3)))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+        val dec2 = store.prepareUnlock(
+            expectedVaultUserUuid = scope.vaultUserUuid,
+            expectedIssuer = scope.issuer,
+        ) as VaultUserKeyStore.PrepareResult.Ready
+        val res2 = store.finishUnlock(dec2.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(firstKey, res2.userKey)
     }
 }

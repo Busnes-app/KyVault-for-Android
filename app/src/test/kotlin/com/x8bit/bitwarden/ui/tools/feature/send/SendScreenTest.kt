@@ -48,6 +48,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 @Suppress("LargeClass")
 class SendScreenTest : BitwardenComposeTest() {
@@ -151,7 +152,11 @@ class SendScreenTest : BitwardenComposeTest() {
     fun `on NavigateToAboutSend should call launchUri on intentManager`() {
         mutableEventFlow.tryEmit(SendEvent.NavigateToAboutSend)
         verify {
-            intentManager.launchUri("https://bitwarden.com/products/send".toUri())
+            intentManager.launchUri(
+                KyBrandConfig
+                    .helpUrl("https://bitwarden.com/products/send")
+                    .toUri(),
+            )
         }
     }
 

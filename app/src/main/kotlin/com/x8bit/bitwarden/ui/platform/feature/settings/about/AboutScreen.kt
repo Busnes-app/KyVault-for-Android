@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -48,6 +49,8 @@ import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.bitwarden.ui.util.Text
 import com.bitwarden.ui.util.asText
+import com.x8bit.bitwarden.R
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 /**
  * Displays the about screen.
@@ -71,19 +74,31 @@ fun AboutScreen(
             AboutEvent.NavigateToRecordedLogs -> onNavigateToRecordedLogs()
 
             AboutEvent.NavigateToFlightRecorderHelp -> {
-                intentManager.launchUri("https://bitwarden.com/help/flight-recorder".toUri())
+                intentManager.launchUri(
+                    KyBrandConfig.helpUrl("https://bitwarden.com/help/flight-recorder").toUri(),
+                )
             }
 
             AboutEvent.NavigateToHelpCenter -> {
-                intentManager.launchUri("https://bitwarden.com/help".toUri())
+                intentManager.launchUri(
+                    KyBrandConfig.helpUrl("https://bitwarden.com/help").toUri(),
+                )
             }
 
             AboutEvent.NavigateToPrivacyPolicy -> {
-                intentManager.launchUri("https://bitwarden.com/privacy".toUri())
+                intentManager.launchUri(
+                    KyBrandConfig.privacyPolicyUrl("https://bitwarden.com/privacy").toUri(),
+                )
             }
 
             AboutEvent.NavigateToLearnAboutOrganizations -> {
-                intentManager.launchUri("https://bitwarden.com/help/about-organizations".toUri())
+                intentManager.launchUri(
+                    KyBrandConfig.helpUrl("https://bitwarden.com/help/about-organizations").toUri(),
+                )
+            }
+
+            AboutEvent.NavigateToSourceCode -> {
+                intentManager.launchUri(KyBrandConfig.SOURCE_CODE_URL.toUri())
             }
         }
     }
@@ -111,6 +126,9 @@ fun AboutScreen(
             onLearnAboutOrgsClick = {
                 viewModel.trySendAction(AboutAction.LearnAboutOrganizationsClick)
             },
+            onSourceCodeClick = {
+                viewModel.trySendAction(AboutAction.SourceCodeClick)
+            },
             onSubmitCrashLogsCheckedChange = {
                 viewModel.trySendAction(AboutAction.SubmitCrashLogsClick(it))
             },
@@ -136,6 +154,7 @@ private fun AboutScreenContent(
     onHelpCenterClick: () -> Unit,
     onPrivacyPolicyClick: () -> Unit,
     onLearnAboutOrgsClick: () -> Unit,
+    onSourceCodeClick: () -> Unit,
     onSubmitCrashLogsCheckedChange: (Boolean) -> Unit,
     onFlightRecorderCheckedChange: (Boolean) -> Unit,
     onFlightRecorderTooltipClick: () -> Unit,
@@ -206,7 +225,10 @@ private fun AboutScreenContent(
         BitwardenExternalLinkRow(
             text = stringResource(id = BitwardenString.learn_org),
             onConfirmClick = onLearnAboutOrgsClick,
-            dialogTitle = stringResource(id = BitwardenString.continue_to_x, "bitwarden.com"),
+            dialogTitle = stringResource(
+                id = BitwardenString.continue_to_x,
+                KyBrandConfig.externalSiteDomainLabel(),
+            ),
             dialogMessage = stringResource(
                 id = BitwardenString.learn_about_organizations_description_long,
             ),
@@ -217,6 +239,20 @@ private fun AboutScreenContent(
                 .fillMaxWidth()
                 .testTag(tag = "LearnAboutOrganizationsRow"),
         )
+        if (KyBrandConfig.isKrotriBrand) {
+            BitwardenExternalLinkRow(
+                text = stringResource(id = R.string.open_source_licenses_and_source_code),
+                onConfirmClick = onSourceCodeClick,
+                dialogTitle = stringResource(id = R.string.open_source_licenses),
+                dialogMessage = stringResource(id = R.string.open_source_licenses_description_long),
+                withDivider = false,
+                cardStyle = CardStyle.Middle(),
+                modifier = Modifier
+                    .standardHorizontalMargin()
+                    .fillMaxWidth()
+                    .testTag(tag = "OpenSourceLicensesRow"),
+            )
+        }
         CopyRow(
             text = state.version,
             onClick = onVersionClick,
@@ -232,12 +268,26 @@ private fun AboutScreenContent(
                 .fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                modifier = Modifier.padding(end = 16.dp),
-                text = state.copyrightInfo.invoke(),
-                style = BitwardenTheme.typography.bodySmall,
-                color = BitwardenTheme.colorScheme.text.primary,
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                if (KyBrandConfig.isKrotriBrand) {
+                    Text(
+                        text = KyBrandConfig.KROTRI_OPERATOR_LINE,
+                        textAlign = TextAlign.Center,
+                        style = BitwardenTheme.typography.labelMedium,
+                        color = BitwardenTheme.colorScheme.text.secondary,
+                    )
+                    Spacer(modifier = Modifier.height(height = 6.dp))
+                }
+                Text(
+                    text = state.copyrightInfo.invoke(),
+                    textAlign = TextAlign.Center,
+                    style = BitwardenTheme.typography.bodySmall,
+                    color = BitwardenTheme.colorScheme.text.primary,
+                )
+            }
         }
         Spacer(modifier = Modifier.height(height = 16.dp))
         Spacer(modifier = Modifier.navigationBarsPadding())
@@ -343,6 +393,7 @@ private fun AboutScreenContent_preview() {
             onHelpCenterClick = {},
             onPrivacyPolicyClick = {},
             onLearnAboutOrgsClick = {},
+            onSourceCodeClick = {},
             onSubmitCrashLogsCheckedChange = { },
             onFlightRecorderCheckedChange = { },
             onFlightRecorderTooltipClick = {},

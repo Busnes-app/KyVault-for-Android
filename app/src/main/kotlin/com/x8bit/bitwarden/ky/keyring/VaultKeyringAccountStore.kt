@@ -6,24 +6,51 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.channels.FileChannel
+import java.nio.charset.StandardCharsets
+import java.nio.file.StandardOpenOption
+import java.util.Base64
 
 /**
- * Non-secret per-account keyring metadata store (`2026-12-10-vault-keyring-unlock-design.md` §7.4–§7.5).
+ * Non-secret per-account keyring store (`2026-12-10-vault-keyring-unlock-design.md` §7.4–§7.5).
+ *
+ * Stores two separate records per account:
+ * - An immutable account kind & identity scope (`vaultUserUuid`, `issuer`, `orgId`, `kyUserId`)
+ *   persisted via synchronous `SharedPreferences.Editor.commit()`. Once written, re-registering
+ *   the same `vaultUserUuid` with a different identity is refused.
+ * - A separate mutable, monotonic `keyVersion` that only advances forward and rejects downgrades.
  *
  * Security invariant (Spec §7.9 Test A5): NEVER stores any subkey, seed, `#kh=`, or user key.
- * Holds only public scope coordinates (`issuer`, `orgId`, `kyUserId`, `keyVersion`) needed to
- * bind AAD on [VaultUserKeyStore] and to enforce Spec Test A7 (hiding App PIN and *Never* timeout)
- * and §7.3 (skipping *Set master password*).
  */
+@Suppress("TooManyFunctions")
 class VaultKeyringAccountStore(
     private val prefs: SharedPreferences,
     private val packageName: String,
+    private val pendingWipeDir: File? = null,
 ) {
     constructor(context: Context) : this(
         prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
         packageName = context.packageName,
+        pendingWipeDir = File(context.filesDir, PENDING_WIPE_DIR_NAME),
     )
 
+    /**
+     * Immutable account kind and identity scope for a keyring account.
+     */
+    data class KeyringAccountIdentity(
+        val vaultUserUuid: String,
+        val issuer: String,
+        val orgId: String,
+        val kyUserId: String,
+    )
+
+    /**
+     * Combined public coordinates and current [keyVersion] for a keyring account.
+     */
     data class KeyringAccountMetadata(
         val vaultUserUuid: String,
         val issuer: String,
@@ -32,6 +59,19 @@ class VaultKeyringAccountStore(
         val keyVersion: Int,
         val hasMasterPassword: Boolean,
     ) {
+        /**
+         * Returns the immutable identity scope portion of this metadata.
+         */
+        fun toIdentity(): KeyringAccountIdentity = KeyringAccountIdentity(
+            vaultUserUuid = vaultUserUuid,
+            issuer = issuer,
+            orgId = orgId,
+            kyUserId = kyUserId,
+        )
+
+        /**
+         * Builds the canonical AAD scope for [VaultUserKeyStore].
+         */
         fun toRecordScope(packageName: String): VaultUserKeyRecordFormat.Scope =
             VaultUserKeyRecordFormat.Scope(
                 packageName = packageName,
@@ -43,66 +83,574 @@ class VaultKeyringAccountStore(
             )
     }
 
+    private val stateLock = Any()
+    private val accountCreationMutex = Mutex()
+    private val inProgressRegistrations = mutableSetOf<String>()
+    private val pendingWipeUserIds = mutableSetOf<String>()
+    private var pendingWipeAll = false
     private val _changesFlow = MutableStateFlow(0L)
 
     /** Monotonic revision emitted whenever keyring account metadata is saved or cleared. */
     val changesFlow: StateFlow<Long> = _changesFlow.asStateFlow()
 
-    fun hasKeyringWrap(vaultUserUuid: String): Boolean =
-        prefs.getBoolean(key(vaultUserUuid, "has_wrap"), false)
+    init {
+        loadPendingWipeMarkersLocked()
+    }
 
-    fun getMetadata(vaultUserUuid: String): KeyringAccountMetadata? {
-        if (!hasKeyringWrap(vaultUserUuid)) return null
-        val issuer = prefs.getString(key(vaultUserUuid, "issuer"), null) ?: return null
-        val orgId = prefs.getString(key(vaultUserUuid, "org_id"), null) ?: return null
-        val kyUserId = prefs.getString(key(vaultUserUuid, "ky_user_id"), null) ?: return null
-        val keyVersion = prefs.getInt(key(vaultUserUuid, "key_version"), 0)
-        if (keyVersion < 1) return null
-        return KeyringAccountMetadata(
+    /**
+     * Single canonical predicate answering whether [vaultUserUuid] is a keyring account.
+     *
+     * Fails closed: if a truncated/corrupted keyring record or an unfinished wipe marker exists
+     * for [vaultUserUuid], returns `true` so callers never fall back to ordinary password, PIN,
+     * auto-unlock, or legacy biometric paths.
+     */
+    fun isKeyringAccount(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        isWipePendingLocked(vaultUserUuid) ||
+            getAccountKindLocked(vaultUserUuid) != null ||
+            isKeyringRecordCorruptedLocked(vaultUserUuid)
+    }
+
+    /**
+     * Compatibility alias delegating to [isKeyringAccount].
+     */
+    fun hasKeyringWrap(vaultUserUuid: String): Boolean = isKeyringAccount(vaultUserUuid)
+
+    /**
+     * Returns `true` when [vaultUserUuid] has a complete, valid immutable kind record and no
+     * unfinished wipe marker.
+     */
+    fun hasValidKindRecord(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        !isWipePendingLocked(vaultUserUuid) && getAccountKindLocked(vaultUserUuid) != null
+    }
+
+    /**
+     * Returns `true` when partial, legacy, or malformed keyring metadata keys exist for
+     * [vaultUserUuid] without a complete, valid kind record.
+     */
+    fun isKeyringRecordCorrupted(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        isKeyringRecordCorruptedLocked(vaultUserUuid)
+    }
+
+    /**
+     * Returns `true` when a previous [clearAccount] or [clearAll] failed to commit for
+     * [vaultUserUuid] and cleanup is still pending.
+     */
+    fun isWipePending(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        isWipePendingLocked(vaultUserUuid)
+    }
+
+    /**
+     * Returns `true` when any account wipe or full wipe is pending retry.
+     */
+    fun hasPendingWipes(): Boolean = synchronized(stateLock) {
+        pendingWipeAll || pendingWipeUserIds.isNotEmpty()
+    }
+
+    /**
+     * Returns the immutable identity scope for [vaultUserUuid], or `null` if absent, corrupted,
+     * or pending wipe.
+     */
+    fun getAccountKind(vaultUserUuid: String): KeyringAccountIdentity? = synchronized(stateLock) {
+        if (isWipePendingLocked(vaultUserUuid)) return@synchronized null
+        getAccountKindLocked(vaultUserUuid)
+    }
+
+    /**
+     * Returns full public coordinates and current `keyVersion` for [vaultUserUuid], or `null` if
+     * absent, incomplete, or pending wipe.
+     */
+    fun getMetadata(vaultUserUuid: String): KeyringAccountMetadata? = synchronized(stateLock) {
+        if (isWipePendingLocked(vaultUserUuid)) return@synchronized null
+        getMetadataLocked(vaultUserUuid)
+    }
+
+    /**
+     * Returns the AAD scope for [VaultUserKeyStore], or `null` if metadata is absent/incomplete.
+     */
+    fun getRecordScope(vaultUserUuid: String): VaultUserKeyRecordFormat.Scope? =
+        getMetadata(vaultUserUuid)?.toRecordScope(packageName)
+
+    /**
+     * Registers a new keyring account's immutable kind record or verifies an existing account's
+     * immutable identity and advances its mutable monotonic `keyVersion`.
+     *
+     * Uses synchronous `SharedPreferences.Editor.commit()` and throws [VaultKeyringException] if
+     * persistence returns `false`, if identity does not match an existing record, if a wipe is
+     * pending, or if `keyVersion` would downgrade.
+     */
+    @Suppress("ThrowsCount")
+    fun registerOrVerifyAccount(metadata: KeyringAccountMetadata) {
+        validateMetadataInput(metadata)
+        synchronized(stateLock) {
+            val userId = metadata.vaultUserUuid
+            if (isWipePendingLocked(userId)) {
+                throw VaultKeyringException(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    "Previous keyring account wipe is still pending.",
+                )
+            }
+            if (isKeyringRecordCorruptedLocked(userId)) {
+                throw VaultKeyringException(
+                    VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                    "Corrupted keyring account record for account.",
+                )
+            }
+            val existingKind = getAccountKindLocked(userId)
+            if (existingKind == null) {
+                persistNewKindAndVersionLocked(metadata)
+            } else {
+                verifyIdentityAndAdvanceVersionLocked(existingKind, metadata)
+            }
+            _changesFlow.update { it + 1L }
+        }
+    }
+
+    /**
+     * Alias for [registerOrVerifyAccount] preserving caller ergonomics.
+     */
+    fun saveMetadata(metadata: KeyringAccountMetadata) {
+        registerOrVerifyAccount(metadata)
+    }
+
+    /**
+     * Advances the mutable `keyVersion` for an existing keyring account. Rejects downgrades and
+     * fails if synchronous `commit()` returns `false`.
+     */
+    @Suppress("ThrowsCount")
+    fun updateKeyVersion(vaultUserUuid: String, newKeyVersion: Int) {
+        if (newKeyVersion < 1) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.DOWNGRADE_REFUSED,
+                "Keyring keyVersion must be at least 1.",
+            )
+        }
+        synchronized(stateLock) {
+            if (isWipePendingLocked(vaultUserUuid)) {
+                throw VaultKeyringException(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    "Cannot update keyVersion while account wipe is pending.",
+                )
+            }
+            val existingKind = getAccountKindLocked(vaultUserUuid)
+                ?: throw VaultKeyringException(
+                    VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                    "Cannot update keyVersion without a valid keyring account record.",
+                )
+            val currentVersion = prefs.getInt(key(existingKind.vaultUserUuid, FIELD_KEY_VERSION), 0)
+            if (newKeyVersion < currentVersion) {
+                throw VaultKeyringException(
+                    VaultKeyringErrorCode.DOWNGRADE_REFUSED,
+                    "Refusing keyring keyVersion downgrade from $currentVersion to $newKeyVersion.",
+                )
+            }
+            if (newKeyVersion == currentVersion) return
+            val committed = prefs.edit()
+                .putInt(key(vaultUserUuid, FIELD_KEY_VERSION), newKeyVersion)
+                .commit()
+            if (!committed) {
+                throw VaultKeyringException(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    "Failed to persist keyring keyVersion.",
+                )
+            }
+            _changesFlow.update { it + 1L }
+        }
+    }
+
+    /**
+     * Serializes account creation across both ordinary sign-in and keyring registration so
+     * concurrent logins for the same account cannot interleave state writes.
+     */
+    suspend fun <T> withAccountCreationLock(block: suspend () -> T): T =
+        accountCreationMutex.withLock { block() }
+
+    /**
+     * Marks [vaultUserUuid] as having an account registration in progress while [block] executes
+     * so concurrent startup orphan reconciliation will not delete its newly written kind record.
+     */
+    fun <T> withAccountRegistrationLock(vaultUserUuid: String, block: () -> T): T {
+        synchronized(stateLock) {
+            inProgressRegistrations.add(vaultUserUuid)
+        }
+        return try {
+            block()
+        } finally {
+            synchronized(stateLock) {
+                inProgressRegistrations.remove(vaultUserUuid)
+            }
+        }
+    }
+
+    /**
+     * Retries any wipe-pending markers from earlier failed [clearAccount] or [clearAll] commits.
+     *
+     * Deletes each durable wipe-pending marker ONLY after `commit()` succeeds.
+     * Returns `true` when no pending wipes remain.
+     */
+    @Suppress("ReturnCount")
+    fun processPendingWipes(
+        onUserWiped: ((vaultUserUuid: String) -> Unit)? = null,
+        onAllWiped: (() -> Unit)? = null,
+    ): Boolean = synchronized(stateLock) {
+        var changed = false
+        if (pendingWipeAll) {
+            val storedIds = listStoredAccountIdsLocked()
+            onAllWiped?.invoke()
+            for (userId in storedIds) {
+                onUserWiped?.invoke(userId)
+            }
+            if (!prefs.edit().clear().commit()) {
+                return@synchronized false
+            }
+            clearAllWipeMarkersLocked()
+            changed = true
+        }
+        for (userId in pendingWipeUserIds.toList()) {
+            onUserWiped?.invoke(userId)
+            val editor = prefs.edit()
+            removeAllKeysForUser(editor, userId)
+            if (editor.commit()) {
+                clearUserWipeMarkerLocked(userId)
+                changed = true
+            }
+        }
+        if (changed) {
+            _changesFlow.update { it + 1L }
+        }
+        !pendingWipeAll && pendingWipeUserIds.isEmpty()
+    }
+
+    /**
+     * Retries pending wipes and removes any stored keyring kind records whose `vaultUserUuid` is
+     * not present in [activeAccountIds] and not currently inside [withAccountRegistrationLock].
+     *
+     * Returns the set of orphaned account IDs that were removed.
+     */
+    fun reconcileOrphanedAccounts(
+        activeAccountIds: Set<String>,
+        onUserWiped: ((vaultUserUuid: String) -> Unit)? = null,
+        onAllWiped: (() -> Unit)? = null,
+    ): Set<String> = synchronized(stateLock) {
+        processPendingWipes(onUserWiped = onUserWiped, onAllWiped = onAllWiped)
+        val orphans = listStoredAccountIdsLocked()
+            .filter {
+                it !in activeAccountIds &&
+                    it !in inProgressRegistrations &&
+                    !isWipePendingLocked(it)
+            }
+            .toSet()
+        if (orphans.isEmpty()) return@synchronized emptySet()
+        val editor = prefs.edit()
+        for (orphanId in orphans) {
+            removeAllKeysForUser(editor, orphanId)
+        }
+        if (!editor.commit()) {
+            return@synchronized emptySet()
+        }
+        _changesFlow.update { it + 1L }
+        orphans
+    }
+
+    /**
+     * Clears all keyring account keys for [vaultUserUuid] via synchronous `commit()`.
+     *
+     * Returns `true` if `commit()` succeeded. When `commit()` returns `false`, persists a durable
+     * wipe-pending marker so callers fail closed until a subsequent retry succeeds, and returns
+     * `false` without emitting a cleared change event.
+     */
+    fun clearAccount(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        if (!hasAnyKeyForUserLocked(vaultUserUuid) && !isWipePendingLocked(vaultUserUuid)) {
+            return@synchronized true
+        }
+        val editor = prefs.edit()
+        removeAllKeysForUser(editor, vaultUserUuid)
+        val committed = editor.commit()
+        if (committed) {
+            clearUserWipeMarkerLocked(vaultUserUuid)
+            _changesFlow.update { it + 1L }
+            true
+        } else {
+            markUserWipePendingLocked(vaultUserUuid)
+            false
+        }
+    }
+
+    /**
+     * Clears all stored keyring records via synchronous `commit()`.
+     *
+     * Returns `true` if `commit()` succeeded. When `commit()` returns `false`, persists a durable
+     * wipe-all pending marker so callers fail closed until a subsequent retry succeeds, and
+     * returns `false` without emitting a cleared change event.
+     */
+    fun clearAll(): Boolean = synchronized(stateLock) {
+        val committed = prefs.edit().clear().commit()
+        if (committed) {
+            clearAllWipeMarkersLocked()
+            _changesFlow.update { it + 1L }
+            true
+        } else {
+            markAllWipePendingLocked()
+            false
+        }
+    }
+
+    private fun validateMetadataInput(metadata: KeyringAccountMetadata) {
+        val hasBlankIdentity = metadata.vaultUserUuid.isBlank() ||
+            metadata.issuer.isBlank() ||
+            metadata.orgId.isBlank()
+        if (hasBlankIdentity || metadata.kyUserId.isBlank() || metadata.keyVersion < 1) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                "Invalid keyring account metadata.",
+            )
+        }
+    }
+
+    private fun persistNewKindAndVersionLocked(metadata: KeyringAccountMetadata) {
+        val userId = metadata.vaultUserUuid
+        val kindCommitted = prefs.edit()
+            .putString(key(userId, FIELD_KIND), KIND_KEYRING_V1)
+            .putString(key(userId, FIELD_ISSUER), metadata.issuer)
+            .putString(key(userId, FIELD_ORG_ID), metadata.orgId)
+            .putString(key(userId, FIELD_KY_USER_ID), metadata.kyUserId)
+            .putBoolean(key(userId, FIELD_HAS_MP), metadata.hasMasterPassword)
+            .remove(key(userId, LEGACY_FIELD_HAS_WRAP))
+            .commit()
+        if (!kindCommitted) {
+            val rollback = prefs.edit()
+            removeAllKeysForUser(rollback, userId)
+            rollback.commit()
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.UNAVAILABLE,
+                "Failed to persist keyring account kind record.",
+            )
+        }
+        val versionCommitted = prefs.edit()
+            .putInt(key(userId, FIELD_KEY_VERSION), metadata.keyVersion)
+            .commit()
+        if (!versionCommitted) {
+            val rollback = prefs.edit()
+            removeAllKeysForUser(rollback, userId)
+            rollback.commit()
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.UNAVAILABLE,
+                "Failed to persist keyring keyVersion record.",
+            )
+        }
+    }
+
+    @Suppress("ThrowsCount")
+    private fun verifyIdentityAndAdvanceVersionLocked(
+        existingKind: KeyringAccountIdentity,
+        metadata: KeyringAccountMetadata,
+    ) {
+        val userId = metadata.vaultUserUuid
+        if (existingKind != metadata.toIdentity()) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.ACCOUNT_IDENTITY_MISMATCH,
+                "Existing keyring account identity does not match.",
+            )
+        }
+        val existingVersion = prefs.getInt(key(userId, FIELD_KEY_VERSION), 0)
+        if (metadata.keyVersion < existingVersion) {
+            val message = "Refusing keyring keyVersion downgrade from " +
+                "$existingVersion to ${metadata.keyVersion}."
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.DOWNGRADE_REFUSED,
+                message,
+            )
+        }
+        val existingHasMp = prefs.getBoolean(key(userId, FIELD_HAS_MP), false)
+        if (metadata.keyVersion > existingVersion || metadata.hasMasterPassword != existingHasMp) {
+            val committed = prefs.edit()
+                .putInt(key(userId, FIELD_KEY_VERSION), metadata.keyVersion)
+                .putBoolean(key(userId, FIELD_HAS_MP), metadata.hasMasterPassword)
+                .commit()
+            if (!committed) {
+                throw VaultKeyringException(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    "Failed to update keyring keyVersion.",
+                )
+            }
+        }
+    }
+
+    private fun getAccountKindLocked(vaultUserUuid: String): KeyringAccountIdentity? = runCatching {
+        val kindMarker = prefs.getString(key(vaultUserUuid, FIELD_KIND), null)
+        if (kindMarker != KIND_KEYRING_V1) return@runCatching null
+        val issuer = prefs.getString(key(vaultUserUuid, FIELD_ISSUER), null)
+            ?.takeIf { it.isNotBlank() } ?: return@runCatching null
+        val orgId = prefs.getString(key(vaultUserUuid, FIELD_ORG_ID), null)
+            ?.takeIf { it.isNotBlank() } ?: return@runCatching null
+        val kyUserId = prefs.getString(key(vaultUserUuid, FIELD_KY_USER_ID), null)
+            ?.takeIf { it.isNotBlank() } ?: return@runCatching null
+        KeyringAccountIdentity(
             vaultUserUuid = vaultUserUuid,
             issuer = issuer,
             orgId = orgId,
             kyUserId = kyUserId,
-            keyVersion = keyVersion,
-            hasMasterPassword = prefs.getBoolean(key(vaultUserUuid, "has_mp"), false),
         )
+    }.getOrNull()
+
+    private fun getMetadataLocked(vaultUserUuid: String): KeyringAccountMetadata? = runCatching {
+        val identity = getAccountKindLocked(vaultUserUuid) ?: return@runCatching null
+        val keyVersion = prefs.getInt(key(vaultUserUuid, FIELD_KEY_VERSION), 0)
+        if (keyVersion < 1) return@runCatching null
+        KeyringAccountMetadata(
+            vaultUserUuid = identity.vaultUserUuid,
+            issuer = identity.issuer,
+            orgId = identity.orgId,
+            kyUserId = identity.kyUserId,
+            keyVersion = keyVersion,
+            hasMasterPassword = prefs.getBoolean(key(vaultUserUuid, FIELD_HAS_MP), false),
+        )
+    }.getOrNull()
+
+    private fun hasAnyKeyForUserLocked(vaultUserUuid: String): Boolean = runCatching {
+        ALL_FIELDS.any { field -> prefs.contains(key(vaultUserUuid, field)) }
+    }.getOrDefault(false)
+
+    private fun isKeyringRecordCorruptedLocked(vaultUserUuid: String): Boolean {
+        if (!hasAnyKeyForUserLocked(vaultUserUuid)) return false
+        return getMetadataLocked(vaultUserUuid) == null
     }
 
-    fun getRecordScope(vaultUserUuid: String): VaultUserKeyRecordFormat.Scope? =
-        getMetadata(vaultUserUuid)?.toRecordScope(packageName)
+    private fun isWipePendingLocked(vaultUserUuid: String): Boolean =
+        pendingWipeAll || vaultUserUuid in pendingWipeUserIds
 
-    fun saveMetadata(metadata: KeyringAccountMetadata) {
-        prefs.edit()
-            .putBoolean(key(metadata.vaultUserUuid, "has_wrap"), true)
-            .putString(key(metadata.vaultUserUuid, "issuer"), metadata.issuer)
-            .putString(key(metadata.vaultUserUuid, "org_id"), metadata.orgId)
-            .putString(key(metadata.vaultUserUuid, "ky_user_id"), metadata.kyUserId)
-            .putInt(key(metadata.vaultUserUuid, "key_version"), metadata.keyVersion)
-            .putBoolean(key(metadata.vaultUserUuid, "has_mp"), metadata.hasMasterPassword)
-            .apply()
-        _changesFlow.update { it + 1L }
+    private fun loadPendingWipeMarkersLocked() {
+        val dir = pendingWipeDir ?: return
+        if (!dir.isDirectory) return
+        if (File(dir, WIPE_ALL_MARKER_NAME).isFile) {
+            pendingWipeAll = true
+        }
+        val files = dir.listFiles().orEmpty()
+        for (file in files) {
+            if (!file.isFile || !file.name.startsWith(WIPE_USER_MARKER_PREFIX)) continue
+            val encoded = file.name.removePrefix(WIPE_USER_MARKER_PREFIX)
+            val decoded = decodeMarkerName(encoded)
+            if (!decoded.isNullOrBlank()) {
+                pendingWipeUserIds.add(decoded)
+            }
+        }
     }
 
-    fun clearAccount(vaultUserUuid: String) {
-        prefs.edit()
-            .remove(key(vaultUserUuid, "has_wrap"))
-            .remove(key(vaultUserUuid, "issuer"))
-            .remove(key(vaultUserUuid, "org_id"))
-            .remove(key(vaultUserUuid, "ky_user_id"))
-            .remove(key(vaultUserUuid, "key_version"))
-            .remove(key(vaultUserUuid, "has_mp"))
-            .apply()
-        _changesFlow.update { it + 1L }
+    private fun markUserWipePendingLocked(vaultUserUuid: String) {
+        pendingWipeUserIds.add(vaultUserUuid)
+        writeMarkerFile(userWipeMarkerFile(vaultUserUuid))
     }
 
-    fun clearAll() {
-        prefs.edit().clear().apply()
-        _changesFlow.update { it + 1L }
+    private fun clearUserWipeMarkerLocked(vaultUserUuid: String) {
+        pendingWipeUserIds.remove(vaultUserUuid)
+        deleteMarkerFile(userWipeMarkerFile(vaultUserUuid))
     }
 
-    private fun key(userId: String, field: String): String = "vault_kr_${userId}_$field"
+    private fun markAllWipePendingLocked() {
+        pendingWipeAll = true
+        writeMarkerFile(allWipeMarkerFile())
+    }
+
+    private fun clearAllWipeMarkersLocked() {
+        pendingWipeAll = false
+        val previousUsers = pendingWipeUserIds.toList()
+        pendingWipeUserIds.clear()
+        runCatching { allWipeMarkerFile()?.delete() }
+        for (userId in previousUsers) {
+            runCatching { userWipeMarkerFile(userId)?.delete() }
+        }
+        syncPendingWipeDir()
+    }
+
+    private fun allWipeMarkerFile(): File? =
+        pendingWipeDir?.let { File(it, WIPE_ALL_MARKER_NAME) }
+
+    private fun userWipeMarkerFile(vaultUserUuid: String): File? =
+        pendingWipeDir?.let {
+            File(it, "$WIPE_USER_MARKER_PREFIX${encodeMarkerName(vaultUserUuid)}")
+        }
+
+    private fun writeMarkerFile(file: File?) {
+        if (file == null) return
+        runCatching {
+            file.parentFile?.mkdirs()
+            FileOutputStream(file).use { out ->
+                out.write(1)
+                out.fd.sync()
+            }
+            syncPendingWipeDir()
+        }
+    }
+
+    private fun deleteMarkerFile(file: File?) {
+        if (file == null) return
+        runCatching {
+            if (file.delete()) {
+                syncPendingWipeDir()
+            }
+        }
+    }
+
+    private fun syncPendingWipeDir() {
+        val dir = pendingWipeDir ?: return
+        if (!dir.isDirectory) return
+        runCatching {
+            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { channel ->
+                channel.force(true)
+            }
+        }
+    }
+
+    private fun encodeMarkerName(vaultUserUuid: String): String =
+        Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(vaultUserUuid.toByteArray(StandardCharsets.UTF_8))
+
+    private fun decodeMarkerName(encoded: String): String? = runCatching {
+        String(Base64.getUrlDecoder().decode(encoded), StandardCharsets.UTF_8)
+    }.getOrNull()
+
+    private fun listStoredAccountIdsLocked(): Set<String> = prefs.all.keys
+        .asSequence()
+        .filter { it.startsWith(KEY_PREFIX) }
+        .map { it.removePrefix(KEY_PREFIX) }
+        .mapNotNull { remainder ->
+            val matchedField = ALL_FIELDS.firstOrNull { remainder.endsWith("_$it") }
+            matchedField?.let { remainder.removeSuffix("_$it") }?.takeIf { it.isNotBlank() }
+        }
+        .toSet()
+
+    private fun removeAllKeysForUser(editor: SharedPreferences.Editor, vaultUserUuid: String) {
+        for (field in ALL_FIELDS) {
+            editor.remove(key(vaultUserUuid, field))
+        }
+    }
+
+    private fun key(userId: String, field: String): String = "$KEY_PREFIX${userId}_$field"
 
     companion object {
         private const val PREFS_NAME = "ky_vault_keyring_meta"
+        private const val PENDING_WIPE_DIR_NAME = "ky_vault_keyring_pending_wipes"
+        private const val WIPE_ALL_MARKER_NAME = "wipe_all.pending"
+        private const val WIPE_USER_MARKER_PREFIX = "wipe_user_"
+        private const val KEY_PREFIX = "vault_kr_"
+        private const val KIND_KEYRING_V1 = "keyring/1"
+
+        private const val FIELD_KIND = "kind"
+        private const val LEGACY_FIELD_HAS_WRAP = "has_wrap"
+        private const val FIELD_ISSUER = "issuer"
+        private const val FIELD_ORG_ID = "org_id"
+        private const val FIELD_KY_USER_ID = "ky_user_id"
+        private const val FIELD_KEY_VERSION = "key_version"
+        private const val FIELD_HAS_MP = "has_mp"
+
+        private val ALL_FIELDS = listOf(
+            FIELD_KIND,
+            LEGACY_FIELD_HAS_WRAP,
+            FIELD_ISSUER,
+            FIELD_ORG_ID,
+            FIELD_KY_USER_ID,
+            FIELD_KEY_VERSION,
+            FIELD_HAS_MP,
+        )
     }
 }

@@ -54,6 +54,7 @@ import com.bitwarden.ui.platform.components.util.rememberVectorPainter
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.components.dropdown.EnvironmentSelector
 import com.x8bit.bitwarden.ui.platform.util.ScreenTags
 
@@ -239,6 +240,10 @@ private fun LandingScreenContent(
                     dialogTitle = stringResource(id = BitwardenString.logging_in_on),
                     options = state.environmentTypeOptions,
                     selectedOption = state.selectedEnvironmentType,
+                    selectedOptionDisplayLabel = state.selectedEnvironmentLabel.takeIf {
+                        KyBrandConfig.isKrotriBrand &&
+                            state.selectedEnvironmentType != Environment.Type.SELF_HOSTED
+                    },
                     onOptionSelected = onEnvironmentTypeSelect,
                     isHelpEnabled = false,
                     onHelpClick = {},
@@ -313,6 +318,19 @@ private fun LandingScreenContent(
                 .standardHorizontalMargin()
                 .fillMaxWidth(),
         )
+
+        if (KyBrandConfig.isKrotriBrand) {
+            Spacer(modifier = Modifier.height(height = 12.dp))
+            Text(
+                text = KyBrandConfig.KROTRI_OPERATOR_LINE,
+                style = BitwardenTheme.typography.bodySmall,
+                color = BitwardenTheme.colorScheme.text.secondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .standardHorizontalMargin()
+                    .fillMaxWidth(),
+            )
+        }
 
         Spacer(modifier = Modifier.height(height = 12.dp))
         Spacer(modifier = Modifier.navigationBarsPadding())

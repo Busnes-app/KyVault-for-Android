@@ -47,6 +47,7 @@ import com.bitwarden.ui.util.asText
 import com.x8bit.bitwarden.data.platform.manager.model.AppResumeScreenData
 import com.x8bit.bitwarden.data.platform.manager.util.AppResumeStateManager
 import com.x8bit.bitwarden.data.platform.manager.util.RegisterScreenDataOnLifecycleEffect
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.composition.LocalAppResumeStateManager
 import com.x8bit.bitwarden.ui.platform.feature.search.model.SearchType
 import com.x8bit.bitwarden.ui.platform.feature.vaultunlocked.VaultUnlockedGraph
@@ -121,7 +122,9 @@ fun SendScreen(
             }
 
             is SendEvent.NavigateToAboutSend -> {
-                intentManager.launchUri("https://bitwarden.com/products/send".toUri())
+                intentManager.launchUri(
+                    KyBrandConfig.helpUrl("https://bitwarden.com/products/send").toUri(),
+                )
             }
 
             is SendEvent.ShowShareSheet -> intentManager.shareText(event.url)

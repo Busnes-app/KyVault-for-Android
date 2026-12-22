@@ -176,6 +176,15 @@ class AboutViewModelTest : BaseViewModelTest() {
         }
 
     @Test
+    fun `on SourceCodeClick should emit NavigateToSourceCode`() = runTest {
+        val viewModel = createViewModel(DEFAULT_ABOUT_STATE)
+        viewModel.eventFlow.test {
+            viewModel.trySendAction(AboutAction.SourceCodeClick)
+            assertEquals(AboutEvent.NavigateToSourceCode, awaitItem())
+        }
+    }
+
+    @Test
     fun `on SubmitCrashLogsClick should update isSubmitCrashLogsEnabled to true`() = runTest {
         val viewModel = createViewModel(DEFAULT_ABOUT_STATE)
         assertFalse(viewModel.stateFlow.value.isSubmitCrashLogsEnabled)

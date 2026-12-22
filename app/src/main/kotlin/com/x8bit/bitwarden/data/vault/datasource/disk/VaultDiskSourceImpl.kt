@@ -468,4 +468,11 @@ class VaultDiskSourceImpl(
             )
         }
     }
+
+    override suspend fun isVaultDataEmpty(userId: String): Boolean =
+        ciphersDao.getAllCiphers(userId = userId).isEmpty() &&
+            foldersDao.getAllFolders(userId = userId).isEmpty() &&
+            collectionsDao.getAllCollectionsFlow(userId = userId).first().isEmpty() &&
+            domainsDao.getDomainsFlow(userId = userId).first() == null &&
+            sendsDao.getAllSendsFlow(userId = userId).first().isEmpty()
 }

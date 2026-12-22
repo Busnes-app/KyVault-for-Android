@@ -460,4 +460,25 @@ interface AuthDiskSource : AppIdProvider {
         userId: String,
         gracePeriodStart: Instant?,
     )
+
+    /**
+     * Returns `true` when durable keyring account provenance is recorded for [userId].
+     */
+    fun hasKeyringAccountProvenance(userId: String): Boolean = false
+
+    /**
+     * Persists or clears the durable keyring account provenance marker for [userId] via
+     * synchronous `commit()`. Returns `true` if the write committed cleanly.
+     */
+    fun storeKeyringAccountProvenance(
+        userId: String,
+        isKeyring: Boolean,
+    ): Boolean = true
+
+    /**
+     * Synchronously removes leftover ordinary unlock credentials (PIN, auto-unlock, legacy
+     * biometrics, device-trust) across all backing preference files via checked `commit()`.
+     * Returns `true` only when every `commit()` succeeds.
+     */
+    fun scrubOrdinaryCredentialsSynchronously(userId: String): Boolean = true
 }
