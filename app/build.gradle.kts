@@ -140,6 +140,7 @@ configure<ApplicationExtension> {
                 "https://id.krotri.app"
             }
             manifestPlaceholders["hostedVaultHost"] = hostedHost
+            manifestPlaceholders["kyBrand"] = "krotri"
             buildConfigField(type = "boolean", name = "IS_HOSTED_BRAND", value = "true")
             buildConfigField(type = "String", name = "APP_DISPLAY_NAME", value = "\"Krotri Vault\"")
             buildConfigField(type = "String", name = "HOSTED_VAULT_HOST", value = "\"$hostedHost\"")
@@ -149,6 +150,7 @@ configure<ApplicationExtension> {
         create("ky") {
             dimension = "brand"
             applicationId = "org.kysecurity.kyvault"
+            manifestPlaceholders["kyBrand"] = "ky"
             buildConfigField(type = "boolean", name = "IS_HOSTED_BRAND", value = "false")
             buildConfigField(type = "String", name = "APP_DISPLAY_NAME", value = "\"Ky Vault\"")
             buildConfigField(type = "String", name = "HOSTED_VAULT_HOST", value = "\"\"")
@@ -159,6 +161,7 @@ configure<ApplicationExtension> {
         create("play") {
             dimension = "channel"
             isDefault = true
+            manifestPlaceholders["kyChannel"] = "play"
             buildConfigField(type = "String", name = "DISTRIBUTION_CHANNEL", value = "\"play\"")
         }
         create("github") {
@@ -166,10 +169,12 @@ configure<ApplicationExtension> {
             if (isStagingBuild) {
                 applicationIdSuffix = ".github.staging"
             }
+            manifestPlaceholders["kyChannel"] = "github"
             buildConfigField(type = "String", name = "DISTRIBUTION_CHANNEL", value = "\"github\"")
         }
         create("fdroid") {
             dimension = "channel"
+            manifestPlaceholders["kyChannel"] = "fdroid"
             buildConfigField(type = "String", name = "DISTRIBUTION_CHANNEL", value = "\"fdroid\"")
         }
     }

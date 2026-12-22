@@ -2,7 +2,8 @@
 
 1. **Compliance & Build:**
    - [ ] `scripts/build-sdk.sh --all-abis` succeeds with `--cfg bitwarden_ensure_non_commercial` from pinned `bitwarden/sdk-internal` commit.
-   - [ ] `BaselineComplianceTest` passes on `krotriPlayDebug` and `kyFdroidDebug` (`minSdk >= 31`, zero proprietary Google/Firebase libraries).
+   - [ ] CI green on `main` (`scripts/test_release_verify.py` shared SHA-256/parity/hostile-fixture suite, `BaselineComplianceTest` on `krotriPlayDebug` and `kyFdroidDebug` verifying `minSdk >= 31` and zero proprietary Google/Firebase libraries, `:cxf:testDebugUnitTest`).
+   - [ ] `.github/workflows/release.yml` dispatched on `main` with `version` input (`validate-and-build` → read-only `inspect-unsigned` with canonical ZIP + pinned `aapt2`/`bundletool` → isolated `sign-and-publish` in `environment: release` checking `gradle/release-signing-cert-sha256.txt`, signing AAB with `-sigfile RELEASE` and APKs with v2/v3 only verified at `--min-sdk-version 31`, verifying decompressed-entry equivalence, attesting provenance, creating the tag via Git Refs API, verifying uploaded draft assets by release ID, and publishing; `kyFdroid` is built and signed by the main F-Droid repo). Note: `release.yml` does not re-run unit tests or lint (those run in `ci.yml`).
    - [ ] `adb install` fails with `INSTALL_FAILED_OLDER_SDK` on API 30 and succeeds on API 31+ (Test A9).
 2. **Backend & Cell Readiness:**
    - [ ] `KyVault-backend` Android PR (`#45`) deployed on staging and production.

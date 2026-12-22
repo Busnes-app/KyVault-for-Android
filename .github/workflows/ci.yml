@@ -56,6 +56,9 @@ jobs:
             exit 1
           fi
 
+      - name: Run release verification script and hostile fixture tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
       - name: Run compliance & unit tests
         run: |
           ./gradlew \
