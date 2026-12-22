@@ -128,12 +128,14 @@ configure<ApplicationExtension> {
             isDefault = true
             applicationId = "org.kysecurity.vault"
             manifestPlaceholders["hostedVaultHost"] = "vault.krotri.app"
+            manifestPlaceholders["kyBrand"] = "krotri"
             buildConfigField(type = "boolean", name = "IS_HOSTED_BRAND", value = "true")
             buildConfigField(type = "String", name = "APP_DISPLAY_NAME", value = "\"Krotri Vault\"")
         }
         create("ky") {
             dimension = "brand"
             applicationId = "org.kysecurity.kyvault"
+            manifestPlaceholders["kyBrand"] = "ky"
             buildConfigField(type = "boolean", name = "IS_HOSTED_BRAND", value = "false")
             buildConfigField(type = "String", name = "APP_DISPLAY_NAME", value = "\"Ky Vault\"")
         }
@@ -141,14 +143,17 @@ configure<ApplicationExtension> {
         create("play") {
             dimension = "channel"
             isDefault = true
+            manifestPlaceholders["kyChannel"] = "play"
             buildConfigField(type = "String", name = "DISTRIBUTION_CHANNEL", value = "\"play\"")
         }
         create("github") {
             dimension = "channel"
+            manifestPlaceholders["kyChannel"] = "github"
             buildConfigField(type = "String", name = "DISTRIBUTION_CHANNEL", value = "\"github\"")
         }
         create("fdroid") {
             dimension = "channel"
+            manifestPlaceholders["kyChannel"] = "fdroid"
             buildConfigField(type = "String", name = "DISTRIBUTION_CHANNEL", value = "\"fdroid\"")
         }
     }
