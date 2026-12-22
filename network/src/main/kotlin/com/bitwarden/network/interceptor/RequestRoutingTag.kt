@@ -10,8 +10,9 @@ internal data class AuthenticatedUserIdTag(
 
 /**
  * OkHttp request tag carrying an explicit service base URL captured for an in-progress sign-in
- * request before the account is persisted.
+ * request before the account is persisted. A `null` [baseUrl] means that server has no URL for this
+ * service, so the request fails instead of going to whichever server is currently selected.
  */
 internal data class ExplicitBaseUrlTag(
-    val baseUrl: String,
+    val baseUrl: String?,
 )

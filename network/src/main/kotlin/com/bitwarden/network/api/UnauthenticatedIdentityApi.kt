@@ -1,6 +1,7 @@
 package com.bitwarden.network.api
 
 import com.bitwarden.network.interceptor.AuthenticatedUserIdTag
+import com.bitwarden.network.interceptor.ExplicitBaseUrlTag
 import com.bitwarden.network.model.GetTokenResponseJson
 import com.bitwarden.network.model.NetworkResult
 import com.bitwarden.network.model.PreLoginRequestJson
@@ -47,6 +48,7 @@ internal interface UnauthenticatedIdentityApi {
         @Field(value = "authRequest") authRequestId: String?,
         @Field(value = "newDeviceOtp") newDeviceOtp: String?,
         @Field(value = "deeplinkScheme") deeplinkScheme: String,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<GetTokenResponseJson.Success>
 
     @GET("/sso/prevalidate")
@@ -68,7 +70,10 @@ internal interface UnauthenticatedIdentityApi {
     ): Call<RefreshTokenResponseJson.Success>
 
     @POST("/accounts/prelogin")
-    suspend fun preLogin(@Body body: PreLoginRequestJson): NetworkResult<PreLoginResponseJson>
+    suspend fun preLogin(
+        @Body body: PreLoginRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
+    ): NetworkResult<PreLoginResponseJson>
 
     @POST("/accounts/register/finish")
     suspend fun registerFinish(

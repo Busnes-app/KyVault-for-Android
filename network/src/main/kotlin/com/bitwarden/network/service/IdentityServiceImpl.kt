@@ -2,6 +2,7 @@ package com.bitwarden.network.service
 
 import com.bitwarden.network.api.UnauthenticatedIdentityApi
 import com.bitwarden.network.interceptor.AuthenticatedUserIdTag
+import com.bitwarden.network.interceptor.ExplicitBaseUrlTag
 import com.bitwarden.network.model.GetTokenResponseJson
 import com.bitwarden.network.model.IdentityTokenAuthModel
 import com.bitwarden.network.model.PreLoginRequestJson
@@ -31,9 +32,15 @@ internal class IdentityServiceImpl(
     private val deviceModelProvider: DeviceModelProvider = DeviceModelProvider(),
 ) : IdentityService {
 
-    override suspend fun preLogin(email: String): Result<PreLoginResponseJson> =
+    override suspend fun preLogin(
+        email: String,
+        baseIdentityUrl: String?,
+    ): Result<PreLoginResponseJson> =
         unauthenticatedIdentityApi
-            .preLogin(PreLoginRequestJson(email = email))
+            .preLogin(
+                body = PreLoginRequestJson(email = email),
+                baseUrlTag = ExplicitBaseUrlTag(baseIdentityUrl),
+            )
             .toResult()
 
     override suspend fun getToken(
@@ -41,6 +48,7 @@ internal class IdentityServiceImpl(
         deeplinkScheme: String,
         email: String,
         authModel: IdentityTokenAuthModel,
+        baseIdentityUrl: String?,
         twoFactorData: TwoFactorDataModel?,
         newDeviceOtp: String?,
     ): Result<GetTokenResponseJson> = unauthenticatedIdentityApi
@@ -62,6 +70,7 @@ internal class IdentityServiceImpl(
             authRequestId = authModel.authRequestId,
             newDeviceOtp = newDeviceOtp,
             deeplinkScheme = deeplinkScheme,
+            baseUrlTag = ExplicitBaseUrlTag(baseIdentityUrl),
         )
         .toResult()
         .recoverCatching { throwable ->

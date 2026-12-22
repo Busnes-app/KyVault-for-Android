@@ -24,6 +24,7 @@ internal interface UnauthenticatedAccountsApi {
     @POST("/two-factor/send-email-login")
     suspend fun resendVerificationCodeEmail(
         @Body body: ResendEmailRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<Unit>
 
     @POST("/accounts/set-key-connector-key")
@@ -36,5 +37,6 @@ internal interface UnauthenticatedAccountsApi {
     @POST("/accounts/resend-new-device-otp")
     suspend fun resendNewDeviceOtp(
         @Body body: ResendNewDeviceOtpRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<Unit>
 }

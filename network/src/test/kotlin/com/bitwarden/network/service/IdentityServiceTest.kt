@@ -59,7 +59,7 @@ class IdentityServiceTest : BaseServiceTest() {
             """
         val response = MockResponse().setBody(json)
         server.enqueue(response)
-        assertTrue(identityService.preLogin(EMAIL).isFailure)
+        assertTrue(identityService.preLogin(email = EMAIL, baseIdentityUrl = null).isFailure)
     }
 
     @Test
@@ -73,7 +73,7 @@ class IdentityServiceTest : BaseServiceTest() {
             """
         val response = MockResponse().setBody(json)
         server.enqueue(response)
-        assertTrue(identityService.preLogin(EMAIL).isFailure)
+        assertTrue(identityService.preLogin(email = EMAIL, baseIdentityUrl = null).isFailure)
     }
 
     @Test
@@ -87,7 +87,7 @@ class IdentityServiceTest : BaseServiceTest() {
             """
         val response = MockResponse().setBody(json)
         server.enqueue(response)
-        assertTrue(identityService.preLogin(EMAIL).isFailure)
+        assertTrue(identityService.preLogin(email = EMAIL, baseIdentityUrl = null).isFailure)
     }
 
     @Test
@@ -111,7 +111,7 @@ class IdentityServiceTest : BaseServiceTest() {
         server.enqueue(response)
         assertEquals(
             expectedResponse.asSuccess(),
-            identityService.preLogin(EMAIL),
+            identityService.preLogin(email = EMAIL, baseIdentityUrl = null),
         )
     }
 
@@ -130,7 +130,7 @@ class IdentityServiceTest : BaseServiceTest() {
         server.enqueue(response)
         assertEquals(
             expectedResponse.asSuccess(),
-            identityService.preLogin(EMAIL),
+            identityService.preLogin(email = EMAIL, baseIdentityUrl = null),
         )
     }
 
@@ -138,6 +138,7 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `getToken when request response is Success should return Success`() = runTest {
         server.enqueue(MockResponse().setBody(LOGIN_SUCCESS_JSON))
         val result = identityService.getToken(
+            baseIdentityUrl = null,
             email = EMAIL,
             authModel = IdentityTokenAuthModel.MasterPassword(
                 username = EMAIL,
@@ -153,6 +154,7 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `getToken when request is error should return error`() = runTest {
         server.enqueue(MockResponse().setResponseCode(500))
         val result = identityService.getToken(
+            baseIdentityUrl = null,
             email = EMAIL,
             authModel = IdentityTokenAuthModel.MasterPassword(
                 username = EMAIL,
@@ -168,6 +170,7 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `getToken when response is TwoFactorRequired should return TwoFactorRequired`() = runTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody(TWO_FACTOR_BODY_JSON))
         val result = identityService.getToken(
+            baseIdentityUrl = null,
             email = EMAIL,
             authModel = IdentityTokenAuthModel.MasterPassword(
                 username = EMAIL,
@@ -183,6 +186,7 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `getToken when response is a 400 with an error body should return Invalid`() = runTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody(INVALID_LOGIN_JSON))
         val result = identityService.getToken(
+            baseIdentityUrl = null,
             email = EMAIL,
             authModel = IdentityTokenAuthModel.MasterPassword(
                 username = EMAIL,
@@ -199,6 +203,7 @@ class IdentityServiceTest : BaseServiceTest() {
         runTest {
             server.enqueue(MockResponse().setResponseCode(400).setBody(LEGACY_INVALID_LOGIN_JSON))
             val result = identityService.getToken(
+                baseIdentityUrl = null,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,

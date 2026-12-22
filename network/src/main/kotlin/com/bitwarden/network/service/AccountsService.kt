@@ -55,17 +55,21 @@ interface AccountsService {
     suspend fun requestPasswordHint(email: String): Result<PasswordHintResponseJson>
 
     /**
-     * Resend the email with the two-factor verification code.
+     * Resend the email with the two-factor verification code, using the API server at [baseApiUrl]
+     * where the sign-in started.
      */
     suspend fun resendVerificationCodeEmail(
         body: ResendEmailRequestJson,
+        baseApiUrl: String?,
     ): Result<VerificationCodeResponseJson>
 
     /**
-     * Resend the email with the verification code for new devices
+     * Resend the email with the verification code for new devices, using the API server at
+     * [baseApiUrl] where the sign-in started.
      */
     suspend fun resendNewDeviceOtp(
         body: ResendNewDeviceOtpRequestJson,
+        baseApiUrl: String?,
     ): Result<VerificationOtpResponseJson>
 
     /**

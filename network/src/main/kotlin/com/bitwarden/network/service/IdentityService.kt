@@ -20,8 +20,14 @@ interface IdentityService {
 
     /**
      * Make pre login request to get KDF params.
+     *
+     * @param email user's email address.
+     * @param baseIdentityUrl identity server this sign-in started on, or `null` if it has none.
      */
-    suspend fun preLogin(email: String): Result<PreLoginResponseJson>
+    suspend fun preLogin(
+        email: String,
+        baseIdentityUrl: String?,
+    ): Result<PreLoginResponseJson>
 
     /**
      * Make request to get an access token.
@@ -31,6 +37,7 @@ interface IdentityService {
      * @param email user's email address.
      * @param authModel information necessary to authenticate with any
      * of the available login methods.
+     * @param baseIdentityUrl identity server this sign-in started on, or `null` if it has none.
      * @param twoFactorData the two-factor data, if applicable.
      */
     @Suppress("LongParameterList")
@@ -39,6 +46,7 @@ interface IdentityService {
         deeplinkScheme: String,
         email: String,
         authModel: IdentityTokenAuthModel,
+        baseIdentityUrl: String?,
         twoFactorData: TwoFactorDataModel? = null,
         newDeviceOtp: String? = null,
     ): Result<GetTokenResponseJson>

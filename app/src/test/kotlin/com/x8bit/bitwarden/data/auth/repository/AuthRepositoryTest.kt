@@ -67,6 +67,7 @@ import com.bitwarden.network.model.TwoFactorAuthMethod
 import com.bitwarden.network.model.TwoFactorDataModel
 import com.bitwarden.network.model.UserDecryptionOptionsJson
 import com.bitwarden.network.model.VerificationCodeResponseJson
+import com.bitwarden.network.model.VerificationOtpResponseJson
 import com.bitwarden.network.model.VerifiedOrganizationDomainSsoDetailsResponse
 import com.bitwarden.network.model.VerifyEmailTokenRequestJson
 import com.bitwarden.network.model.VerifyEmailTokenResponseJson
@@ -2335,6 +2336,7 @@ class AuthRepositoryTest {
             } returns PASSWORD_HASH.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2363,10 +2365,11 @@ class AuthRepositoryTest {
         runTest {
             every { featureFlagManager.getFeatureFlag(FlagKey.SdkPreLogin) } returns false
             coEvery {
-                identityService.preLogin(email = EMAIL)
+                identityService.preLogin(email = EMAIL, baseIdentityUrl = BASE_IDENTITY_URL)
             } returns PRE_LOGIN_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2380,7 +2383,7 @@ class AuthRepositoryTest {
             repository.login(email = EMAIL, password = PASSWORD)
 
             coVerify(exactly = 1) {
-                identityService.preLogin(email = EMAIL)
+                identityService.preLogin(email = EMAIL, baseIdentityUrl = BASE_IDENTITY_URL)
                 authSdkSource.hashPassword(
                     salt = EMAIL,
                     password = PASSWORD,
@@ -2397,12 +2400,16 @@ class AuthRepositoryTest {
         runTest {
             val error = RuntimeException()
             every { featureFlagManager.getFeatureFlag(FlagKey.SdkPreLogin) } returns false
-            coEvery { identityService.preLogin(email = EMAIL) } returns error.asFailure()
+            coEvery {
+                identityService.preLogin(email = EMAIL, baseIdentityUrl = BASE_IDENTITY_URL)
+            } returns error.asFailure()
 
             val result = repository.login(email = EMAIL, password = PASSWORD)
 
             assertEquals(LoginResult.Error(error = error), result)
-            coVerify(exactly = 1) { identityService.preLogin(email = EMAIL) }
+            coVerify(exactly = 1) {
+                identityService.preLogin(email = EMAIL, baseIdentityUrl = BASE_IDENTITY_URL)
+            }
             coVerify(exactly = 0) { authSdkSource.preLogin(email = EMAIL) }
         }
 
@@ -2416,6 +2423,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2430,6 +2438,7 @@ class AuthRepositoryTest {
             coVerify(exactly = 1) {
                 authSdkSource.preLogin(email = EMAIL)
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2451,6 +2460,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2474,6 +2484,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2506,6 +2517,7 @@ class AuthRepositoryTest {
         } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -2527,6 +2539,7 @@ class AuthRepositoryTest {
         coVerify(exactly = 1) {
             authSdkSource.preLogin(email = EMAIL)
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -2547,6 +2560,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2580,6 +2594,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2619,6 +2634,7 @@ class AuthRepositoryTest {
             coVerify(exactly = 1) {
                 authSdkSource.preLogin(email = EMAIL)
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2649,6 +2665,133 @@ class AuthRepositoryTest {
         }
 
     @Test
+    fun `login stores the server it started on when the selected server changes meanwhile`() =
+        runTest {
+            setupPasswordLoginSuccess()
+            coEvery {
+                identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
+                    email = EMAIL,
+                    authModel = IdentityTokenAuthModel.MasterPassword(
+                        username = EMAIL,
+                        password = PASSWORD_HASH,
+                    ),
+                    uniqueAppId = UNIQUE_APP_ID,
+                    deeplinkScheme = DEEPLINK_SCHEME,
+                )
+            } coAnswers {
+                // For example, the active account times out and another account takes over.
+                fakeEnvironmentRepository.environment = Environment.Prod.Eu
+                GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.asSuccess()
+            }
+
+            val result = repository.login(email = EMAIL, password = PASSWORD)
+
+            assertEquals(LoginResult.Success, result)
+            assertEquals(
+                EnvironmentUrlDataJson.DEFAULT_US,
+                fakeAuthDiskSource.userState?.activeAccount?.settings?.environmentUrlData,
+            )
+        }
+
+    @Test
+    fun `two factor steps stay on the server the login started on`() = runTest {
+        setupPasswordLoginSuccess()
+        coEvery {
+            identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
+                email = EMAIL,
+                authModel = IdentityTokenAuthModel.MasterPassword(
+                    username = EMAIL,
+                    password = PASSWORD_HASH,
+                ),
+                uniqueAppId = UNIQUE_APP_ID,
+                deeplinkScheme = DEEPLINK_SCHEME,
+            )
+        } returns GetTokenResponseJson
+            .TwoFactorRequired(
+                authMethodsData = TWO_FACTOR_AUTH_METHODS_DATA,
+                ssoToken = null,
+                twoFactorProviders = null,
+            )
+            .asSuccess()
+        coEvery {
+            identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
+                email = EMAIL,
+                authModel = IdentityTokenAuthModel.MasterPassword(
+                    username = EMAIL,
+                    password = PASSWORD_HASH,
+                ),
+                uniqueAppId = UNIQUE_APP_ID,
+                twoFactorData = TWO_FACTOR_DATA,
+                deeplinkScheme = DEEPLINK_SCHEME,
+            )
+        } returns GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.asSuccess()
+        coEvery {
+            accountsService.resendVerificationCodeEmail(
+                baseApiUrl = "https://api.bitwarden.com",
+                body = any(),
+            )
+        } returns VerificationCodeResponseJson.Success.asSuccess()
+
+        assertEquals(
+            LoginResult.TwoFactorRequired,
+            repository.login(email = EMAIL, password = PASSWORD),
+        )
+        fakeEnvironmentRepository.environment = Environment.Prod.Eu
+
+        assertEquals(ResendEmailResult.Success, repository.resendVerificationCodeEmail())
+        assertEquals(
+            LoginResult.Success,
+            repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                twoFactorData = TWO_FACTOR_DATA,
+                orgIdentifier = null,
+            ),
+        )
+        assertEquals(
+            EnvironmentUrlDataJson.DEFAULT_US,
+            fakeAuthDiskSource.userState?.activeAccount?.settings?.environmentUrlData,
+        )
+    }
+
+    @Test
+    fun `new device code resend stays on the server the login started on`() = runTest {
+        setupPasswordLoginSuccess()
+        coEvery {
+            identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
+                email = EMAIL,
+                authModel = IdentityTokenAuthModel.MasterPassword(
+                    username = EMAIL,
+                    password = PASSWORD_HASH,
+                ),
+                uniqueAppId = UNIQUE_APP_ID,
+                deeplinkScheme = DEEPLINK_SCHEME,
+            )
+        } returns GetTokenResponseJson
+            .Invalid(
+                errorModel = GetTokenResponseJson.Invalid.ErrorModel(
+                    errorMessage = "new device verification required",
+                ),
+            )
+            .asSuccess()
+        coEvery {
+            accountsService.resendNewDeviceOtp(
+                baseApiUrl = "https://api.bitwarden.com",
+                body = any(),
+            )
+        } returns VerificationOtpResponseJson.Success.asSuccess()
+
+        repository.login(email = EMAIL, password = PASSWORD)
+        fakeEnvironmentRepository.environment = Environment.Prod.Eu
+
+        assertEquals(ResendEmailResult.Success, repository.resendNewDeviceOtp())
+    }
+
+    @Test
     fun `login success should initialize the onboarding flow for the user`() =
         runTest {
             setupPasswordLoginSuccess()
@@ -2669,6 +2812,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2726,6 +2870,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2780,6 +2925,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2868,6 +3014,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2929,6 +3076,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -2981,6 +3129,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3032,6 +3181,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -3084,6 +3234,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3123,6 +3274,7 @@ class AuthRepositoryTest {
             coVerify(exactly = 1) {
                 authSdkSource.preLogin(email = EMAIL)
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3163,6 +3315,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3213,6 +3366,7 @@ class AuthRepositoryTest {
             coVerify(exactly = 1) {
                 authSdkSource.preLogin(email = EMAIL)
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3263,6 +3417,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3288,6 +3443,7 @@ class AuthRepositoryTest {
             coVerify(exactly = 1) {
                 authSdkSource.preLogin(email = EMAIL)
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3331,6 +3487,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3384,6 +3541,7 @@ class AuthRepositoryTest {
             coVerify(exactly = 1) {
                 authSdkSource.preLogin(email = EMAIL)
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3420,6 +3578,7 @@ class AuthRepositoryTest {
         coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -3448,6 +3607,7 @@ class AuthRepositoryTest {
         coVerify(exactly = 1) {
             authSdkSource.preLogin(email = EMAIL)
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -3466,6 +3626,7 @@ class AuthRepositoryTest {
         coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -3486,6 +3647,7 @@ class AuthRepositoryTest {
         coVerify(exactly = 1) {
             authSdkSource.preLogin(email = EMAIL)
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -3502,6 +3664,7 @@ class AuthRepositoryTest {
         )
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -3564,6 +3727,7 @@ class AuthRepositoryTest {
             coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3583,6 +3747,7 @@ class AuthRepositoryTest {
             coVerify(exactly = 1) {
                 authSdkSource.preLogin(email = EMAIL)
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3599,6 +3764,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3663,6 +3829,7 @@ class AuthRepositoryTest {
         } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -3703,6 +3870,7 @@ class AuthRepositoryTest {
         coVerify(exactly = 1) {
             authSdkSource.preLogin(email = EMAIL)
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -3754,6 +3922,7 @@ class AuthRepositoryTest {
             coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3776,6 +3945,7 @@ class AuthRepositoryTest {
             coVerify(exactly = 1) {
                 authSdkSource.preLogin(email = EMAIL)
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -3792,6 +3962,7 @@ class AuthRepositoryTest {
         val error = Throwable("Fail!")
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.AuthRequest(
                     username = EMAIL,
@@ -3813,6 +3984,7 @@ class AuthRepositoryTest {
         assertEquals(LoginResult.Error(error = error), result)
         coVerify {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.AuthRequest(
                     username = EMAIL,
@@ -3830,6 +4002,7 @@ class AuthRepositoryTest {
         runTest {
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.AuthRequest(
                         username = EMAIL,
@@ -3861,6 +4034,7 @@ class AuthRepositoryTest {
             )
             coVerify {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.AuthRequest(
                         username = EMAIL,
@@ -3880,6 +4054,7 @@ class AuthRepositoryTest {
             val successResponse = GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.AuthRequest(
                         username = EMAIL,
@@ -3929,6 +4104,7 @@ class AuthRepositoryTest {
             )
             coVerify {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.AuthRequest(
                         username = EMAIL,
@@ -3969,6 +4145,7 @@ class AuthRepositoryTest {
             val successResponse = GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.AuthRequest(
                         username = EMAIL,
@@ -4018,6 +4195,7 @@ class AuthRepositoryTest {
             )
             coVerify {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.AuthRequest(
                         username = EMAIL,
@@ -4055,6 +4233,7 @@ class AuthRepositoryTest {
         runTest {
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.AuthRequest(
                         username = EMAIL,
@@ -4090,6 +4269,7 @@ class AuthRepositoryTest {
             )
             coVerify {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.AuthRequest(
                         username = EMAIL,
@@ -4108,6 +4288,7 @@ class AuthRepositoryTest {
         // data will be cached.
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.AuthRequest(
                     username = EMAIL,
@@ -4135,6 +4316,7 @@ class AuthRepositoryTest {
         assertEquals(LoginResult.TwoFactorRequired, firstResult)
         coVerify {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.AuthRequest(
                     username = EMAIL,
@@ -4152,6 +4334,7 @@ class AuthRepositoryTest {
         )
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.AuthRequest(
                     username = EMAIL,
@@ -4209,6 +4392,7 @@ class AuthRepositoryTest {
         val error = RuntimeException()
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.SingleSignOn(
                     ssoCode = SSO_CODE,
@@ -4229,6 +4413,7 @@ class AuthRepositoryTest {
         assertEquals(LoginResult.Error(error = error), result)
         coVerify {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.SingleSignOn(
                     ssoCode = SSO_CODE,
@@ -4245,6 +4430,7 @@ class AuthRepositoryTest {
     fun `SSO login get token returns Invalid should return Error with correct message`() = runTest {
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.SingleSignOn(
                     ssoCode = SSO_CODE,
@@ -4272,6 +4458,7 @@ class AuthRepositoryTest {
         assertEquals(LoginResult.Error(errorMessage = "mock_error_message", error = null), result)
         coVerify {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.SingleSignOn(
                     ssoCode = SSO_CODE,
@@ -4291,6 +4478,7 @@ class AuthRepositoryTest {
             val successResponse = GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4323,6 +4511,7 @@ class AuthRepositoryTest {
             )
             coVerify {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4358,6 +4547,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4390,6 +4580,7 @@ class AuthRepositoryTest {
             )
             coVerify(exactly = 1) {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4425,6 +4616,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4472,6 +4664,7 @@ class AuthRepositoryTest {
             fakeAuthDiskSource.assertAccountTokens(userId = USER_ID_1, accountTokens = null)
             coVerify(exactly = 1) {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4512,6 +4705,7 @@ class AuthRepositoryTest {
             val accountCryptographicState = WrappedAccountCryptographicState.V1("privateKey")
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4558,6 +4752,7 @@ class AuthRepositoryTest {
             )
             coVerify(exactly = 1) {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4607,6 +4802,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4653,6 +4849,7 @@ class AuthRepositoryTest {
             )
             coVerify(exactly = 1) {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4702,6 +4899,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4755,6 +4953,7 @@ class AuthRepositoryTest {
             )
             coVerify(exactly = 1) {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4806,6 +5005,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4872,6 +5072,7 @@ class AuthRepositoryTest {
             )
             coVerify(exactly = 1) {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4932,6 +5133,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -4988,6 +5190,7 @@ class AuthRepositoryTest {
 
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5056,6 +5259,7 @@ class AuthRepositoryTest {
             )
             coVerify(exactly = 1) {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5081,6 +5285,7 @@ class AuthRepositoryTest {
             val successResponse = GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.AuthRequest(
                         username = EMAIL,
@@ -5129,6 +5334,7 @@ class AuthRepositoryTest {
             )
             coVerify {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.AuthRequest(
                         username = EMAIL,
@@ -5172,6 +5378,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5208,6 +5415,7 @@ class AuthRepositoryTest {
             fakeAuthDiskSource.assertUserState(userState = SINGLE_USER_STATE_1)
             coVerify(exactly = 1) {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5258,6 +5466,7 @@ class AuthRepositoryTest {
             } returns VaultUnlockResult.Success
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5294,6 +5503,7 @@ class AuthRepositoryTest {
             fakeAuthDiskSource.assertUserState(userState = SINGLE_USER_STATE_1)
             coVerify {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5360,6 +5570,7 @@ class AuthRepositoryTest {
             } returns VaultUnlockResult.Success
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5395,6 +5606,7 @@ class AuthRepositoryTest {
             fakeAuthDiskSource.assertUserState(userState = SINGLE_USER_STATE_1)
             coVerify(exactly = 1) {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5435,6 +5647,7 @@ class AuthRepositoryTest {
             val successResponse = GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5469,6 +5682,7 @@ class AuthRepositoryTest {
             )
             coVerify {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5494,6 +5708,7 @@ class AuthRepositoryTest {
         runTest {
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5528,6 +5743,7 @@ class AuthRepositoryTest {
             )
             coVerify {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -5546,6 +5762,7 @@ class AuthRepositoryTest {
         // data will be cached.
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.SingleSignOn(
                     ssoCode = SSO_CODE,
@@ -5573,6 +5790,7 @@ class AuthRepositoryTest {
         assertEquals(LoginResult.TwoFactorRequired, firstResult)
         coVerify {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.SingleSignOn(
                     ssoCode = SSO_CODE,
@@ -5590,6 +5808,7 @@ class AuthRepositoryTest {
         )
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.SingleSignOn(
                     ssoCode = SSO_CODE,
@@ -5637,6 +5856,7 @@ class AuthRepositoryTest {
         val successResponse = GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.SingleSignOn(
                     ssoCode = SSO_CODE,
@@ -5670,6 +5890,7 @@ class AuthRepositoryTest {
         )
         coVerify {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.SingleSignOn(
                     ssoCode = SSO_CODE,
@@ -7272,6 +7493,7 @@ class AuthRepositoryTest {
         coEvery { authSdkSource.preLogin(email = EMAIL) } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -7292,6 +7514,7 @@ class AuthRepositoryTest {
         coVerify(exactly = 1) {
             authSdkSource.preLogin(email = EMAIL)
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -7305,6 +7528,7 @@ class AuthRepositoryTest {
         // Resend the verification code email.
         coEvery {
             accountsService.resendVerificationCodeEmail(
+                baseApiUrl = "https://api.bitwarden.com",
                 body = ResendEmailRequestJson(
                     email = EMAIL,
                     passwordHash = PASSWORD_HASH,
@@ -7316,6 +7540,7 @@ class AuthRepositoryTest {
         assertEquals(ResendEmailResult.Success, resendEmailResult)
         coVerify {
             accountsService.resendVerificationCodeEmail(
+                baseApiUrl = "https://api.bitwarden.com",
                 body = ResendEmailRequestJson(
                     email = EMAIL,
                     passwordHash = PASSWORD_HASH,
@@ -7335,6 +7560,7 @@ class AuthRepositoryTest {
             } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -7355,6 +7581,7 @@ class AuthRepositoryTest {
             coVerify(exactly = 1) {
                 authSdkSource.preLogin(email = EMAIL)
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.MasterPassword(
                         username = EMAIL,
@@ -7369,6 +7596,7 @@ class AuthRepositoryTest {
             val message = "Failure Message"
             coEvery {
                 accountsService.resendVerificationCodeEmail(
+                    baseApiUrl = "https://api.bitwarden.com",
                     body = ResendEmailRequestJson(
                         email = EMAIL,
                         passwordHash = PASSWORD_HASH,
@@ -7385,6 +7613,7 @@ class AuthRepositoryTest {
             )
             coVerify {
                 accountsService.resendVerificationCodeEmail(
+                    baseApiUrl = "https://api.bitwarden.com",
                     body = ResendEmailRequestJson(
                         email = EMAIL,
                         passwordHash = PASSWORD_HASH,
@@ -8584,6 +8813,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -8756,6 +8986,7 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
                     email = EMAIL,
                     authModel = IdentityTokenAuthModel.SingleSignOn(
                         ssoCode = SSO_CODE,
@@ -8938,6 +9169,7 @@ class AuthRepositoryTest {
     private fun setupPasswordLoginSuccess() {
         coEvery {
             identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -8978,6 +9210,7 @@ private val FIXED_CLOCK: Clock = Clock.fixed(
 private const val DEEPLINK_SCHEME = "https"
 private const val UNIQUE_APP_ID = "testUniqueAppId"
 private const val NAME = "Example Name"
+private const val BASE_IDENTITY_URL = "https://identity.bitwarden.com"
 private const val EMAIL = "test@bitwarden.com"
 private const val EMAIL_2 = "test2@bitwarden.com"
 private const val EMAIL_VERIFICATION_TOKEN = "thisisanawesometoken"

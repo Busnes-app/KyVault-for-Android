@@ -117,9 +117,10 @@ internal class AccountsServiceImpl(
 
     override suspend fun resendVerificationCodeEmail(
         body: ResendEmailRequestJson,
+        baseApiUrl: String?,
     ): Result<VerificationCodeResponseJson> =
         unauthenticatedAccountsApi
-            .resendVerificationCodeEmail(body = body)
+            .resendVerificationCodeEmail(body = body, baseUrlTag = ExplicitBaseUrlTag(baseApiUrl))
             .toResult()
             .map { VerificationCodeResponseJson.Success }
             .recoverCatching { throwable ->
@@ -134,9 +135,10 @@ internal class AccountsServiceImpl(
 
     override suspend fun resendNewDeviceOtp(
         body: ResendNewDeviceOtpRequestJson,
+        baseApiUrl: String?,
     ): Result<VerificationOtpResponseJson> =
         unauthenticatedAccountsApi
-            .resendNewDeviceOtp(body = body)
+            .resendNewDeviceOtp(body = body, baseUrlTag = ExplicitBaseUrlTag(baseApiUrl))
             .toResult()
             .map { VerificationOtpResponseJson.Success }
             .recoverCatching { throwable ->

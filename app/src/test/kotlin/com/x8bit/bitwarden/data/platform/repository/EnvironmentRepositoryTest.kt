@@ -89,6 +89,33 @@ class EnvironmentRepositoryTest {
     }
 
     @Test
+    fun `updates to the same active account keep the server selected for adding another account`() {
+        repository.initialize()
+        val activeAccountState = getMockUserState(
+            environmentForActiveUser = EnvironmentUrlDataJson.DEFAULT_EU,
+        )
+        fakeAuthDiskSource.userState = activeAccountState
+        val selected = Environment.SelfHosted(
+            environmentUrlData = EnvironmentUrlDataJson(base = "https://vault.example.com"),
+        )
+        repository.environment = selected
+
+        // A background sync writes the active account again without changing its server.
+        fakeAuthDiskSource.userState = activeAccountState.copy(
+            accounts = activeAccountState.accounts.mapValues { (_, account) ->
+                account.copy(profile = mockk())
+            },
+        )
+        assertEquals(selected, repository.environment)
+
+        // A real server change of the active account is still picked up.
+        fakeAuthDiskSource.userState = getMockUserState(
+            environmentForActiveUser = EnvironmentUrlDataJson.DEFAULT_US,
+        )
+        assertEquals(Environment.Prod.Us, repository.environment)
+    }
+
+    @Test
     fun `environment should pull from and update EnvironmentDiskSource`() {
         val environmentUrlDataJson = mockk<EnvironmentUrlDataJson>()
         val environment = mockk<Environment> {

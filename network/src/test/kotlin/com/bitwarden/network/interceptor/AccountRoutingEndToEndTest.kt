@@ -4,6 +4,7 @@ import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.network.api.UnauthenticatedIdentityApi
 import com.bitwarden.network.core.NetworkResultCallAdapterFactory
 import com.bitwarden.network.model.AuthTokenData
+import com.bitwarden.network.model.IdentityTokenAuthModel
 import com.bitwarden.network.provider.RefreshTokenProvider
 import com.bitwarden.network.service.IdentityServiceImpl
 import com.bitwarden.network.util.DeviceModelProvider
@@ -145,15 +146,43 @@ class AccountRoutingEndToEndTest {
             val refreshReq = accountAServer.takeRequest()
             assertEquals("/identity/connect/token", refreshReq.path)
 
-            // 3. Tokenless pre-login request uses the pre-sign-in server B.
+            // 3. A pre-login request goes to the server its sign-in started on.
             preAuthServerB.enqueue(
                 MockResponse().setResponseCode(200).setBody("""{"kdf":0,"kdfIterations":600000}"""),
             )
-            val preLoginResult = identityService.preLogin("b@server-b.example")
+            val preLoginResult = identityService.preLogin(
+                email = "b@server-b.example",
+                baseIdentityUrl = "$serverBOrigin/identity",
+            )
             assertTrue(preLoginResult.isSuccess)
             assertEquals(2, accountAServer.requestCount)
             assertEquals(1, preAuthServerB.requestCount)
             val preLoginReq = preAuthServerB.takeRequest()
             assertEquals("/identity/accounts/prelogin", preLoginReq.path)
+
+            // 4. A sign-in started on server A stays there although server B is now selected.
+            accountAServer.enqueue(MockResponse().setResponseCode(400).setBody("{}"))
+            identityService.getToken(
+                uniqueAppId = "app",
+                deeplinkScheme = "https",
+                email = "a@server-a.example",
+                authModel = IdentityTokenAuthModel.MasterPassword(
+                    username = "a@server-a.example",
+                    password = "hash",
+                ),
+                baseIdentityUrl = "$serverAOrigin/identity",
+            )
+            assertEquals(3, accountAServer.requestCount)
+            assertEquals(1, preAuthServerB.requestCount)
+            assertEquals("/identity/connect/token", accountAServer.takeRequest().path)
+
+            // 5. Without a URL for that server the sign-in fails; it never falls back to server B.
+            val missingUrlResult = identityService.preLogin(
+                email = "a@server-a.example",
+                baseIdentityUrl = null,
+            )
+            assertTrue(missingUrlResult.isFailure)
+            assertEquals(3, accountAServer.requestCount)
+            assertEquals(1, preAuthServerB.requestCount)
         }
 }

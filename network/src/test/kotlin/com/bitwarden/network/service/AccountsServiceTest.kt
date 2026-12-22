@@ -133,6 +133,7 @@ class AccountsServiceTest : BaseServiceTest() {
         val response = MockResponse().setBody("")
         server.enqueue(response)
         val result = service.resendVerificationCodeEmail(
+            baseApiUrl = null,
             body = ResendEmailRequestJson(
                 email = "example@email.com",
                 passwordHash = "37y4d8r379r4789nt387r39k3dr87nr93",
@@ -147,6 +148,7 @@ class AccountsServiceTest : BaseServiceTest() {
         val response = MockResponse().setResponseCode(400).setBody(INVALID_JSON)
         server.enqueue(response)
         val result = service.resendVerificationCodeEmail(
+            baseApiUrl = null,
             body = ResendEmailRequestJson(
                 email = "example@email.com",
                 passwordHash = "37y4d8r379r4789nt387r39k3dr87nr93",
@@ -307,6 +309,7 @@ class AccountsServiceTest : BaseServiceTest() {
         val response = MockResponse().setBody("")
         server.enqueue(response)
         val result = service.resendNewDeviceOtp(
+            baseApiUrl = null,
             body = ResendNewDeviceOtpRequestJson(
                 email = "example@email.com",
                 passwordHash = "37y4d8r379r4789nt387r39k3dr87nr93",
@@ -340,6 +343,7 @@ class AccountsServiceTest : BaseServiceTest() {
         val response = MockResponse().setResponseCode(400).setBody(INVALID_JSON)
         server.enqueue(response)
         val result = service.resendNewDeviceOtp(
+            baseApiUrl = null,
             body = ResendNewDeviceOtpRequestJson(
                 email = "example@email.com",
                 passwordHash = "37y4d8r379r4789nt387r39k3dr87nr93",

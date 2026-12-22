@@ -55,6 +55,7 @@ class EnvironmentRepositoryImpl(
 
     override fun initialize() {
         var lastActiveUserId: String? = null
+        var lastAccountEnv: EnvironmentUrlDataJson? = null
         authDiskSource
             .userStateFlow
             .onEach { userState ->
@@ -70,6 +71,7 @@ class EnvironmentRepositoryImpl(
                         environmentDiskSource.preAuthEnvironmentUrlData = null
                     }
                     lastActiveUserId = null
+                    lastAccountEnv = null
                     return@onEach
                 }
                 val activeUserId = userState.activeUserId
@@ -77,7 +79,12 @@ class EnvironmentRepositoryImpl(
                 when {
                     accountEnv != null -> {
                         // If the active account has environment data, use it as the current value.
-                        environmentDiskSource.preAuthEnvironmentUrlData = accountEnv
+                        // Only when the account or its server changed: any other update (such as a
+                        // background sync) must not replace the server selected for adding another
+                        // account.
+                        if (activeUserId != lastActiveUserId || accountEnv != lastAccountEnv) {
+                            environmentDiskSource.preAuthEnvironmentUrlData = accountEnv
+                        }
                     }
 
                     activeUserId != lastActiveUserId ||
@@ -90,6 +97,7 @@ class EnvironmentRepositoryImpl(
                     }
                 }
                 lastActiveUserId = activeUserId
+                lastAccountEnv = accountEnv
             }
             .launchIn(scope)
     }
