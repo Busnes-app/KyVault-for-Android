@@ -950,9 +950,9 @@ class VaultKeyringFlowManager(
                         } catch (e: Throwable) {
                             // Restore exact pre-commit kind and provenance state: never delete
                             // durable provenance or a kind record that this flow did not create.
-                            if (createdKindRecord) {
+                            if (previousMetadata == null) {
                                 accountStore.clearAccount(userId)
-                            } else if (previousMetadata != null) {
+                            } else {
                                 accountStore.restoreMetadataOnRollback(previousMetadata)
                             }
                             if (!hadProvenanceBefore) {
@@ -1014,9 +1014,9 @@ class VaultKeyringFlowManager(
                     isKeyring = true,
                 ) ?: true
                 if (!provenanceCommitted) {
-                    if (createdKindRecord) {
+                    if (previousMetadata == null) {
                         accountStore.clearAccount(metadata.vaultUserUuid)
-                    } else if (previousMetadata != null) {
+                    } else {
                         accountStore.restoreMetadataOnRollback(previousMetadata)
                     }
                     UnlockWithKeyringOutcome.Failed(

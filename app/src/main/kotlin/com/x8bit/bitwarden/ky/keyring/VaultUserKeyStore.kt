@@ -487,6 +487,10 @@ class VaultUserKeyStore(
                 )
             }
             true
+        } catch (_: GeneralSecurityException) {
+            runCatching { staged.tmpFile.delete() }
+            cleanupStagingLocked(staged.targetAlias, preserveActive = staged.hasExisting)
+            false
         } catch (_: IOException) {
             runCatching { staged.tmpFile.delete() }
             cleanupStagingLocked(staged.targetAlias, preserveActive = staged.hasExisting)
