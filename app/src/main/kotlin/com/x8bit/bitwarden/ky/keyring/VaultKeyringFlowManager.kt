@@ -544,6 +544,8 @@ class VaultKeyringFlowManager(
                 generateFirstOpenKeys = generateFirstOpenKeys,
                 ctx = ctx,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: VaultKeyringException) {
             return UnlockWithKeyringOutcome.Failed(e.code, e.message ?: "Keyring unlock failed.")
         } catch (e: Exception) {

@@ -22,10 +22,13 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.manager.model.VaultStateEvent
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -120,6 +123,7 @@ class VaultKeyringSignInCoordinator(
     private val sessionCounter = AtomicLong(0L)
     private var pendingBiometricSave: PendingBiometricSave? = null
     private var activeExchangeJob: Job? = null
+    private var lastExchangeJob: Job? = null
 
     private val _stateFlow = MutableStateFlow<SignInState>(SignInState.Idle)
 
@@ -192,12 +196,17 @@ class VaultKeyringSignInCoordinator(
                     fresh = fresh,
                     allowLoopbackHttp = allowLoopbackHttp,
                 )
+                currentCoroutineContext().ensureActive()
                 StartSignInResult.AuthorizeUrl(authorizeUrl)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: VaultKeyringException) {
+                currentCoroutineContext().ensureActive()
                 val msg = e.message ?: "Could not start Krotri sign-in."
                 _stateFlow.value = SignInState.Error(e.code, msg)
                 StartSignInResult.Failed(e.code, msg)
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 val msg = e.message ?: "Could not start Krotri sign-in."
                 _stateFlow.value = SignInState.Error(VaultKeyringErrorCode.UNAVAILABLE, msg)
                 StartSignInResult.Failed(VaultKeyringErrorCode.UNAVAILABLE, msg)
@@ -295,14 +304,21 @@ class VaultKeyringSignInCoordinator(
         }
     }
 
+    internal suspend fun awaitActiveExchangeForTest() {
+        val job = synchronized(stateLock) { lastExchangeJob }
+        job?.join()
+    }
+
     private fun launchTokenExchangeAndUnlock(
         event: VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange,
     ) {
         synchronized(stateLock) {
             activeExchangeJob?.cancel()
-            activeExchangeJob = scope.launch {
+            val job = scope.launch {
                 completeFromReadyEvent(event)
             }
+            activeExchangeJob = job
+            lastExchangeJob = job
         }
     }
 
@@ -323,6 +339,7 @@ class VaultKeyringSignInCoordinator(
                     deviceName = deviceNameProvider(),
                 ),
             )
+            currentCoroutineContext().ensureActive()
             val jwtData = VaultKeyringJsonGuard.parseJwtAccountClaimsOrNull(tokenResp.accessToken)
                 ?: throw VaultKeyringException(
                     VaultKeyringErrorCode.INVALID_TRANSCRIPT,
@@ -354,6 +371,7 @@ class VaultKeyringSignInCoordinator(
                     )
                 },
             )
+            currentCoroutineContext().ensureActive()
 
             when (outcome) {
                 is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed -> {
@@ -371,12 +389,16 @@ class VaultKeyringSignInCoordinator(
                     )
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: VaultKeyringException) {
+            currentCoroutineContext().ensureActive()
             _stateFlow.value = SignInState.Error(
                 code = e.code,
                 message = e.message ?: "Krotri sign-in failed.",
             )
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             _stateFlow.value = SignInState.Error(
                 code = VaultKeyringErrorCode.UNAVAILABLE,
                 message = e.message ?: "Krotri sign-in failed.",
@@ -406,6 +428,7 @@ class VaultKeyringSignInCoordinator(
                     origin = hostedVaultOrigin,
                     accessToken = accessToken,
                 )
+                currentCoroutineContext().ensureActive()
                 if (profileCrypto != null) {
                     authDiskSource.storeAccountCryptographicState(
                         userId = userId,
@@ -414,7 +437,9 @@ class VaultKeyringSignInCoordinator(
                 }
             }
 
+            currentCoroutineContext().ensureActive()
             val unlockResult = vaultRepository.unlockVaultWithKeyringKey(verifiedKey = verifiedKey)
+            currentCoroutineContext().ensureActive()
             if (unlockResult !is VaultUnlockResult.Success) {
                 _stateFlow.value = SignInState.Error(
                     code = VaultKeyringErrorCode.DECRYPT_FAILED,

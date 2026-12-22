@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
@@ -91,6 +92,8 @@ class VaultKeyringSignInCoordinatorTest {
     private var tokenReturnDuplicateKey: Boolean = false
     private var initializeReturns409: Boolean = false
     private var profilePrivateKey: String? = null
+    private var tokenExchangeHook: (() -> Unit)? = null
+    private var nativeStartHook: (() -> Unit)? = null
     private val initializeCalls = AtomicInteger(0)
 
     @BeforeEach
@@ -103,6 +106,7 @@ class VaultKeyringSignInCoordinatorTest {
 
         server.createContext("/identity/connect/native/start") { ex ->
             val body = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            nativeStartHook?.invoke()
             lastKeyringPk = extractJsonString(body, "keyring_pk")
             lastState = extractJsonString(body, "state")
             val cc = extractJsonString(body, "code_challenge")
@@ -126,6 +130,7 @@ class VaultKeyringSignInCoordinatorTest {
         server.createContext("/identity/connect/token") { ex ->
             val rawForm = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             lastTokenFormParams = parseForm(rawForm)
+            tokenExchangeHook?.invoke()
             val jwt = buildTestJwt(sub = testUserUuid, email = testEmail)
             if (tokenReturnDuplicateKey) {
                 sendJson(
@@ -488,6 +493,101 @@ class VaultKeyringSignInCoordinatorTest {
         assertEquals(VaultKeyringErrorCode.INVALID_TRANSCRIPT, err.code)
         assertFalse(h.accountStore.isKeyringAccount(testUserUuid))
     }
+
+    @Test
+    fun `cancelSignIn during token exchange keeps state Idle and saves nothing from late reply`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { 0x42 }
+            val enteredToken = java.util.concurrent.CountDownLatch(1)
+            val releaseToken = java.util.concurrent.CountDownLatch(1)
+            tokenExchangeHook = {
+                enteredToken.countDown()
+                releaseToken.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            val h = createHarness()
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            assertTrue(enteredToken.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+            // User taps Cancel while /identity/connect/token is in flight.
+            h.coordinator.cancelSignIn()
+            assertEquals(
+                VaultKeyringSignInCoordinator.SignInState.Idle,
+                h.coordinator.stateFlow.value,
+            )
+
+            // Now let the late HTTP reply arrive and wait for the background job to settle.
+            releaseToken.countDown()
+            h.coordinator.awaitActiveExchangeForTest()
+            kotlinx.coroutines.delay(150L)
+
+            assertEquals(
+                VaultKeyringSignInCoordinator.SignInState.Idle,
+                h.coordinator.stateFlow.value,
+            )
+            assertFalse(h.accountStore.isKeyringAccount(testUserUuid))
+            assertNull(h.authDiskSource.userState)
+            assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
+            assertFalse(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
+            assertNull(h.unlockedKeyBytes)
+            coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any()) }
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `cancellation during suspending unlock and startSignIn rethrows CancellationException without Error state`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { 0x55 }
+            val h = createHarness()
+            val enteredUnlock = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val holdUnlock = kotlinx.coroutines.CompletableDeferred<Unit>()
+            coEvery { h.vaultRepository.unlockVaultWithKeyringKey(any()) } coAnswers {
+                enteredUnlock.complete(Unit)
+                holdUnlock.await()
+                VaultUnlockResult.Success
+            }
+
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            withTimeout(5_000L) { enteredUnlock.await() }
+
+            // Cancel while suspended inside unlockVaultWithKeyringKey -> CancellationException must
+            // NOT be caught and turned into SignInState.Error.
+            h.coordinator.cancelSignIn()
+            h.coordinator.awaitActiveExchangeForTest()
+            assertEquals(
+                VaultKeyringSignInCoordinator.SignInState.Idle,
+                h.coordinator.stateFlow.value,
+            )
+
+            // Cancelling a coroutine running startSignIn must propagate CancellationException and
+            // must not overwrite Idle with SignInState.Error after cancelSignIn().
+            val enteredStart = java.util.concurrent.CountDownLatch(1)
+            val releaseStart = java.util.concurrent.CountDownLatch(1)
+            nativeStartHook = {
+                enteredStart.countDown()
+                releaseStart.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            val startJob = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch {
+                h.coordinator.startSignIn(allowLoopbackHttp = true)
+            }
+            assertTrue(enteredStart.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            startJob.cancel()
+            h.coordinator.cancelSignIn()
+            releaseStart.countDown()
+            startJob.join()
+            assertTrue(startJob.isCancelled)
+            assertEquals(
+                VaultKeyringSignInCoordinator.SignInState.Idle,
+                h.coordinator.stateFlow.value,
+            )
+        }
 
     private data class Harness(
         val coordinator: VaultKeyringSignInCoordinator,
