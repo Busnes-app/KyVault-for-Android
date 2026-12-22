@@ -24,6 +24,7 @@ import com.x8bit.bitwarden.data.platform.datasource.disk.PushDiskSourceImpl
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSourceImpl
 import com.x8bit.bitwarden.data.platform.datasource.disk.dao.OrganizationEventDao
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.data.platform.datasource.disk.database.PlatformDatabase
 import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.DiskSourceMigrationLogger
 import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.DiskSourceMigrationLoggerImpl
@@ -159,11 +160,13 @@ object PlatformDiskModule {
         @UnencryptedPreferences sharedPreferences: SharedPreferences,
         json: Json,
         flightRecorderDiskSource: FlightRecorderDiskSource,
+        vaultKeyringAccountStore: VaultKeyringAccountStore,
     ): SettingsDiskSource =
         SettingsDiskSourceImpl(
             sharedPreferences = sharedPreferences,
             json = json,
             flightRecorderDiskSource = flightRecorderDiskSource,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
         )
 
     @Provides

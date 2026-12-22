@@ -16,6 +16,7 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSou
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,6 +42,7 @@ internal class UserLogoutManagerImpl(
     private val userNotificationPolicyManager: UserNotificationPolicyManager,
     dispatcherManager: DispatcherManager,
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : UserLogoutManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val mainScope = CoroutineScope(dispatcherManager.main)
@@ -126,18 +128,20 @@ internal class UserLogoutManagerImpl(
                 )
             }
         }
-        authDiskSource.apply {
-            storeEncryptedPin(userId = userId, encryptedPin = encryptedPin)
-            storePinLength(userId = userId, pinLength = pinLength)
-            storePinProtectedUserKey(userId = userId, pinProtectedUserKey = pinProtectedUserKey)
-            storeEphemeralPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = ephemeralPinProtectedUserKeyEnvelope,
-            )
-            storePersistentPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = persistentPinProtectedUserKeyEnvelope,
-            )
+        if (vaultKeyringAccountStore?.isKeyringAccount(userId) != true) {
+            authDiskSource.apply {
+                storeEncryptedPin(userId = userId, encryptedPin = encryptedPin)
+                storePinLength(userId = userId, pinLength = pinLength)
+                storePinProtectedUserKey(userId = userId, pinProtectedUserKey = pinProtectedUserKey)
+                storeEphemeralPinProtectedUserKeyEnvelope(
+                    userId = userId,
+                    pinProtectedUserKeyEnvelope = ephemeralPinProtectedUserKeyEnvelope,
+                )
+                storePersistentPinProtectedUserKeyEnvelope(
+                    userId = userId,
+                    pinProtectedUserKeyEnvelope = persistentPinProtectedUserKeyEnvelope,
+                )
+            }
         }
     }
 

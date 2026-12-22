@@ -7,6 +7,7 @@ import com.bitwarden.sdk.AuthClient
 import com.x8bit.bitwarden.data.vault.manager.model.VaultStateEvent
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.KeyringVerifiedUserKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -67,6 +68,20 @@ interface VaultLockManager {
         email: String,
         kdf: Kdf,
         initUserCryptoMethod: InitUserCryptoMethod,
+        organizationKeys: Map<String, String>?,
+    ): VaultUnlockResult
+
+    /**
+     * Unlocks a keyring account using a typed [KeyringVerifiedUserKey] whose ownership and issuer
+     * have already been verified by the keyring layer.
+     */
+    @Suppress("LongParameterList")
+    suspend fun unlockVaultWithKeyringKey(
+        accountCryptographicState: WrappedAccountCryptographicState,
+        userId: String,
+        email: String,
+        kdf: Kdf,
+        verifiedKey: KeyringVerifiedUserKey,
         organizationKeys: Map<String, String>?,
     ): VaultUnlockResult
 

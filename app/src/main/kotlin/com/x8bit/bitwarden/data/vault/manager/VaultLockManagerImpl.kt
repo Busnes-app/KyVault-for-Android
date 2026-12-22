@@ -53,6 +53,9 @@ import com.x8bit.bitwarden.data.vault.repository.util.statusFor
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.data.vault.repository.util.toVaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.update
+import com.x8bit.bitwarden.ky.keyring.KeyringVerifiedUserKey
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -106,6 +109,8 @@ internal class VaultLockManagerImpl(
     private val keyRotationManager: KeyRotationManager,
     dispatcherManager: DispatcherManager,
     context: Context,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
+    private val vaultUserKeyStore: VaultUserKeyStore? = null,
 ) : VaultLockManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val ioScope = CoroutineScope(dispatcherManager.io)
@@ -191,6 +196,66 @@ internal class VaultLockManagerImpl(
         initUserCryptoMethod: InitUserCryptoMethod,
         organizationKeys: Map<String, String>?,
     ): VaultUnlockResult = withContext(context = NonCancellable) {
+        if (isKeyringOrCorruptedAccount(userId = userId)) {
+            return@withContext VaultUnlockResult.InvalidStateError(
+                error = IllegalStateException(
+                    "Keyring accounts must unlock with a verified keyring key.",
+                ),
+            )
+        }
+        initializeVaultCrypto(
+            accountCryptographicState = accountCryptographicState,
+            userId = userId,
+            email = email,
+            kdf = kdf,
+            initUserCryptoMethod = initUserCryptoMethod,
+            organizationKeys = organizationKeys,
+            isKeyringUnlock = false,
+        )
+    }
+
+    override suspend fun unlockVaultWithKeyringKey(
+        accountCryptographicState: WrappedAccountCryptographicState,
+        userId: String,
+        email: String,
+        kdf: Kdf,
+        verifiedKey: KeyringVerifiedUserKey,
+        organizationKeys: Map<String, String>?,
+    ): VaultUnlockResult = withContext(context = NonCancellable) {
+        val kind = vaultKeyringAccountStore?.getAccountKind(userId)
+        val validOwner = verifiedKey.vaultUserUuid == userId &&
+            (kind == null || kind.issuer == verifiedKey.issuer) &&
+            (vaultKeyringAccountStore == null || kind != null)
+        if (!validOwner) {
+            return@withContext VaultUnlockResult.InvalidStateError(
+                error = IllegalStateException(
+                    "Verified keyring key does not match a valid keyring account record.",
+                ),
+            )
+        }
+        initializeVaultCrypto(
+            accountCryptographicState = accountCryptographicState,
+            userId = userId,
+            email = email,
+            kdf = kdf,
+            initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey(
+                decryptedUserKey = verifiedKey.encodeForSdk(),
+            ),
+            organizationKeys = organizationKeys,
+            isKeyringUnlock = true,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun initializeVaultCrypto(
+        accountCryptographicState: WrappedAccountCryptographicState,
+        userId: String,
+        email: String,
+        kdf: Kdf,
+        initUserCryptoMethod: InitUserCryptoMethod,
+        organizationKeys: Map<String, String>?,
+        isKeyringUnlock: Boolean,
+    ): VaultUnlockResult =
         flow {
             setVaultToUnlocking(userId = userId)
             emit(
@@ -234,6 +299,7 @@ internal class VaultLockManagerImpl(
                                     onUnlockSuccess(
                                         userId = userId,
                                         initUserCryptoMethod = initUserCryptoMethod,
+                                        isKeyringUnlock = isKeyringUnlock,
                                     )
                                 }
                                 .onVaultUnlockError {
@@ -248,7 +314,6 @@ internal class VaultLockManagerImpl(
         }
             .onCompletion { setVaultToNotUnlocking(userId = userId) }
             .first()
-    }
 
     private fun onUnlockError(
         userId: String,
@@ -261,15 +326,23 @@ internal class VaultLockManagerImpl(
     private suspend fun onUnlockSuccess(
         userId: String,
         initUserCryptoMethod: InitUserCryptoMethod,
+        isKeyringUnlock: Boolean,
     ) {
         Timber.d("[Auth] Vault unlocked, method: %s", initUserCryptoMethod.logTag)
+        val isKeyring = isKeyringUnlock || isKeyringOrCorruptedAccount(userId = userId)
         processMasterPassword(initUserCryptoMethod = initUserCryptoMethod, userId = userId)
         clearInvalidUnlockCount(userId = userId)
-        trustedDeviceManager.trustThisDeviceIfNecessary(userId = userId)
+        if (!isKeyring) {
+            trustedDeviceManager.trustThisDeviceIfNecessary(userId = userId)
+        }
         updateKdfIfNeeded(userId = userId, initUserCryptoMethod = initUserCryptoMethod)
-        pinProtectedUserKeyManager.migratePinProtectedUserKeyIfNeeded(userId = userId)
+        if (!isKeyring) {
+            pinProtectedUserKeyManager.migratePinProtectedUserKeyIfNeeded(userId = userId)
+        }
         setVaultToUnlocked(userId = userId)
-        keyRotationManager.rotateAutoUnlockKey(userId = userId)
+        if (!isKeyring) {
+            keyRotationManager.rotateAutoUnlockKey(userId = userId)
+        }
         keyRotationManager.rotateAuthenticatorSyncKey(userId = userId)
     }
 
@@ -405,6 +478,10 @@ internal class VaultLockManagerImpl(
     }
 
     private fun storeUserAutoUnlockKeyIfNecessary(userId: String) {
+        if (isKeyringOrCorruptedAccount(userId = userId)) {
+            authDiskSource.storeUserAutoUnlockKey(userId = userId, userAutoUnlockKey = null)
+            return
+        }
         val vaultTimeout = settingsRepository.getVaultTimeoutStateFlow(userId = userId).value
         if (vaultTimeout == VaultTimeout.Never &&
             authDiskSource.getUserAutoUnlockKey(userId = userId) == null
@@ -538,6 +615,13 @@ internal class VaultLockManagerImpl(
         userId: String,
         vaultTimeout: VaultTimeout,
     ) {
+        if (isKeyringOrCorruptedAccount(userId = userId)) {
+            authDiskSource.storeUserAutoUnlockKey(
+                userId = userId,
+                userAutoUnlockKey = null,
+            )
+            return
+        }
         if (vaultTimeout != VaultTimeout.Never) {
             // Clear the user encryption keys
             authDiskSource.storeUserAutoUnlockKey(
@@ -599,7 +683,14 @@ internal class VaultLockManagerImpl(
         // immediate time interval timeout. Without this check it would be automatically switch
         // the active user back to an authenticated user if one exists.
         if (isUserLoggedOut(userId = userId)) return
-        val vaultTimeout = settingsRepository.getVaultTimeoutStateFlow(userId = userId).value
+        val rawVaultTimeout = settingsRepository.getVaultTimeoutStateFlow(userId = userId).value
+        val vaultTimeout = if (isKeyringOrCorruptedAccount(userId = userId) &&
+            rawVaultTimeout == VaultTimeout.Never
+        ) {
+            VaultTimeout.FifteenMinutes
+        } else {
+            rawVaultTimeout
+        }
         val vaultTimeoutAction = settingsRepository
             .getVaultTimeoutActionStateFlow(userId = userId)
             .value
@@ -722,6 +813,13 @@ internal class VaultLockManagerImpl(
             initUserCryptoMethod = initUserCryptoMethod,
             organizationKeys = organizationKeys,
         )
+    }
+
+    private fun isKeyringOrCorruptedAccount(userId: String): Boolean {
+        val store = vaultKeyringAccountStore ?: return false
+        if (store.isKeyringAccount(userId)) return true
+        return !store.hasValidKindRecord(userId) &&
+            vaultUserKeyStore?.hasCachedRecordForAccount(userId) == true
     }
 
     private fun isUserLoggedOut(userId: String): Boolean {

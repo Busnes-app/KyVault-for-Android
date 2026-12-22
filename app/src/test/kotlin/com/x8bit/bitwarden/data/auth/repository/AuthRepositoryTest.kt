@@ -27,6 +27,7 @@ import com.bitwarden.crypto.HashPurpose
 import com.bitwarden.crypto.Kdf
 import com.bitwarden.crypto.RsaKeyPair
 import com.bitwarden.crypto.TrustDeviceResponse
+import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.datasource.disk.model.ServerConfig
 import com.bitwarden.data.datasource.disk.util.FakeConfigDiskSource
@@ -7724,6 +7725,79 @@ class AuthRepositoryTest {
                 LoginResult.Error(error = MissingPropertyException("Key Connector Response")),
                 continueResult,
             )
+        }
+
+    @Test
+    fun `password login refuses existing keyring account before mutating state`() =
+        runTest {
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            ).apply {
+                registerOrVerifyAccount(
+                    VaultKeyringAccountStore.KeyringAccountMetadata(
+                        vaultUserUuid = USER_ID_1,
+                        issuer = "https://id.krotri.app",
+                        orgId = "org-1",
+                        kyUserId = "ky-1",
+                        keyVersion = 1,
+                        hasMasterPassword = false,
+                    ),
+                )
+            }
+            val guardedRepo = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = keyringStore,
+            )
+            setupPasswordLoginSuccess()
+
+            val result = guardedRepo.login(
+                email = EMAIL,
+                password = PASSWORD,
+            )
+
+            assertTrue(result is LoginResult.Error)
+            assertNull(fakeAuthDiskSource.userState)
+            assertNull(fakeAuthDiskSource.getAccountTokens(USER_ID_1))
+            coVerify(exactly = 0) {
+                vaultRepository.unlockVault(
+                    accountCryptographicState = any(),
+                    userId = any(),
+                    email = any(),
+                    kdf = any(),
+                    initUserCryptoMethod = any(),
+                    organizationKeys = any(),
+                )
+            }
         }
 
     private fun setupPasswordLoginSuccess() {

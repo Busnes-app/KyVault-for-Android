@@ -1,6 +1,8 @@
 package com.x8bit.bitwarden.ky.keyring
 
 import android.content.Context
+import android.os.SystemClock
+import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -8,6 +10,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
+/**
+ * Hilt DI providers for the Android keyring subsystem.
+ */
 @Module
 @InstallIn(SingletonComponent::class)
 object VaultKeyringModule {
@@ -34,9 +39,12 @@ object VaultKeyringModule {
         apiClient: VaultKeyringApiClient,
         accountStore: VaultKeyringAccountStore,
         userKeyStore: VaultUserKeyStore,
+        authDiskSource: AuthDiskSource,
     ): VaultKeyringFlowManager = VaultKeyringFlowManager(
         apiClient = apiClient,
         accountStore = accountStore,
         userKeyStore = userKeyStore,
+        elapsedRealtimeMs = SystemClock::elapsedRealtime,
+        authDiskSource = authDiskSource,
     )
 }

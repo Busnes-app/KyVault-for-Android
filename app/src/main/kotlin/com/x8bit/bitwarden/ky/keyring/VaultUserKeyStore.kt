@@ -6,6 +6,10 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -58,6 +62,9 @@ class VaultUserKeyStore(
         fun deleteKey(alias: String)
         fun createEncryptCipher(key: SecretKey): Cipher
         fun createDecryptCipher(key: SecretKey, iv: ByteArray): Cipher
+        /** Returns `true` if a key exists for [alias] in the backing keystore. */
+        fun hasKey(alias: String): Boolean =
+            runCatching { getKey(alias) != null }.getOrDefault(true)
     }
 
     sealed class PrepareResult {
@@ -75,8 +82,10 @@ class VaultUserKeyStore(
     }
 
     sealed class DecryptResult {
-        /** Decrypted 64-byte user key; caller MUST zero [userKey] after passing to `DecryptedKey`. */
-        data class Success(val userKey: ByteArray) : DecryptResult()
+        /** Verified 64-byte user key; caller MUST wipe [verifiedKey] after passing to unlock. */
+        data class Success(val verifiedKey: KeyringVerifiedUserKey) : DecryptResult() {
+            val userKey: ByteArray get() = verifiedKey.copyRawKeyBytes()
+        }
 
         /** Keystore invalidated, tampered, or scope mismatch; cache wiped; never re-initialize user key. */
         data object Invalidated : DecryptResult()
@@ -84,6 +93,10 @@ class VaultUserKeyStore(
 
     private val lock = Any()
     private var pendingSaveAlias: String? = null
+    private val _changesFlow = MutableStateFlow(0L)
+
+    /** Monotonic revision emitted whenever the cached key record is saved or wiped. */
+    val changesFlow: StateFlow<Long> = _changesFlow.asStateFlow()
 
     private val primaryRecordFile: File
         get() = File(recordDir, VaultUserKeyRecordFormat.RECORD_FILENAME)
@@ -168,6 +181,32 @@ class VaultUserKeyStore(
 
     fun hasCachedRecord(): Boolean = synchronized(lock) {
         recordFileFor(activeAliasLocked()).isFile
+    }
+
+    /**
+     * Returns `true` ONLY when [vaultUserUuid] (and [issuer], when provided) owns a valid cached
+     * record on disk AND its backing Keystore alias is present.
+     */
+    fun hasCachedKeyFor(
+        vaultUserUuid: String,
+        issuer: String? = null,
+    ): Boolean = synchronized(lock) {
+        val pointer = readPointerLocked()
+        if (pointer.malformed) return@synchronized false
+        if (pointer.vaultUserUuid != vaultUserUuid) return@synchronized false
+        if (issuer != null && pointer.issuer != issuer) return@synchronized false
+        recordFileFor(pointer.alias).isFile && keyStoreBackend.hasKey(pointer.alias)
+    }
+
+    /**
+     * Returns `true` when any cached keyring record or pointer on disk belongs to [vaultUserUuid],
+     * used for fail-closed checks when a keyring account kind record is missing.
+     */
+    fun hasCachedRecordForAccount(vaultUserUuid: String): Boolean = synchronized(lock) {
+        val pointer = readPointerLocked()
+        if (pointer.malformed) return@synchronized false
+        pointer.vaultUserUuid == vaultUserUuid &&
+            (recordFileFor(pointer.alias).isFile || aliasPointerFile.isFile)
     }
 
     /**
@@ -258,6 +297,7 @@ class VaultUserKeyStore(
             val oldAlias = otherAlias(targetAlias)
             runCatching { keyStoreBackend.deleteKey(oldAlias) }
             runCatching { recordFileFor(oldAlias).delete() }
+            _changesFlow.update { it + 1L }
             true
         } catch (_: GeneralSecurityException) {
             cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
@@ -286,6 +326,17 @@ class VaultUserKeyStore(
             wipeLocked()
             return@synchronized PrepareResult.Invalidated
         }
+        // Check owner BEFORE touching any staging alias or wiping a missing record so another
+        // account's cached unlock can never be destroyed.
+        if (expectedVaultUserUuid != null && pointer.vaultUserUuid != null) {
+            val issuerMatches = expectedIssuer == null ||
+                pointer.issuer == null ||
+                pointer.issuer == expectedIssuer
+            val ownerMatches = pointer.vaultUserUuid == expectedVaultUserUuid && issuerMatches
+            if (!ownerMatches) {
+                return@synchronized PrepareResult.DifferentAccount
+            }
+        }
         val activeAlias = pointer.alias
         // If no save is in progress, clean up any orphaned staging key/file from a prior process death.
         if (pendingSaveAlias == null) {
@@ -295,14 +346,8 @@ class VaultUserKeyStore(
         }
         val file = recordFileFor(activeAlias)
         if (!file.isFile) {
+            wipeLocked()
             return@synchronized PrepareResult.Invalidated
-        }
-        if (expectedVaultUserUuid != null && pointer.vaultUserUuid != null) {
-            val ownerMatches = pointer.vaultUserUuid == expectedVaultUserUuid &&
-                (expectedIssuer == null || pointer.issuer == null || pointer.issuer == expectedIssuer)
-            if (!ownerMatches) {
-                return@synchronized PrepareResult.DifferentAccount
-            }
         }
         val parsed = runCatching { VaultUserKeyRecordFormat.decode(file.readBytes()) }.getOrNull()
             ?: run {
@@ -365,7 +410,13 @@ class VaultUserKeyStore(
                 wipeLocked()
                 DecryptResult.Invalidated
             } else {
-                DecryptResult.Success(plain)
+                DecryptResult.Success(
+                    verifiedKey = KeyringVerifiedUserKey.Verified(
+                        vaultUserUuid = scope.vaultUserUuid,
+                        issuer = scope.issuer,
+                        rawKey = plain,
+                    ),
+                )
             }
         } catch (_: GeneralSecurityException) {
             wipeLocked()
@@ -382,10 +433,13 @@ class VaultUserKeyStore(
      */
     fun wipeForAccount(vaultUserUuid: String, issuer: String? = null): Boolean = synchronized(lock) {
         val pointer = readPointerLocked()
-        val hasAnyRecord = recordFileFor(pointer.alias).isFile ||
+        val hasAnyFile = recordFileFor(pointer.alias).isFile ||
             primaryRecordFile.isFile ||
-            altRecordFile.isFile
-        if (!hasAnyRecord) {
+            altRecordFile.isFile ||
+            aliasPointerFile.isFile
+        val hasAnyKey = keyStoreBackend.hasKey(PRIMARY_KEYSTORE_ALIAS) ||
+            keyStoreBackend.hasKey(ALT_KEYSTORE_ALIAS)
+        if (!hasAnyFile && !hasAnyKey) {
             return@synchronized false
         }
         val ownerMatches = when {
@@ -428,6 +482,7 @@ class VaultUserKeyStore(
         runCatching { File(recordDir, "${aliasPointerFile.name}.tmp").delete() }
         runCatching { keyStoreBackend.deleteKey(PRIMARY_KEYSTORE_ALIAS) }
         runCatching { keyStoreBackend.deleteKey(ALT_KEYSTORE_ALIAS) }
+        _changesFlow.update { it + 1L }
     }
 
     private fun atomicWrite(target: File, bytes: ByteArray) {
@@ -458,6 +513,9 @@ class VaultUserKeyStore(
 
         override fun getKey(alias: String): SecretKey? =
             loadStore().getKey(alias, null) as? SecretKey
+
+        override fun hasKey(alias: String): Boolean =
+            runCatching { loadStore().containsAlias(alias) }.getOrDefault(true)
 
         override fun generateKey(alias: String): SecretKey {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)

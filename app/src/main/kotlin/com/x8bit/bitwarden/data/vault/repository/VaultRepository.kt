@@ -21,6 +21,7 @@ import com.x8bit.bitwarden.data.vault.repository.model.GenerateTotpResult
 import com.x8bit.bitwarden.data.vault.repository.model.ImportCredentialsResult
 import com.x8bit.bitwarden.data.vault.repository.model.TotpCodeResult
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.KeyringVerifiedUserKey
 import com.x8bit.bitwarden.ui.vault.feature.vault.model.VaultFilterType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -112,6 +113,13 @@ interface VaultRepository :
     suspend fun unlockVaultWithDecryptedUserKey(
         userId: String,
         decryptedUserKey: String,
+    ): VaultUnlockResult
+
+    /**
+     * Attempt to unlock the vault for a keyring account using a verified keyring key.
+     */
+    suspend fun unlockVaultWithKeyringKey(
+        verifiedKey: KeyringVerifiedUserKey,
     ): VaultUnlockResult
 
     /**

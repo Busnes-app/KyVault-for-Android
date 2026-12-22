@@ -1534,6 +1534,11 @@ internal class AuthRepositoryImpl(
             ?.activeAccount
             ?.profile
             ?: return ValidatePinResult.Error(error = NoActiveUserException())
+        if (vaultKeyringAccountStore?.isKeyringAccount(activeAccount.userId) == true) {
+            return ValidatePinResult.Error(
+                error = IllegalStateException("PIN unlock is disabled for keyring accounts."),
+            )
+        }
         val pinProtectedUserKeyEnvelope = authDiskSource
             .getPinProtectedUserKeyEnvelope(userId = activeAccount.userId)
             ?: return ValidatePinResult.Error(
@@ -1752,6 +1757,15 @@ internal class AuthRepositoryImpl(
         )
         val profile = userStateJson.activeAccount.profile
         val userId = profile.userId
+        if (vaultKeyringAccountStore?.isKeyringAccount(userId) == true) {
+            return@userStateTransaction LoginResult.Error(
+                errorMessage = "This account uses Krotri sign-in on this device. " +
+                    "Please sign in with your Krotri account.",
+                error = IllegalStateException(
+                    "Password sign-in is disabled for keyring accounts.",
+                ),
+            )
+        }
         authDiskSource.storeAccountTokens(
             userId = userId,
             accountTokens = AccountTokensJson(

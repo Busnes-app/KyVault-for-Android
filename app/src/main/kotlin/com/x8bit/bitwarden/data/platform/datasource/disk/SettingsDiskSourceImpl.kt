@@ -11,11 +11,14 @@ import com.bitwarden.ui.platform.feature.settings.appearance.model.AppTheme
 import com.x8bit.bitwarden.data.platform.manager.model.AppResumeScreenData
 import com.x8bit.bitwarden.data.platform.repository.model.UriMatchType
 import com.x8bit.bitwarden.data.platform.repository.model.VaultSection
+import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.serialization.json.Json
+import timber.log.Timber
 import java.time.Instant
 
 private const val APP_LANGUAGE_KEY = "appLocale"
@@ -70,6 +73,7 @@ class SettingsDiskSourceImpl(
     private val sharedPreferences: SharedPreferences,
     private val json: Json,
     flightRecorderDiskSource: FlightRecorderDiskSource,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : BaseDiskSource(sharedPreferences = sharedPreferences),
     SettingsDiskSource,
     FlightRecorderDiskSource by flightRecorderDiskSource {
@@ -272,7 +276,11 @@ class SettingsDiskSourceImpl(
         }
 
     override fun clearData(userId: String) {
-        storeVaultTimeoutInMinutes(userId = userId, vaultTimeoutInMinutes = null)
+        putInt(
+            key = VAULT_TIME_IN_MINUTES_KEY.appendIdentifier(userId),
+            value = null,
+        )
+        getMutableVaultTimeoutInMinutesFlow(userId = userId).tryEmit(null)
         storeVaultTimeoutAction(userId = userId, vaultTimeoutAction = null)
         storeDefaultUriMatchType(userId = userId, uriMatchType = null)
         storeAutoCopyTotpDisabled(userId = userId, isAutomaticallyCopyTotpDisabled = null)
@@ -523,8 +531,14 @@ class SettingsDiskSourceImpl(
         getMutableLastSyncFlow(userId = userId)
             .onSubscription { emit(getLastSyncTime(userId = userId)) }
 
-    override fun getVaultTimeoutInMinutes(userId: String): Int? =
-        getInt(key = VAULT_TIME_IN_MINUTES_KEY.appendIdentifier(userId))
+    override fun getVaultTimeoutInMinutes(userId: String): Int? {
+        val stored = getInt(key = VAULT_TIME_IN_MINUTES_KEY.appendIdentifier(userId))
+        return if (stored == null && vaultKeyringAccountStore?.isKeyringAccount(userId) == true) {
+            VaultTimeout.FifteenMinutes.vaultTimeoutInMinutes
+        } else {
+            stored
+        }
+    }
 
     override fun getVaultTimeoutInMinutesFlow(userId: String): Flow<Int?> =
         getMutableVaultTimeoutInMinutesFlow(userId = userId)
@@ -534,6 +548,19 @@ class SettingsDiskSourceImpl(
         userId: String,
         vaultTimeoutInMinutes: Int?,
     ) {
+        if (vaultTimeoutInMinutes == VaultTimeout.Never.vaultTimeoutInMinutes &&
+            vaultKeyringAccountStore?.isKeyringAccount(userId) == true
+        ) {
+            Timber.w("Refusing VaultTimeout.Never write for keyring account.")
+            val fallback = getInt(key = VAULT_TIME_IN_MINUTES_KEY.appendIdentifier(userId))
+                ?: VaultTimeout.FifteenMinutes.vaultTimeoutInMinutes
+            putInt(
+                key = VAULT_TIME_IN_MINUTES_KEY.appendIdentifier(userId),
+                value = fallback,
+            )
+            getMutableVaultTimeoutInMinutesFlow(userId = userId).tryEmit(fallback)
+            return
+        }
         putInt(
             key = VAULT_TIME_IN_MINUTES_KEY.appendIdentifier(userId),
             value = vaultTimeoutInMinutes,

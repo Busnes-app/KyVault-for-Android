@@ -3,6 +3,7 @@ package com.x8bit.bitwarden.data.auth.manager
 import app.cash.turbine.test
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
+import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.network.model.GetTokenResponseJson
 import com.bitwarden.network.model.KdfTypeJson
@@ -24,6 +25,7 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkPolicy
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -405,6 +407,84 @@ class UserStateManagerTest {
                 assertFalse(afterClear.activeAccount.hasKeyringWrap)
                 assertTrue(afterClear.activeAccount.needsMasterPassword)
             }
+        }
+    @Test
+    fun `keyring account reflects biometrics, refuses PIN unlock, and cleans orphaned kinds`() =
+        runTest {
+            val keyringPrefs = FakeSharedPreferences()
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = keyringPrefs,
+                packageName = "org.kysecurity.vault",
+            ).apply {
+                registerOrVerifyAccount(
+                    VaultKeyringAccountStore.KeyringAccountMetadata(
+                        vaultUserUuid = USER_ID_1,
+                        issuer = "https://id.krotri.app",
+                        orgId = "org-1",
+                        kyUserId = "ky-1",
+                        keyVersion = 1,
+                        hasMasterPassword = false,
+                    ),
+                )
+                // Orphaned kind record not present in userState should be removed on init.
+                registerOrVerifyAccount(
+                    VaultKeyringAccountStore.KeyringAccountMetadata(
+                        vaultUserUuid = "orphan-uuid",
+                        issuer = "https://id.krotri.app",
+                        orgId = "org-1",
+                        kyUserId = "ky-orphan",
+                        keyVersion = 1,
+                        hasMasterPassword = false,
+                    ),
+                )
+            }
+            val userKeyStoreChanges = MutableStateFlow(0L)
+            var hasCachedKey = true
+            val mockUserKeyStore = mockk<VaultUserKeyStore> {
+                every { changesFlow } returns userKeyStoreChanges
+                every {
+                    hasCachedKeyFor(USER_ID_1, "https://id.krotri.app")
+                } answers { hasCachedKey }
+                every { hasCachedRecordForAccount(any()) } returns false
+            }
+
+            // Stale PIN exists on disk for USER_ID_1; keyring account must never select PIN unlock.
+            fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+            fakeAuthDiskSource.storeEncryptedPin(USER_ID_1, "stale-pin")
+            fakeAuthDiskSource.storePersistentPinProtectedUserKeyEnvelope(USER_ID_1, "stale-env")
+
+            val manager = UserStateManagerImpl(
+                authDiskSource = fakeAuthDiskSource,
+                firstTimeActionManager = firstTimeActionManager,
+                vaultLockManager = vaultLockManager,
+                dispatcherManager = dispatcherManager,
+                policyManager = policyManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+
+            // Startup reconciliation removed orphan-uuid while keeping active USER_ID_1.
+            assertFalse(keyringStore.isKeyringAccount("orphan-uuid"))
+            assertTrue(keyringStore.isKeyringAccount(USER_ID_1))
+
+            val activeAccount = manager.userStateFlow.value!!.activeAccount
+            assertTrue(activeAccount.hasKeyringWrap)
+            assertTrue(activeAccount.isBiometricsEnabled)
+            assertEquals(VaultUnlockType.MASTER_PASSWORD, activeAccount.vaultUnlockType)
+
+            // When cached keyring key is cleared, isBiometricsEnabled becomes false.
+            hasCachedKey = false
+            userKeyStoreChanges.value = 1L
+            assertFalse(manager.userStateFlow.value!!.activeAccount.isBiometricsEnabled)
+
+            // Missing kind record with cached keyring key fails closed and refuses PIN.
+            keyringStore.clearAccount(USER_ID_1)
+            every { mockUserKeyStore.hasCachedRecordForAccount(USER_ID_1) } returns true
+            userKeyStoreChanges.value = 2L
+            val failClosedAccount = manager.userStateFlow.value!!.activeAccount
+            assertTrue(failClosedAccount.hasKeyringWrap)
+            assertFalse(failClosedAccount.isBiometricsEnabled)
+            assertEquals(VaultUnlockType.MASTER_PASSWORD, failClosedAccount.vaultUnlockType)
         }
 }
 

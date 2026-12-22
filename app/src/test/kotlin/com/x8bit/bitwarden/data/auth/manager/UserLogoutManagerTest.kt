@@ -20,6 +20,7 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSou
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -431,6 +432,65 @@ class UserLogoutManagerTest {
         verify(exactly = 1) {
             vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
             vaultKeyringFlowManager.wipeForTier2(USER_ID_1)
+        }
+    }
+
+    @Test
+    fun `softLogout skips PIN restore for keyring account while Tier 2 keeps non-keyring PIN`() {
+        val mockKeyringAccountStore = mockk<VaultKeyringAccountStore> {
+            every { isKeyringAccount(USER_ID_1) } returns true
+            every { isKeyringAccount(USER_ID_2) } returns false
+        }
+        val manager = UserLogoutManagerImpl(
+            authDiskSource = authDiskSource,
+            generatorDiskSource = generatorDiskSource,
+            passwordHistoryDiskSource = passwordHistoryDiskSource,
+            pushDiskSource = pushDiskSource,
+            settingsDiskSource = settingsDiskSource,
+            toastManager = toastManager,
+            vaultDiskSource = vaultDiskSource,
+            vaultSdkSource = vaultSdkSource,
+            dispatcherManager = FakeDispatcherManager(),
+            credentialExchangeRegistryManager = credentialExchangeRegistryManager,
+            userNotificationPolicyManager = userNotificationPolicyManager,
+            vaultKeyringFlowManager = vaultKeyringFlowManager,
+            vaultKeyringAccountStore = mockKeyringAccountStore,
+        )
+        setupSoftLogoutStubs(userId = USER_ID_1)
+        every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_1) } returns false
+        every {
+            authDiskSource.storeAccountTokens(userId = USER_ID_2, accountTokens = null)
+        } just runs
+
+        // Keyring account softLogout does NOT restore PIN material.
+        manager.softLogout(userId = USER_ID_1, reason = LogoutReason.Timeout)
+        verify(exactly = 0) {
+            authDiskSource.storeEncryptedPin(userId = USER_ID_1, encryptedPin = any())
+            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                userId = USER_ID_1,
+                pinProtectedUserKeyEnvelope = any(),
+            )
+            authDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
+                userId = USER_ID_1,
+                pinProtectedUserKeyEnvelope = any(),
+            )
+        }
+
+        // Non-keyring account Tier 2 wipe does NOT clear PIN material.
+        manager.wipeTokensAndKeyringForTier2(
+            userId = USER_ID_2,
+            reason = LogoutReason.RefreshForbidden,
+        )
+        verify(exactly = 0) {
+            authDiskSource.storeEncryptedPin(userId = USER_ID_2, encryptedPin = any())
+            authDiskSource.storePinLength(userId = USER_ID_2, pinLength = any())
+            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                userId = USER_ID_2,
+                pinProtectedUserKeyEnvelope = any(),
+            )
+        }
+        verify(exactly = 1) {
+            vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
         }
     }
 

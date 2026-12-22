@@ -4,6 +4,7 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -333,5 +334,123 @@ class VaultUserKeyStoreTest {
         assertEquals(VaultUserKeyStore.PrepareResult.Invalidated, store.prepareUnlock())
         assertFalse(store.hasCachedRecord())
         assertTrue(backend.keys.isEmpty())
+    }
+
+    @Test
+    fun `missing record file cleans orphaned aliases on prepareUnlock and wipeForAccount`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val keyA = ByteArray(64) { (it + 41).toByte() }
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, keyA, scope))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+
+        // Delete the encrypted record file while leaving pointer and Keystore alias behind.
+        assertTrue(File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).delete())
+        assertFalse(store.hasCachedRecord())
+
+        // prepareUnlock for the owning account cleans up the orphaned alias and pointer.
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.Invalidated,
+            store.prepareUnlock(
+                expectedVaultUserUuid = scope.vaultUserUuid,
+                expectedIssuer = scope.issuer,
+            ),
+        )
+        assertTrue(backend.keys.isEmpty())
+        assertFalse(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).exists())
+
+        // Repeat and verify wipeForAccount also cleans orphaned aliases without the record file.
+        val encReady2 = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady2.cipher, keyA, scope))
+        assertTrue(File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).delete())
+
+        assertTrue(store.wipeForAccount(scope.vaultUserUuid, scope.issuer))
+        assertTrue(backend.keys.isEmpty())
+        assertFalse(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).exists())
+    }
+
+    @Test
+    fun `prepareUnlock checks owner before cleaning staging alias or missing record`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val scopeB = scope.copy(userId = "user-B", vaultUserUuid = "vault-uuid-B")
+        val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
+        val keyB = ByteArray(64) { (it + 61).toByte() }
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, keyB, scopeB))
+        // Stage an alternate key (simulating an interrupted re-save for B).
+        assertTrue(store.prepareSave() is VaultUserKeyStore.PrepareResult.Ready)
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+
+        // Account A calling prepareUnlock must stop at owner check without touching B's aliases.
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.DifferentAccount,
+            store.prepareUnlock(
+                expectedVaultUserUuid = scopeA.vaultUserUuid,
+                expectedIssuer = scopeA.issuer,
+            ),
+        )
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+
+        // Even without the record file, Account A must not wipe B's aliases when pointer names B.
+        assertTrue(File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).delete())
+        assertEquals(
+            VaultUserKeyStore.PrepareResult.DifferentAccount,
+            store.prepareUnlock(
+                expectedVaultUserUuid = scopeA.vaultUserUuid,
+                expectedIssuer = scopeA.issuer,
+            ),
+        )
+        assertEquals(
+            setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
+            backend.keys.keys,
+        )
+    }
+
+    @Test
+    fun `hasCachedKeyFor and verifiedKey bind owner, track changesFlow, and wipe key bytes`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val userKey = ByteArray(64) { (it + 19).toByte() }
+        val initialGen = store.changesFlow.value
+
+        assertFalse(store.hasCachedKeyFor(scope.vaultUserUuid, scope.issuer))
+        assertFalse(store.hasCachedRecordForAccount(scope.vaultUserUuid))
+
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, userKey, scope))
+        assertTrue(store.changesFlow.value > initialGen)
+
+        assertTrue(store.hasCachedKeyFor(scope.vaultUserUuid, scope.issuer))
+        assertTrue(store.hasCachedRecordForAccount(scope.vaultUserUuid))
+        assertFalse(store.hasCachedKeyFor("other-uuid", scope.issuer))
+        assertFalse(store.hasCachedKeyFor(scope.vaultUserUuid, "https://other.issuer"))
+
+        val decReady = store.prepareUnlock(
+            expectedVaultUserUuid = scope.vaultUserUuid,
+            expectedIssuer = scope.issuer,
+        ) as VaultUserKeyStore.PrepareResult.Ready
+        val success = store.finishUnlock(decReady.cipher, scope)
+            as VaultUserKeyStore.DecryptResult.Success
+        assertEquals(scope.vaultUserUuid, success.verifiedKey.vaultUserUuid)
+        assertEquals(scope.issuer, success.verifiedKey.issuer)
+        assertArrayEquals(userKey, success.verifiedKey.copyRawKeyBytes())
+        success.verifiedKey.wipe()
+        assertThrows(IllegalStateException::class.java) {
+            success.verifiedKey.copyRawKeyBytes()
+        }
+
+        // Deleting Keystore alias makes hasCachedKeyFor return false even if record file remains.
+        backend.keys.clear()
+        assertFalse(store.hasCachedKeyFor(scope.vaultUserUuid, scope.issuer))
     }
 }

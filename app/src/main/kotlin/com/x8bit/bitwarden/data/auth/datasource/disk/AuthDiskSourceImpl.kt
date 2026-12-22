@@ -16,6 +16,7 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.serializer.WrappedAccountCryptographicStateSerializer
 import com.x8bit.bitwarden.data.auth.repository.util.toAccountCryptographicState
 import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.LegacySecureStorageMigrator
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.onSubscription
@@ -76,6 +77,7 @@ class AuthDiskSourceImpl(
     sharedPreferences: SharedPreferences,
     legacySecureStorageMigrator: LegacySecureStorageMigrator,
     private val json: Json,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : BaseEncryptedDiskSource(
     encryptedSharedPreferences = encryptedSharedPreferences,
     keystoreEncryptedPreferences = keystoreEncryptedPreferences,
@@ -257,6 +259,10 @@ class AuthDiskSourceImpl(
     ): Boolean? = getBoolean(key = SHOULD_TRUST_DEVICE_KEY.appendIdentifier(userId))
 
     override fun storeShouldTrustDevice(userId: String, shouldTrustDevice: Boolean?) {
+        if (shouldTrustDevice == true && isKeyringAccount(userId)) {
+            Timber.w("Refusing shouldTrustDevice=true write for keyring account.")
+            return
+        }
         putBoolean(SHOULD_TRUST_DEVICE_KEY.appendIdentifier(userId), shouldTrustDevice)
     }
 
@@ -311,6 +317,10 @@ class AuthDiskSourceImpl(
         userId: String,
         userAutoUnlockKey: String?,
     ) {
+        if (userAutoUnlockKey != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing userAutoUnlockKey write for keyring account.")
+            return
+        }
         putEncryptedString(
             key = USER_AUTO_UNLOCK_KEY_KEY.appendIdentifier(userId),
             value = userAutoUnlockKey,
@@ -325,6 +335,10 @@ class AuthDiskSourceImpl(
         userId: String,
         deviceKey: String?,
     ) {
+        if (deviceKey != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing deviceKey write for keyring account.")
+            return
+        }
         putEncryptedString(key = DEVICE_KEY_KEY.appendIdentifier(userId), value = deviceKey)
     }
 
@@ -349,6 +363,10 @@ class AuthDiskSourceImpl(
             ?.toByteArray(Charsets.ISO_8859_1)
 
     override fun storeUserBiometricInitVector(userId: String, iv: ByteArray?) {
+        if (iv != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing userBiometricInitVector write for keyring account.")
+            return
+        }
         putEncryptedString(
             key = BIOMETRICS_INIT_VECTOR_KEY.appendIdentifier(userId),
             value = iv?.toString(Charsets.ISO_8859_1),
@@ -362,6 +380,10 @@ class AuthDiskSourceImpl(
         userId: String,
         biometricsKey: String?,
     ) {
+        if (biometricsKey != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing userBiometricUnlockKey write for keyring account.")
+            return
+        }
         putEncryptedString(
             key = BIOMETRICS_UNLOCK_KEY.appendIdentifier(userId),
             value = biometricsKey,
@@ -390,6 +412,10 @@ class AuthDiskSourceImpl(
         pinProtectedUserKey: String?,
         inMemoryOnly: Boolean,
     ) {
+        if (pinProtectedUserKey != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing pinProtectedUserKey write for keyring account.")
+            return
+        }
         ephemeralPinProtectedUserKeys[userId] = pinProtectedUserKey
         if (inMemoryOnly) return
         putString(
@@ -424,6 +450,10 @@ class AuthDiskSourceImpl(
         userId: String,
         pinProtectedUserKeyEnvelope: String?,
     ) {
+        if (pinProtectedUserKeyEnvelope != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing ephemeralPinProtectedUserKeyEnvelope write for keyring account.")
+            return
+        }
         ephemeralPinProtectedUserKeyEnvelopes[userId] = pinProtectedUserKeyEnvelope
         getMutableEphemeralPinProtectedUserKeyEnvelopeFlow(userId = userId)
             .tryEmit(pinProtectedUserKeyEnvelope)
@@ -433,6 +463,10 @@ class AuthDiskSourceImpl(
         userId: String,
         pinProtectedUserKeyEnvelope: String?,
     ) {
+        if (pinProtectedUserKeyEnvelope != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing persistentPinProtectedUserKeyEnvelope write for keyring account.")
+            return
+        }
         putString(
             key = PIN_PROTECTED_USER_KEY_KEY_ENVELOPE.appendIdentifier(userId),
             value = pinProtectedUserKeyEnvelope,
@@ -468,6 +502,10 @@ class AuthDiskSourceImpl(
         userId: String,
         encryptedPin: String?,
     ) {
+        if (encryptedPin != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing encryptedPin write for keyring account.")
+            return
+        }
         putString(
             key = ENCRYPTED_PIN_KEY.appendIdentifier(userId),
             value = encryptedPin,
@@ -478,11 +516,18 @@ class AuthDiskSourceImpl(
         getInt(key = PIN_LENGTH_KEY.appendIdentifier(userId))
 
     override fun storePinLength(userId: String, pinLength: Int?) {
+        if (pinLength != null && isKeyringAccount(userId)) {
+            Timber.w("Refusing pinLength write for keyring account.")
+            return
+        }
         putInt(
             key = PIN_LENGTH_KEY.appendIdentifier(userId),
             value = pinLength,
         )
     }
+
+    private fun isKeyringAccount(userId: String): Boolean =
+        vaultKeyringAccountStore?.isKeyringAccount(userId) == true
 
     override fun getOrganizationKeys(userId: String): Map<String, String>? =
         getString(key = ORGANIZATION_KEYS_KEY.appendIdentifier(userId))

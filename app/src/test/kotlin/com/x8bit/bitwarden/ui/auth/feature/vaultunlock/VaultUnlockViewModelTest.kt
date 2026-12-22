@@ -24,6 +24,9 @@ import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyRecordFormat
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.model.UnlockType
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.unlockScreenInputLabel
@@ -1549,6 +1552,91 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             authRepository.hasPendingAccountAddition = true
         }
     }
+
+    @Test
+    fun `keyring biometrics uses VaultUserKeyStore and drops late callback after user switch`() =
+        runTest {
+            val keyringIssuer = "https://id.krotri.app"
+            val keyringScope = VaultUserKeyRecordFormat.Scope(
+                packageName = "org.kysecurity.vault",
+                issuer = keyringIssuer,
+                orgId = "org-1",
+                userId = "ky-1",
+                vaultUserUuid = USER_ID,
+                keyVersion = 1,
+            )
+            val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { isKeyringAccount(USER_ID) } returns true
+                every { hasKeyringWrap(USER_ID) } returns true
+                every { isKeyringAccount("otherUserId") } returns false
+                every { hasKeyringWrap("otherUserId") } returns false
+                every { getAccountKind(USER_ID) } returns
+                    VaultKeyringAccountStore.KeyringAccountIdentity(
+                        vaultUserUuid = USER_ID,
+                        issuer = keyringIssuer,
+                        orgId = "org-1",
+                        kyUserId = "ky-1",
+                    )
+                every { getRecordScope(USER_ID) } returns keyringScope
+            }
+            val keyringUserKeyStore = mockk<VaultUserKeyStore> {
+                every { hasCachedKeyFor(USER_ID, keyringIssuer) } returns true
+                every { prepareUnlock(USER_ID, keyringIssuer) } returns
+                    VaultUserKeyStore.PrepareResult.Ready(CIPHER)
+            }
+            val keyringAccount = DEFAULT_ACCOUNT.copy(
+                hasMasterPassword = false,
+                isBiometricsEnabled = true,
+                hasKeyringWrap = true,
+            )
+            val otherAccount = DEFAULT_ACCOUNT.copy(
+                userId = "otherUserId",
+                email = "other@bitwarden.com",
+                hasKeyringWrap = false,
+            )
+            mutableUserStateFlow.value = UserState(
+                activeUserId = USER_ID,
+                accounts = listOf(keyringAccount, otherAccount),
+            )
+
+            val viewModel = VaultUnlockViewModel(
+                route = AuthGraph.VaultUnlockRoute(unlockType = UnlockType.STANDARD),
+                savedStateHandle = SavedStateHandle(),
+                authRepository = authRepository,
+                vaultRepo = vaultRepository,
+                bitwardenCredentialManager = bitwardenCredentialManager,
+                specialCircumstanceManager = specialCircumstanceManager,
+                appResumeManager = appResumeManager,
+                vaultLockManager = vaultLockManager,
+                vaultUserKeyStore = keyringUserKeyStore,
+                vaultKeyringAccountStore = keyringAccountStore,
+            )
+
+            viewModel.eventFlow.test {
+                assertEquals(VaultUnlockEvent.PromptForBiometrics(CIPHER), awaitItem())
+            }
+            // Legacy cipher path must NEVER be invoked for a keyring account.
+            verify(exactly = 0) {
+                authRepository.getOrCreateCipher(USER_ID)
+                authRepository.clearBiometrics(USER_ID)
+            }
+
+            // Switch active account while prompt is open, then deliver late biometric callback.
+            mutableUserStateFlow.value = UserState(
+                activeUserId = "otherUserId",
+                accounts = listOf(keyringAccount, otherAccount),
+            )
+            viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockSuccess(CIPHER))
+
+            // Late callback must be dropped without finishing unlock or unlocking the wrong user.
+            verify(exactly = 0) {
+                keyringUserKeyStore.finishUnlock(any(), any())
+            }
+            coVerify(exactly = 0) {
+                vaultRepository.unlockVaultWithKeyringKey(any())
+                vaultRepository.unlockVaultWithBiometrics(any())
+            }
+        }
 
     private fun createViewModel(
         state: VaultUnlockState? = null,

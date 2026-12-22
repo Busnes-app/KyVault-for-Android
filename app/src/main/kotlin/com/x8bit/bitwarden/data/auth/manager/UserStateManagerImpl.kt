@@ -26,6 +26,7 @@ import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.update
 /**
  * The default implementation of the [UserStateManager].
  */
+@Suppress("LongParameterList")
 class UserStateManagerImpl(
     private val authDiskSource: AuthDiskSource,
     firstTimeActionManager: FirstTimeActionManager,
@@ -47,8 +49,15 @@ class UserStateManagerImpl(
     private val policyManager: PolicyManager,
     dispatcherManager: DispatcherManager,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
+    private val vaultUserKeyStore: VaultUserKeyStore? = null,
 ) : UserStateManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
+
+    init {
+        vaultKeyringAccountStore?.reconcileOrphanedAccounts(
+            activeAccountIds = authDiskSource.userState?.accounts?.keys.orEmpty(),
+        )
+    }
 
     //region Pending Account Addition
     private val mutableHasPendingAccountAdditionStateFlow = MutableStateFlow(value = false)
@@ -97,6 +106,7 @@ class UserStateManagerImpl(
             mutableUserStateTransactionCountStateFlow,
             vaultLockManager.isActiveUserUnlockingFlow,
             vaultKeyringAccountStore?.changesFlow ?: emptyFlow(),
+            vaultUserKeyStore?.changesFlow ?: emptyFlow(),
         ),
     ) { array ->
         val userStateJson = array[0] as UserStateJson?
@@ -159,22 +169,45 @@ class UserStateManagerImpl(
 
     private fun isBiometricsEnabled(
         userId: String,
-    ): Boolean = authDiskSource.getUserBiometricUnlockKey(userId = userId) != null
+    ): Boolean {
+        val store = vaultKeyringAccountStore
+        if (store != null && isKeyringOrCorruptedAccount(userId)) {
+            val kind = store.getAccountKind(userId) ?: return false
+            return vaultUserKeyStore?.hasCachedKeyFor(
+                vaultUserUuid = userId,
+                issuer = kind.issuer,
+            ) == true
+        }
+        return authDiskSource.getUserBiometricUnlockKey(userId = userId) != null
+    }
 
     private fun isDeviceTrusted(
         userId: String,
-    ): Boolean = authDiskSource.getDeviceKey(userId = userId) != null
+    ): Boolean = !isKeyringOrCorruptedAccount(userId) &&
+        authDiskSource.getDeviceKey(userId = userId) != null
 
     private fun hasKeyringWrap(
         userId: String,
-    ): Boolean = vaultKeyringAccountStore?.hasKeyringWrap(userId) == true
+    ): Boolean = isKeyringOrCorruptedAccount(userId)
 
     private fun getVaultUnlockType(
         userId: String,
-    ): VaultUnlockType = authDiskSource
-        .getPinProtectedUserKeyEnvelope(userId = userId)
-        ?.let { VaultUnlockType.PIN }
-        ?: VaultUnlockType.MASTER_PASSWORD
+    ): VaultUnlockType {
+        if (isKeyringOrCorruptedAccount(userId)) {
+            return VaultUnlockType.MASTER_PASSWORD
+        }
+        return authDiskSource
+            .getPinProtectedUserKeyEnvelope(userId = userId)
+            ?.let { VaultUnlockType.PIN }
+            ?: VaultUnlockType.MASTER_PASSWORD
+    }
+
+    private fun isKeyringOrCorruptedAccount(userId: String): Boolean {
+        val store = vaultKeyringAccountStore ?: return false
+        if (store.isKeyringAccount(userId)) return true
+        return !store.hasValidKindRecord(userId) &&
+            vaultUserKeyStore?.hasCachedRecordForAccount(userId) == true
+    }
 
     private fun existingPolicies(
         userId: String,

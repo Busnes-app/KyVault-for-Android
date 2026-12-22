@@ -186,4 +186,94 @@ class VaultKeyringPrimitivesTest {
         assertNull(VaultUserKeyRecordFormat.decode(encoded.copyOf().also { it[0] = 0x02 }))
         assertNull(VaultUserKeyRecordFormat.decode(ByteArray(10)))
     }
+
+    @Test
+    fun `xwing private key wipe zeroes seed copy`() {
+        val seed = ByteArray(32) { (it + 1).toByte() }
+        val privateKey = VaultXWing.fromSeed(seed)
+        val seedRef = privateKey.seedRefForTest()
+        assertEquals(32, seedRef.size)
+        assertEquals(false, seedRef.all { it == 0.toByte() })
+
+        privateKey.wipe()
+
+        assertEquals(true, seedRef.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun `json guard enforces payload byte limit, depth limit, and duplicate key rejection`() {
+        // Valid payload passes
+        VaultKeyringJsonGuard.validateJsonPayload(
+            """{"code":"abc","state":"xyz","nested":{"k":1}}""",
+        )
+
+        // Oversized payload (> 256 KiB) rejected before parsing
+        val oversized = "{\"a\":\"" + "x".repeat(VaultKeyringJsonGuard.MAX_API_JSON_BYTES) + "\"}"
+        val sizeEx = assertThrows(VaultKeyringException::class.java) {
+            VaultKeyringJsonGuard.validateJsonPayload(oversized)
+        }
+        assertEquals(VaultKeyringErrorCode.INVALID_TRANSCRIPT, sizeEx.code)
+
+        // Nesting depth > 32 rejected for objects and arrays without stack overflow
+        val deepObjects = """{"a":""".repeat(33) + "1" + "}".repeat(33)
+        assertThrows(VaultKeyringException::class.java) {
+            VaultKeyringJsonGuard.validateJsonPayload(deepObjects)
+        }
+        val malformedDeepObjects = "{".repeat(33) + "}".repeat(33)
+        assertThrows(VaultKeyringException::class.java) {
+            VaultKeyringJsonGuard.validateJsonPayload(malformedDeepObjects)
+        }
+        val veryDeepArrays = "[".repeat(5_000) + "]".repeat(5_000)
+        assertThrows(VaultKeyringException::class.java) {
+            VaultKeyringJsonGuard.validateJsonPayload(veryDeepArrays)
+        }
+
+        // Duplicate keys rejected in both orders and with unicode escapes
+        val dupSamples = listOf(
+            """{"code":"c","state":"expected","state":"other"}""",
+            """{"code":"c","state":"other","state":"expected"}""",
+            """{"code":"c","state":"expected","\u0073tate":"other"}""",
+            """{"outer":{"a":1,"a":2}}""",
+        )
+        for (sample in dupSamples) {
+            val dupEx = assertThrows(VaultKeyringException::class.java) {
+                VaultKeyringJsonGuard.validateJsonPayload(sample)
+            }
+            assertEquals(
+                VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                dupEx.code,
+                "Must reject: $sample",
+            )
+        }
+    }
+
+    @Test
+    fun `jwt subject extractor validates structure, size, depth, and duplicate sub claims`() {
+        fun makeJwt(payloadJson: String): String {
+            val enc = java.util.Base64.getUrlEncoder().withoutPadding()
+            val header = enc.encodeToString("""{"alg":"none"}""".toByteArray())
+            val payload = enc.encodeToString(payloadJson.toByteArray())
+            return "$header.$payload.sig"
+        }
+
+        assertEquals(
+            "33333333-3333-4333-8333-333333333333",
+            VaultKeyringJsonGuard.extractJwtSubjectOrNull(
+                makeJwt("""{"sub":"33333333-3333-4333-8333-333333333333","exp":9999999999}"""),
+            ),
+        )
+        assertNull(VaultKeyringJsonGuard.extractJwtSubjectOrNull("not-a-jwt"))
+        assertNull(VaultKeyringJsonGuard.extractJwtSubjectOrNull(makeJwt("""{"sub":""}""")))
+        assertNull(VaultKeyringJsonGuard.extractJwtSubjectOrNull(makeJwt("""{"sub":123}""")))
+        assertNull(
+            VaultKeyringJsonGuard.extractJwtSubjectOrNull(
+                makeJwt("""{"sub":"user-a","sub":"user-b"}"""),
+            ),
+        )
+        val hugePayload = "{\"sub\":\"u\",\"pad\":\"" +
+            "a".repeat(VaultKeyringJsonGuard.MAX_JWT_PAYLOAD_BYTES) + "\"}"
+        assertNull(VaultKeyringJsonGuard.extractJwtSubjectOrNull(makeJwt(hugePayload)))
+        val deepPayload = "{\"sub\":\"u\",\"d\":" + "[".repeat(33) + "]".repeat(33) + "}"
+        assertNull(VaultKeyringJsonGuard.extractJwtSubjectOrNull(makeJwt(deepPayload)))
+    }
 }
