@@ -682,11 +682,13 @@ internal class AuthRepositoryImpl(
     override fun refreshAccessTokenSynchronously(
         userId: String,
     ): Result<String> {
-        val refreshToken = authDiskSource
-            .getAccountTokens(userId = userId)
-            ?.refreshToken
-            ?: return IllegalStateException("Must be logged in.").asFailure()
-        val refreshSessionSnapshot = lifecycleGate.captureSessionSnapshot(userId)
+        val (refreshToken, refreshSessionSnapshot) = lifecycleGate.withGate {
+            val token = authDiskSource
+                .getAccountTokens(userId = userId)
+                ?.refreshToken
+                ?: return@withGate null
+            token to lifecycleGate.captureSessionSnapshot(userId)
+        } ?: return IllegalStateException("Must be logged in.").asFailure()
         var refreshTierHandled = false
         return identityService
             .refreshTokenSynchronously(refreshToken)
@@ -803,12 +805,17 @@ internal class AuthRepositoryImpl(
                     }
 
                     is RefreshTokenResponseJson.Success -> {
-                        // Store the new token information only if the account was not logged out,
-                        // removed, wiped, or revoked while the refresh network call was in flight.
-                        // Plain vault locks and account switches do not move sessionEpochs.
+                        // Keep the tokens of the session that asked for them: store refreshed
+                        // tokens only if the account still holds the same session snapshot and
+                        // refresh token. Plain vault locks and account switches do not move
+                        // sessionEpochs.
                         val stored = lifecycleGate.withGate {
+                            val currentRefreshToken = authDiskSource
+                                .getAccountTokens(userId = userId)
+                                ?.refreshToken
                             if (!lifecycleGate.isSessionCurrent(refreshSessionSnapshot) ||
-                                authDiskSource.userState?.accounts?.get(userId) == null
+                                authDiskSource.userState?.accounts?.get(userId) == null ||
+                                currentRefreshToken != refreshToken
                             ) {
                                 false
                             } else {

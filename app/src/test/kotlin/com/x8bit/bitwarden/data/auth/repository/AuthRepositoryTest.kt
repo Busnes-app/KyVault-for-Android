@@ -1059,6 +1059,54 @@ class AuthRepositoryTest {
             val logoutResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
             assertTrue(logoutResult.isFailure)
             fakeAuthDiskSource.assertAccountTokens(USER_ID_1, null)
+
+            // 4. Held refresh answer released after soft logout stores no tokens.
+            val refreshEntered = java.util.concurrent.CountDownLatch(1)
+            val releaseRefresh = java.util.concurrent.CountDownLatch(1)
+            fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                refreshEntered.countDown()
+                assertTrue(releaseRefresh.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            }
+            var heldResult: Result<String>? = null
+            val refreshThread = Thread {
+                heldResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
+            }
+            refreshThread.start()
+            assertTrue(refreshEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+            // Run soft logout while the refresh answer is held (account stays in userState,
+            // tokens are cleared, and session epoch advances).
+            sharedGate.requestAccountInvalidation(USER_ID_1)
+            sharedGate.withGate {
+                sharedGate.bumpAccountInvalidatedInsideGate(USER_ID_1)
+                fakeAuthDiskSource.storeAccountTokens(USER_ID_1, null)
+            }
+            releaseRefresh.countDown()
+            refreshThread.join(5_000L)
+            assertFalse(refreshThread.isAlive)
+            assertTrue(heldResult?.isFailure == true)
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, null)
+
+            // 5. Held refresh answer released after tokens were replaced keeps the newer tokens.
+            val replacedTokens = AccountTokensJson(
+                accessToken = "newer-access-token",
+                refreshToken = "newer-refresh-token",
+                expiresAtSec = FIXED_CLOCK.instant().epochSecond + ACCESS_TOKEN_2_EXPIRES_IN,
+            )
+            fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                sharedGate.withGate {
+                    fakeAuthDiskSource.storeAccountTokens(USER_ID_1, replacedTokens)
+                }
+                REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            }
+            val replacedResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
+            assertTrue(replacedResult.isFailure)
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, replacedTokens)
         }
 
     @Test
