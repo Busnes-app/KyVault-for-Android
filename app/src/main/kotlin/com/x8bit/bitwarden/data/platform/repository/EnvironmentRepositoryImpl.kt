@@ -59,10 +59,14 @@ class EnvironmentRepositoryImpl(
             .userStateFlow
             .onEach { userState ->
                 val activeAccount = userState?.activeAccount ?: run {
-                    if (lastActiveUserId != null) {
-                        // Reset pre-auth environment when the last account is logged out/removed
-                        // so subsequent sign-in defaults to the flavor's default server instead of
-                        // retaining the logged-out account's server.
+                    if (lastActiveUserId != null &&
+                        KyBrandConfig.isKrotriBrand &&
+                        environmentDiskSource.preAuthEnvironmentUrlData ==
+                        EnvironmentUrlDataJson.DEFAULT_US
+                    ) {
+                        // Reset the legacy US fallback when the last account is logged out in the
+                        // Krotri flavor so subsequent sign-in returns to the hosted Krotri default
+                        // without clearing custom self-hosted URLs or altering the Ky flavor.
                         environmentDiskSource.preAuthEnvironmentUrlData = null
                     }
                     lastActiveUserId = null

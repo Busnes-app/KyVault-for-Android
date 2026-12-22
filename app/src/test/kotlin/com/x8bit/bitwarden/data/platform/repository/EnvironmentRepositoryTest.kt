@@ -230,10 +230,30 @@ class EnvironmentRepositoryTest {
             fakeEnvironmentDiskSource.preAuthEnvironmentUrlData,
         )
 
-        // Logging out the last account resets pre-auth environment to the flavor default.
+        // Logging out the last account resets the legacy US fallback in Krotri flavor without
+        // altering upstream behavior in Ky flavor.
         fakeAuthDiskSource.userState = null
-        assertNull(fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+        if (KyBrandConfig.isKrotriBrand) {
+            assertNull(fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+        } else {
+            assertEquals(
+                EnvironmentUrlDataJson.DEFAULT_US,
+                fakeEnvironmentDiskSource.preAuthEnvironmentUrlData,
+            )
+        }
         assertEquals(KyBrandConfig.defaultEnvironment(), repository.environment)
+    }
+
+    @Test
+    fun `logging out a custom self-hosted account preserves the custom server URL`() {
+        repository.initialize()
+        val customEnv = EnvironmentUrlDataJson(base = "https://vault.example.com")
+        fakeAuthDiskSource.userState = getMockUserState(environmentForActiveUser = customEnv)
+        assertEquals(customEnv, fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+
+        fakeAuthDiskSource.userState = null
+        assertEquals(customEnv, fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+        assertEquals(Environment.SelfHosted(customEnv), repository.environment)
     }
 
     private fun getMockUserState(
