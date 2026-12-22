@@ -54,6 +54,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.data.vault.repository.util.toVaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.update
 import com.x8bit.bitwarden.ky.keyring.KeyringVerifiedUserKey
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
@@ -111,6 +112,7 @@ internal class VaultLockManagerImpl(
     context: Context,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
+    private val onKeyringAnomaly: ((userId: String) -> Unit)? = null,
 ) : VaultLockManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val ioScope = CoroutineScope(dispatcherManager.io)
@@ -197,6 +199,10 @@ internal class VaultLockManagerImpl(
         organizationKeys: Map<String, String>?,
     ): VaultUnlockResult = withContext(context = NonCancellable) {
         if (isKeyringOrCorruptedAccount(userId = userId)) {
+            if (isKeyringAnomaly(userId = userId)) {
+                onKeyringAnomaly?.invoke(userId)
+                    ?: vaultUserKeyStore?.wipeCorruptOrUnowned()
+            }
             return@withContext VaultUnlockResult.InvalidStateError(
                 error = IllegalStateException(
                     "Keyring accounts must unlock with a verified keyring key.",
@@ -815,14 +821,21 @@ internal class VaultLockManagerImpl(
         )
     }
 
-    private fun isKeyringOrCorruptedAccount(userId: String): Boolean {
-        if (authDiskSource.hasKeyringAccountProvenance(userId)) return true
-        val store = vaultKeyringAccountStore
-        if (store != null && store.isKeyringAccount(userId)) return true
-        val hasValidKind = store?.hasValidKindRecord(userId) == true
-        return !hasValidKind &&
-            vaultUserKeyStore?.hasUnprovableOrOwnedCacheForAccount(userId) == true
-    }
+    private fun isKeyringOrCorruptedAccount(userId: String): Boolean =
+        VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+            userId = userId,
+            authDiskSource = authDiskSource,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
+            vaultUserKeyStore = vaultUserKeyStore,
+        )
+
+    private fun isKeyringAnomaly(userId: String): Boolean =
+        VaultKeyringAccountPolicy.isKeyringAnomaly(
+            userId = userId,
+            authDiskSource = authDiskSource,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
+            vaultUserKeyStore = vaultUserKeyStore,
+        )
 
     private fun isUserLoggedOut(userId: String): Boolean {
         val accounts = authDiskSource.userAccountTokens

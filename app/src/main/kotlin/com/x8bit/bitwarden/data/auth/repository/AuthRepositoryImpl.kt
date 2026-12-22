@@ -129,6 +129,7 @@ import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockError
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.model.onVaultUnlockSuccess
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultRefreshTierClassifier
@@ -1735,14 +1736,13 @@ internal class AuthRepositoryImpl(
             },
         )
 
-    private fun isKeyringOrCorruptedAccount(userId: String): Boolean {
-        if (authDiskSource.hasKeyringAccountProvenance(userId)) return true
-        val store = vaultKeyringAccountStore
-        if (store != null && store.isKeyringAccount(userId)) return true
-        val hasValidKind = store?.hasValidKindRecord(userId) == true
-        return !hasValidKind &&
-            vaultUserKeyStore?.hasUnprovableOrOwnedCacheForAccount(userId) == true
-    }
+    private fun isKeyringOrCorruptedAccount(userId: String): Boolean =
+        VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+            userId = userId,
+            authDiskSource = authDiskSource,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
+            vaultUserKeyStore = vaultUserKeyStore,
+        )
 
     /**
      * A helper method that processes the [GetTokenResponseJson.Success] when logging in.

@@ -1069,6 +1069,8 @@ class VaultKeyringFlowManager(
             vaultUserUuid = vaultUserUuid,
             issuer = issuer,
         )
+        // Clear any unowned/corrupt cache artifact without affecting other valid accounts.
+        userKeyStore.wipeCorruptOrUnowned()
         val cleared = accountStore.clearAccount(vaultUserUuid)
         if (cleared) {
             authDiskSource?.storeKeyringAccountProvenance(
@@ -1084,17 +1086,25 @@ class VaultKeyringFlowManager(
      * corrupt/unowned cached keyring material.
      *
      * Wipes local corrupt/unowned keyring cache and stale metadata for [vaultUserUuid] without
-     * touching another validly owned account's cache, clears OAuth tokens so fresh Krotri sign-in
-     * is required, and keeps durable keyring provenance while the account remains in `userState`
-     * so it can never fall back to ordinary password, PIN, or legacy biometric unlock.
+     * touching another validly owned account's cache, clears OAuth tokens so fresh re-auth is
+     * required, and keeps durable keyring provenance for accounts with keyring evidence while they
+     * remain in `userState` so they can never fall back to ordinary password, PIN, or legacy
+     * biometric unlock.
      */
     fun recoverKeyringAnomaly(vaultUserUuid: String): Boolean = synchronized(lock) {
         accountWipeGenerations[vaultUserUuid] =
             (accountWipeGenerations[vaultUserUuid] ?: 0L) + 1L
         val issuer = accountStore.getAccountKind(vaultUserUuid)?.issuer
+        val hadAccountSpecificEvidence =
+            VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
+                userId = vaultUserUuid,
+                authDiskSource = authDiskSource,
+                vaultKeyringAccountStore = accountStore,
+                vaultUserKeyStore = userKeyStore,
+            )
         val accountRemainsLocal =
             authDiskSource?.userState?.accounts?.containsKey(vaultUserUuid) == true
-        if (accountRemainsLocal) {
+        if (hadAccountSpecificEvidence && accountRemainsLocal) {
             authDiskSource.storeKeyringAccountProvenance(
                 userId = vaultUserUuid,
                 isKeyring = true,

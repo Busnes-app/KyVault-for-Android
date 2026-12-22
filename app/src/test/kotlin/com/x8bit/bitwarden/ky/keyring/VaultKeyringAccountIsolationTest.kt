@@ -940,6 +940,88 @@ class VaultKeyringAccountIsolationTest {
             }
         }
 
+    @Suppress("MaxLineLength")
+    @Test
+    fun `wipeForTier1 and recoverKeyringAnomaly clear corrupt cache without locking ordinary users`() =
+        runBlocking {
+            val prefs = ControllableSharedPreferences()
+            val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+            val backend = FakeKeyStoreBackend()
+            val keyStoreDir = File(tempDir, "tier1-corrupt-ks").apply { mkdirs() }
+            val userKeyStore = VaultUserKeyStore(keyStoreDir, { true }, backend)
+            val ordinaryUserId = "ordinary-user-uuid"
+            val authDiskSource = FakeAuthDiskSource().apply {
+                userState = createSingleAccountState(ordinaryUserId)
+                storeAccountTokens(
+                    ordinaryUserId,
+                    AccountTokensJson("ord-access", "ord-refresh"),
+                )
+            }
+            val flowManager = VaultKeyringFlowManager(
+                apiClient = VaultKeyringApiClient(),
+                accountStore = accountStore,
+                userKeyStore = userKeyStore,
+                authDiskSource = authDiskSource,
+            )
+
+            // 1. Manually plant a stray legacy record file with no pointer -> CORRUPT_OR_UNOWNED.
+            val strayBlob = File(keyStoreDir, VaultUserKeyRecordFormat.RECORD_FILENAME)
+            strayBlob.writeBytes(ByteArray(VaultUserKeyRecordFormat.RECORD_BYTES) { 0x5A })
+            assertEquals(
+                VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
+                userKeyStore.inspectOwnershipForAccount(ordinaryUserId),
+            )
+            assertTrue(
+                VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+                    userId = ordinaryUserId,
+                    authDiskSource = authDiskSource,
+                    vaultKeyringAccountStore = accountStore,
+                    vaultUserKeyStore = userKeyStore,
+                ),
+            )
+
+            // 2. recoverKeyringAnomaly clears corrupt blob and tokens WITHOUT branding the
+            // ordinary account with durable keyring provenance.
+            assertTrue(flowManager.recoverKeyringAnomaly(ordinaryUserId))
+            assertEquals(
+                VaultUserKeyStore.CacheOwnershipState.NONE,
+                userKeyStore.inspectOwnershipForAccount(ordinaryUserId),
+            )
+            assertNull(authDiskSource.getAccountTokens(ordinaryUserId))
+            assertFalse(authDiskSource.hasKeyringAccountProvenance(ordinaryUserId))
+            assertFalse(
+                VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+                    userId = ordinaryUserId,
+                    authDiskSource = authDiskSource,
+                    vaultKeyringAccountStore = accountStore,
+                    vaultUserKeyStore = userKeyStore,
+                ),
+            )
+
+            // 3. Re-plant stray blob and verify wipeForTier1 (called on logout) also clears it.
+            strayBlob.writeBytes(ByteArray(VaultUserKeyRecordFormat.RECORD_BYTES) { 0x5B })
+            assertTrue(flowManager.wipeForTier1(ordinaryUserId))
+            assertEquals(
+                VaultUserKeyStore.CacheOwnershipState.NONE,
+                userKeyStore.inspectOwnershipForAccount(ordinaryUserId),
+            )
+
+            // 4. Multi-account safety: valid cache owned by keyring account A is NOT touched by
+            // wipeForTier1 on ordinaryUserId.
+            val scopeA = VaultUserKeyRecordFormat.Scope(
+                packageName = "org.kysecurity.vault",
+                issuer = "https://id.krotri.app",
+                orgId = testOrgId,
+                userId = testKyUserId,
+                vaultUserUuid = testVaultUserUuid,
+                keyVersion = 1,
+            )
+            val encA = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+            assertTrue(userKeyStore.commitSave(encA.cipher, ByteArray(64) { 0x6C }, scopeA))
+            assertTrue(flowManager.wipeForTier1(ordinaryUserId))
+            assertTrue(userKeyStore.hasCachedKeyFor(testVaultUserUuid, "https://id.krotri.app"))
+        }
+
     private inner class KeyringTestServer(
         private val orgId: String,
         private val kyUserId: String,

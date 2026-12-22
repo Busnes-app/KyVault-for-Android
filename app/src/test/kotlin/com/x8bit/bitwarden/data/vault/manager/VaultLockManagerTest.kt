@@ -2661,8 +2661,10 @@ class VaultLockManagerTest {
             assertEquals(VaultUnlockResult.Success, ordinaryRes)
             guardedManager.lockVault(ordinaryUserId, isUserInitiated = true)
 
-            // Missing pointer with blob on disk fails closed for legacy unlock.
+            // Missing pointer with legacy blob fails closed and recovers corrupt cache.
             assertTrue(File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME).delete())
+            File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME)
+                .writeBytes(ByteArray(VaultUserKeyRecordFormat.RECORD_BYTES) { 0x42 })
             val missingPtrRes = guardedManager.unlockVault(
                 accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
                 userId = ordinaryUserId,
@@ -2672,8 +2674,24 @@ class VaultLockManagerTest {
                 organizationKeys = null,
             )
             assertTrue(missingPtrRes is VaultUnlockResult.InvalidStateError)
+            // Corrupt/unowned cache was automatically wiped by anomaly recovery so ordinary
+            // accounts are never permanently trapped.
+            assertEquals(
+                VaultUserKeyStore.CacheOwnershipState.NONE,
+                userKeyStore.inspectOwnershipForAccount(ordinaryUserId),
+            )
+            val recoveredOrdinaryRes = guardedManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = ordinaryUserId,
+                email = "b@example.com",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey("ordinary-key"),
+                organizationKeys = null,
+            )
+            assertEquals(VaultUnlockResult.Success, recoveredOrdinaryRes)
+            guardedManager.lockVault(ordinaryUserId, isUserInitiated = true)
 
-            // Durable provenance with missing kind record fails closed even after cache wipe.
+            // Durable provenance with missing kind record fails closed even after recovery & wipe.
             userKeyStore.wipeAll()
             localAuthDiskSource.storeKeyringAccountProvenance(USER_ID, true)
             val provenanceRes = guardedManager.unlockVault(
@@ -2685,6 +2703,7 @@ class VaultLockManagerTest {
                 organizationKeys = null,
             )
             assertTrue(provenanceRes is VaultUnlockResult.InvalidStateError)
+            assertTrue(localAuthDiskSource.hasKeyringAccountProvenance(USER_ID))
             verifiedKey.wipe()
         }
 }

@@ -25,6 +25,7 @@ import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
@@ -226,14 +227,13 @@ class UserStateManagerImpl(
             ?: VaultUnlockType.MASTER_PASSWORD
     }
 
-    private fun isKeyringOrCorruptedAccount(userId: String): Boolean {
-        if (authDiskSource.hasKeyringAccountProvenance(userId)) return true
-        val store = vaultKeyringAccountStore
-        if (store != null && store.isKeyringAccount(userId)) return true
-        val hasValidKind = store?.hasValidKindRecord(userId) == true
-        return !hasValidKind &&
-            vaultUserKeyStore?.hasUnprovableOrOwnedCacheForAccount(userId) == true
-    }
+    private fun isKeyringOrCorruptedAccount(userId: String): Boolean =
+        VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+            userId = userId,
+            authDiskSource = authDiskSource,
+            vaultKeyringAccountStore = vaultKeyringAccountStore,
+            vaultUserKeyStore = vaultUserKeyStore,
+        )
 
     private fun existingPolicies(
         userId: String,
