@@ -380,7 +380,10 @@ class VaultUnlockViewModel @AssistedInject constructor(
                                 clearStaleLoadingDialogIfMatchingUser(boundPrompt.userId)
                                 return@launch
                             }
-                            vaultRepo.unlockVaultWithKeyringKey(verifiedKey = decrypted.verifiedKey)
+                            vaultRepo.unlockVaultWithKeyringKey(
+                                verifiedKey = decrypted.verifiedKey,
+                                isStillCurrent = { isPromptStillCurrent(boundPrompt) },
+                            )
                         } finally {
                             decrypted.verifiedKey.wipe()
                         }

@@ -568,6 +568,24 @@ class SettingsDiskSourceImpl(
         getMutableVaultTimeoutInMinutesFlow(userId = userId).tryEmit(vaultTimeoutInMinutes)
     }
 
+    override fun ensureDefaultKeyringTimeoutSynchronously(
+        userId: String,
+        defaultMinutes: Int,
+    ): Boolean {
+        val current = getInt(key = VAULT_TIME_IN_MINUTES_KEY.appendIdentifier(userId))
+        if (current != null && current != VaultTimeout.Never.vaultTimeoutInMinutes) {
+            return true
+        }
+        val prefKey = "bwPreferencesStorage:${VAULT_TIME_IN_MINUTES_KEY.appendIdentifier(userId)}"
+        val committed = sharedPreferences
+            .edit()
+            .putInt(prefKey, defaultMinutes)
+            .commit()
+        if (!committed) return false
+        getMutableVaultTimeoutInMinutesFlow(userId = userId).tryEmit(defaultMinutes)
+        return true
+    }
+
     override fun getClearClipboardFrequencySeconds(userId: String): Int? =
         getInt(key = CLEAR_CLIPBOARD_INTERVAL_KEY.appendIdentifier(userId))
 

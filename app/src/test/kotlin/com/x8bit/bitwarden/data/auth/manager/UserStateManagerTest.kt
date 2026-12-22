@@ -447,8 +447,10 @@ class UserStateManagerTest {
                     hasCachedKeyFor(USER_ID_1, "https://id.krotri.app")
                 } answers { hasCachedKey }
                 every { hasCachedRecordForAccount(any()) } returns false
-                every { hasUnprovableOrOwnedCacheForAccount(any()) } returns false
+                every { inspectOwnershipForAccount(any()) } returns
+                    VaultUserKeyStore.CacheOwnershipState.NONE
                 every { wipeForAccount(any(), any()) } returns false
+                every { wipeCorruptOrUnowned() } returns false
                 every { wipeAll() } returns Unit
             }
 
@@ -481,9 +483,11 @@ class UserStateManagerTest {
             userKeyStoreChanges.value = 1L
             assertFalse(manager.userStateFlow.value!!.activeAccount.isBiometricsEnabled)
 
-            // Missing kind record with cached keyring key fails closed and refuses PIN.
+            // Missing kind record with owned cached keyring key fails closed and refuses PIN.
             keyringStore.clearAccount(USER_ID_1)
-            every { mockUserKeyStore.hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns true
+            every { mockUserKeyStore.hasCachedRecordForAccount(USER_ID_1) } returns true
+            every { mockUserKeyStore.inspectOwnershipForAccount(USER_ID_1) } returns
+                VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER
             userKeyStoreChanges.value = 2L
             val failClosedAccount = manager.userStateFlow.value!!.activeAccount
             assertTrue(failClosedAccount.hasKeyringWrap)
@@ -491,7 +495,9 @@ class UserStateManagerTest {
             assertEquals(VaultUnlockType.MASTER_PASSWORD, failClosedAccount.vaultUnlockType)
 
             // Durable provenance with missing kind record fails closed even with no cache.
-            every { mockUserKeyStore.hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns false
+            every { mockUserKeyStore.hasCachedRecordForAccount(USER_ID_1) } returns false
+            every { mockUserKeyStore.inspectOwnershipForAccount(USER_ID_1) } returns
+                VaultUserKeyStore.CacheOwnershipState.NONE
             fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, true)
             userKeyStoreChanges.value = 3L
             val provenanceFailClosed = manager.userStateFlow.value!!.activeAccount
@@ -531,8 +537,12 @@ class UserStateManagerTest {
             val mockUserKeyStore = mockk<VaultUserKeyStore> {
                 every { changesFlow } returns userKeyStoreChanges
                 every { hasCachedKeyFor(USER_ID_1, "https://id.krotri.app") } returns true
-                every { hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns true
-                every { hasUnprovableOrOwnedCacheForAccount(USER_ID_2) } returns false
+                every { hasCachedRecordForAccount(USER_ID_1) } returns true
+                every { hasCachedRecordForAccount(USER_ID_2) } returns false
+                every { inspectOwnershipForAccount(USER_ID_1) } returns
+                    VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER
+                every { inspectOwnershipForAccount(USER_ID_2) } returns
+                    VaultUserKeyStore.CacheOwnershipState.OWNED_BY_OTHER
             }
             fakeAuthDiskSource.userState = MULTI_USER_STATE.copy(activeUserId = USER_ID_2)
             fakeAuthDiskSource.storePersistentPinProtectedUserKeyEnvelope(USER_ID_2, "b-pin-env")

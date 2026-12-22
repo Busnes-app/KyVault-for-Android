@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import javax.crypto.Cipher
 
@@ -1677,8 +1678,11 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             }
             val unlockStarted = CompletableDeferred<Unit>()
             val finishUnlockDeferred = CompletableDeferred<VaultUnlockResult>()
+            var capturedIsStillCurrent: (() -> Boolean)? = null
             val localVaultRepo = mockk<VaultRepository>(relaxed = true) {
-                coEvery { unlockVaultWithKeyringKey(verifiedKey) } coAnswers {
+                coEvery { unlockVaultWithKeyringKey(verifiedKey, any()) } coAnswers {
+                    capturedIsStillCurrent = secondArg()
+                    assertTrue(capturedIsStillCurrent!!.invoke())
                     unlockStarted.complete(Unit)
                     finishUnlockDeferred.await()
                 }
@@ -1728,6 +1732,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             )
             val stateOnB = viewModel.stateFlow.value
             assertEquals("userB", stateOnB.userId)
+            assertFalse(capturedIsStillCurrent!!.invoke())
 
             // Complete suspended SDK unlock for A -> must immediately re-lock A and keep B intact.
             finishUnlockDeferred.complete(VaultUnlockResult.Success)
@@ -1776,8 +1781,11 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             }
             val unlockStarted = CompletableDeferred<Unit>()
             val finishUnlockDeferred = CompletableDeferred<VaultUnlockResult>()
+            var capturedIsStillCurrent: (() -> Boolean)? = null
             val localVaultRepo = mockk<VaultRepository>(relaxed = true) {
-                coEvery { unlockVaultWithKeyringKey(verifiedKey) } coAnswers {
+                coEvery { unlockVaultWithKeyringKey(verifiedKey, any()) } coAnswers {
+                    capturedIsStillCurrent = secondArg()
+                    assertTrue(capturedIsStillCurrent!!.invoke())
                     unlockStarted.complete(Unit)
                     finishUnlockDeferred.await()
                 }
@@ -1828,9 +1836,10 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 activeUserId = USER_ID,
                 accounts = listOf(accountA, accountB),
             )
+            assertFalse(capturedIsStillCurrent!!.invoke())
 
-            finishUnlockDeferred.complete(VaultUnlockResult.Success)
-            verify(exactly = 1) {
+            finishUnlockDeferred.complete(VaultUnlockResult.InvalidStateError(null))
+            verify(exactly = 0) {
                 localVaultRepo.lockVault(userId = USER_ID, isUserInitiated = false)
             }
             assertEquals(null, viewModel.stateFlow.value.dialog)

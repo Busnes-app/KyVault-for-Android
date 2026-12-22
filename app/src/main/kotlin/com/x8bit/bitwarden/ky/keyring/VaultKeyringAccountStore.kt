@@ -6,9 +6,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
+import java.nio.file.StandardOpenOption
 import java.util.Base64
 
 /**
@@ -80,6 +84,7 @@ class VaultKeyringAccountStore(
     }
 
     private val stateLock = Any()
+    private val accountCreationMutex = Mutex()
     private val inProgressRegistrations = mutableSetOf<String>()
     private val pendingWipeUserIds = mutableSetOf<String>()
     private var pendingWipeAll = false
@@ -253,6 +258,13 @@ class VaultKeyringAccountStore(
     }
 
     /**
+     * Serializes account creation across both ordinary sign-in and keyring registration so
+     * concurrent logins for the same account cannot interleave state writes.
+     */
+    suspend fun <T> withAccountCreationLock(block: suspend () -> T): T =
+        accountCreationMutex.withLock { block() }
+
+    /**
      * Marks [vaultUserUuid] as having an account registration in progress while [block] executes
      * so concurrent startup orphan reconciliation will not delete its newly written kind record.
      */
@@ -347,6 +359,9 @@ class VaultKeyringAccountStore(
      * `false` without emitting a cleared change event.
      */
     fun clearAccount(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        if (!hasAnyKeyForUserLocked(vaultUserUuid) && !isWipePendingLocked(vaultUserUuid)) {
+            return@synchronized true
+        }
         val editor = prefs.edit()
         removeAllKeysForUser(editor, vaultUserUuid)
         val committed = editor.commit()
@@ -491,9 +506,11 @@ class VaultKeyringAccountStore(
         )
     }
 
+    private fun hasAnyKeyForUserLocked(vaultUserUuid: String): Boolean =
+        ALL_FIELDS.any { field -> prefs.contains(key(vaultUserUuid, field)) }
+
     private fun isKeyringRecordCorruptedLocked(vaultUserUuid: String): Boolean {
-        val hasAnyKey = ALL_FIELDS.any { field -> prefs.contains(key(vaultUserUuid, field)) }
-        if (!hasAnyKey) return false
+        if (!hasAnyKeyForUserLocked(vaultUserUuid)) return false
         return getMetadataLocked(vaultUserUuid) == null
     }
 
@@ -524,7 +541,7 @@ class VaultKeyringAccountStore(
 
     private fun clearUserWipeMarkerLocked(vaultUserUuid: String) {
         pendingWipeUserIds.remove(vaultUserUuid)
-        runCatching { userWipeMarkerFile(vaultUserUuid)?.delete() }
+        deleteMarkerFile(userWipeMarkerFile(vaultUserUuid))
     }
 
     private fun markAllWipePendingLocked() {
@@ -540,6 +557,7 @@ class VaultKeyringAccountStore(
         for (userId in previousUsers) {
             runCatching { userWipeMarkerFile(userId)?.delete() }
         }
+        syncPendingWipeDir()
     }
 
     private fun allWipeMarkerFile(): File? =
@@ -557,6 +575,26 @@ class VaultKeyringAccountStore(
             FileOutputStream(file).use { out ->
                 out.write(1)
                 out.fd.sync()
+            }
+            syncPendingWipeDir()
+        }
+    }
+
+    private fun deleteMarkerFile(file: File?) {
+        if (file == null) return
+        runCatching {
+            if (file.delete()) {
+                syncPendingWipeDir()
+            }
+        }
+    }
+
+    private fun syncPendingWipeDir() {
+        val dir = pendingWipeDir ?: return
+        if (!dir.isDirectory) return
+        runCatching {
+            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { channel ->
+                channel.force(true)
             }
         }
     }

@@ -73,8 +73,8 @@ private const val V2_ENCRYPTED_MIGRATIONS_GRACE_PERIOD_START =
  */
 @Suppress("TooManyFunctions", "LargeClass")
 class AuthDiskSourceImpl(
-    encryptedSharedPreferences: SharedPreferences,
-    keystoreEncryptedPreferences: SharedPreferences,
+    private val encryptedSharedPreferences: SharedPreferences,
+    private val keystoreEncryptedPreferences: SharedPreferences,
     private val sharedPreferences: SharedPreferences,
     legacySecureStorageMigrator: LegacySecureStorageMigrator,
     private val json: Json,
@@ -209,7 +209,9 @@ class AuthDiskSourceImpl(
             pinProtectedUserKeyEnvelope = null,
         )
         storeV2UpgradeToken(userId = userId, v2UpgradeToken = null)
-        storeKeyringAccountProvenance(userId = userId, isKeyring = false)
+        if (hasKeyringAccountProvenance(userId = userId)) {
+            storeKeyringAccountProvenance(userId = userId, isKeyring = false)
+        }
         storeUserKeyId(userId = userId, userKeyId = null)
 
         // Certain values are never removed as required by the feature requirements:
@@ -217,6 +219,49 @@ class AuthDiskSourceImpl(
         // * PendingAuthRequest
         // * OnboardingStatus
         // * V2EncryptedMigrationsGracePeriodStart
+    }
+
+    @Suppress("ReturnCount")
+    override fun scrubOrdinaryCredentialsSynchronously(userId: String): Boolean {
+        ephemeralPinProtectedUserKeys.remove(userId)
+        ephemeralPinProtectedUserKeyEnvelopes.remove(userId)
+
+        val plainKeys = listOf(
+            SHOULD_TRUST_DEVICE_KEY,
+            ENCRYPTED_PIN_KEY,
+            PIN_LENGTH_KEY,
+            PIN_PROTECTED_USER_KEY_KEY,
+            PIN_PROTECTED_USER_KEY_KEY_ENVELOPE,
+        )
+        val plainEditor = sharedPreferences.edit()
+        for (baseKey in plainKeys) {
+            plainEditor.remove("bwPreferencesStorage:${baseKey.appendIdentifier(userId)}")
+        }
+        if (!plainEditor.commit()) return false
+
+        val encryptedKeys = listOf(
+            DEVICE_KEY_KEY,
+            USER_AUTO_UNLOCK_KEY_KEY,
+            BIOMETRICS_UNLOCK_KEY,
+            BIOMETRICS_INIT_VECTOR_KEY,
+        )
+        val keystoreEditor = keystoreEncryptedPreferences.edit()
+        for (baseKey in encryptedKeys) {
+            keystoreEditor.remove(baseKey.appendIdentifier(userId))
+        }
+        if (!keystoreEditor.commit()) return false
+
+        val legacyEditor = encryptedSharedPreferences.edit()
+        for (baseKey in encryptedKeys) {
+            legacyEditor.remove("bwSecureStorage:${baseKey.appendIdentifier(userId)}")
+        }
+        if (!legacyEditor.commit()) return false
+
+        getMutableBiometricUnlockKeyFlow(userId = userId).tryEmit(null)
+        getMutablePinProtectedUserKeyFlow(userId = userId).tryEmit(null)
+        getMutableEphemeralPinProtectedUserKeyEnvelopeFlow(userId = userId).tryEmit(null)
+        getMutablePersistentPinProtectedUserKeyEnvelopeFlow(userId = userId).tryEmit(null)
+        return true
     }
 
     override fun getAuthenticatorSyncUnlockKey(userId: String): String? =

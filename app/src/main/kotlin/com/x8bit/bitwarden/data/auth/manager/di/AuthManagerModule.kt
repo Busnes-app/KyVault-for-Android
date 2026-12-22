@@ -177,6 +177,7 @@ object AuthManagerModule {
         userNotificationPolicyManager: UserNotificationPolicyManager,
         vaultKeyringFlowManager: VaultKeyringFlowManager,
         vaultKeyringAccountStore: VaultKeyringAccountStore,
+        vaultUserKeyStore: VaultUserKeyStore,
     ): UserLogoutManager =
         UserLogoutManagerImpl(
             authDiskSource = authDiskSource,
@@ -192,6 +193,7 @@ object AuthManagerModule {
             userNotificationPolicyManager = userNotificationPolicyManager,
             vaultKeyringFlowManager = vaultKeyringFlowManager,
             vaultKeyringAccountStore = vaultKeyringAccountStore,
+            vaultUserKeyStore = vaultUserKeyStore,
         )
 
     @Provides

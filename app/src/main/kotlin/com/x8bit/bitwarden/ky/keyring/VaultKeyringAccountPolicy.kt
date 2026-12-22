@@ -3,9 +3,13 @@ package com.x8bit.bitwarden.ky.keyring
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 
 /**
- * Single source of truth for classifying whether an account must be treated as a keyring account
- * (or fails closed due to a keyring metadata/cache anomaly) across auth, user-state, and vault
- * lock managers.
+ * Single source of truth for classifying whether an account is a keyring account across auth,
+ * user-state, and vault lock managers.
+ *
+ * An account is classified as keyring ONLY on its own evidence (durable keyring provenance,
+ * keyring store metadata/wipe marker, or a cached key record explicitly owned by `userId`).
+ * Any cache artifact without a provable owner (`CORRUPT_OR_UNOWNED`) is quietly deleted and is
+ * never treated as evidence about any account.
  */
 object VaultKeyringAccountPolicy {
 
@@ -22,37 +26,17 @@ object VaultKeyringAccountPolicy {
     ): Boolean {
         if (authDiskSource?.hasKeyringAccountProvenance(userId) == true) return true
         if (vaultKeyringAccountStore?.isKeyringAccount(userId) == true) return true
-        return vaultUserKeyStore?.inspectOwnershipForAccount(userId) ==
-            VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER
+        return vaultUserKeyStore?.hasCachedRecordForAccount(userId) == true
     }
 
     /**
-     * Returns `true` when [userId] is a valid keyring account OR must fail closed because of
-     * missing/corrupted keyring metadata, unfinished wipe, or unprovable/corrupt cached keyring
-     * material.
+     * Returns `true` when [userId] is classified as a keyring account on its own evidence.
      *
-     * Multi-account safe: a valid cache owned by a different account (`OWNED_BY_OTHER`) returns
-     * `false` for an ordinary account.
+     * If [vaultUserKeyStore] contains an unowned or corrupt cache artifact (`CORRUPT_OR_UNOWNED`),
+     * quietly removes only that unowned/corrupt cache artifact without modifying any account's
+     * tokens, metadata, or provenance, and treats cache evidence for [userId] as `false`.
      */
     fun isKeyringOrCorruptedAccount(
-        userId: String,
-        authDiskSource: AuthDiskSource?,
-        vaultKeyringAccountStore: VaultKeyringAccountStore?,
-        vaultUserKeyStore: VaultUserKeyStore?,
-    ): Boolean {
-        if (authDiskSource?.hasKeyringAccountProvenance(userId) == true) return true
-        if (vaultKeyringAccountStore?.isKeyringAccount(userId) == true) return true
-        val hasValidKind = vaultKeyringAccountStore?.hasValidKindRecord(userId) == true
-        return !hasValidKind &&
-            vaultUserKeyStore?.hasUnprovableOrOwnedCacheForAccount(userId) == true
-    }
-
-    /**
-     * Returns `true` when [userId] is failing closed due to a keyring anomaly (corrupt/unowned
-     * cache, or keyring provenance/metadata/owned cache without a complete valid kind record)
-     * rather than a healthy keyring account.
-     */
-    fun isKeyringAnomaly(
         userId: String,
         authDiskSource: AuthDiskSource?,
         vaultKeyringAccountStore: VaultKeyringAccountStore?,
@@ -61,14 +45,13 @@ object VaultKeyringAccountPolicy {
         if (vaultUserKeyStore?.inspectOwnershipForAccount(userId) ==
             VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED
         ) {
-            return true
+            vaultUserKeyStore.wipeCorruptOrUnowned()
         }
-        val hasEvidence = hasAccountSpecificKeyringEvidence(
+        return hasAccountSpecificKeyringEvidence(
             userId = userId,
             authDiskSource = authDiskSource,
             vaultKeyringAccountStore = vaultKeyringAccountStore,
             vaultUserKeyStore = vaultUserKeyStore,
         )
-        return hasEvidence && vaultKeyringAccountStore?.hasValidKindRecord(userId) != true
     }
 }

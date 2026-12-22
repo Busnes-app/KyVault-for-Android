@@ -112,7 +112,6 @@ internal class VaultLockManagerImpl(
     context: Context,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
-    private val onKeyringAnomaly: ((userId: String) -> Unit)? = null,
 ) : VaultLockManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val ioScope = CoroutineScope(dispatcherManager.io)
@@ -199,10 +198,6 @@ internal class VaultLockManagerImpl(
         organizationKeys: Map<String, String>?,
     ): VaultUnlockResult = withContext(context = NonCancellable) {
         if (isKeyringOrCorruptedAccount(userId = userId)) {
-            if (isKeyringAnomaly(userId = userId)) {
-                onKeyringAnomaly?.invoke(userId)
-                    ?: vaultUserKeyStore?.wipeCorruptOrUnowned()
-            }
             return@withContext VaultUnlockResult.InvalidStateError(
                 error = IllegalStateException(
                     "Keyring accounts must unlock with a verified keyring key.",
@@ -227,7 +222,13 @@ internal class VaultLockManagerImpl(
         kdf: Kdf,
         verifiedKey: KeyringVerifiedUserKey,
         organizationKeys: Map<String, String>?,
+        isStillCurrent: () -> Boolean,
     ): VaultUnlockResult = withContext(context = NonCancellable) {
+        if (!isStillCurrent()) {
+            return@withContext VaultUnlockResult.InvalidStateError(
+                error = IllegalStateException("Keyring unlock request is no longer current."),
+            )
+        }
         val kind = vaultKeyringAccountStore?.getAccountKind(userId)
         val validOwner = verifiedKey.vaultUserUuid == userId &&
             (kind == null || kind.issuer == verifiedKey.issuer) &&
@@ -249,6 +250,7 @@ internal class VaultLockManagerImpl(
             ),
             organizationKeys = organizationKeys,
             isKeyringUnlock = true,
+            isStillCurrent = isStillCurrent,
         )
     }
 
@@ -261,6 +263,7 @@ internal class VaultLockManagerImpl(
         initUserCryptoMethod: InitUserCryptoMethod,
         organizationKeys: Map<String, String>?,
         isKeyringUnlock: Boolean,
+        isStillCurrent: () -> Boolean = { true },
     ): VaultUnlockResult =
         flow {
             setVaultToUnlocking(userId = userId)
@@ -299,27 +302,49 @@ internal class VaultLockManagerImpl(
                             VaultUnlockResult.GenericError(error = it)
                         },
                         onSuccess = { initializeCryptoResult ->
-                            initializeCryptoResult
-                                .toVaultUnlockResult()
-                                .onVaultUnlockSuccess {
-                                    onUnlockSuccess(
-                                        userId = userId,
-                                        initUserCryptoMethod = initUserCryptoMethod,
-                                        isKeyringUnlock = isKeyringUnlock,
-                                    )
-                                }
-                                .onVaultUnlockError {
-                                    onUnlockError(
-                                        userId = userId,
-                                        initUserCryptoMethod = initUserCryptoMethod,
-                                    )
-                                }
+                            completeInitializeVaultCrypto(
+                                initializeCryptoResult = initializeCryptoResult,
+                                userId = userId,
+                                initUserCryptoMethod = initUserCryptoMethod,
+                                isKeyringUnlock = isKeyringUnlock,
+                                isStillCurrent = isStillCurrent,
+                            )
                         },
                     ),
             )
         }
             .onCompletion { setVaultToNotUnlocking(userId = userId) }
             .first()
+
+    private suspend fun completeInitializeVaultCrypto(
+        initializeCryptoResult: InitializeCryptoResult,
+        userId: String,
+        initUserCryptoMethod: InitUserCryptoMethod,
+        isKeyringUnlock: Boolean,
+        isStillCurrent: () -> Boolean,
+    ): VaultUnlockResult {
+        val unlockResult = initializeCryptoResult.toVaultUnlockResult()
+        if (unlockResult is VaultUnlockResult.Success && !isStillCurrent()) {
+            vaultSdkSource.clearCrypto(userId = userId)
+            return VaultUnlockResult.InvalidStateError(
+                error = IllegalStateException("Vault unlock request is no longer current."),
+            )
+        }
+        return unlockResult
+            .onVaultUnlockSuccess {
+                onUnlockSuccess(
+                    userId = userId,
+                    initUserCryptoMethod = initUserCryptoMethod,
+                    isKeyringUnlock = isKeyringUnlock,
+                )
+            }
+            .onVaultUnlockError {
+                onUnlockError(
+                    userId = userId,
+                    initUserCryptoMethod = initUserCryptoMethod,
+                )
+            }
+    }
 
     private fun onUnlockError(
         userId: String,
@@ -823,14 +848,6 @@ internal class VaultLockManagerImpl(
 
     private fun isKeyringOrCorruptedAccount(userId: String): Boolean =
         VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
-            userId = userId,
-            authDiskSource = authDiskSource,
-            vaultKeyringAccountStore = vaultKeyringAccountStore,
-            vaultUserKeyStore = vaultUserKeyStore,
-        )
-
-    private fun isKeyringAnomaly(userId: String): Boolean =
-        VaultKeyringAccountPolicy.isKeyringAnomaly(
             userId = userId,
             authDiskSource = authDiskSource,
             vaultKeyringAccountStore = vaultKeyringAccountStore,

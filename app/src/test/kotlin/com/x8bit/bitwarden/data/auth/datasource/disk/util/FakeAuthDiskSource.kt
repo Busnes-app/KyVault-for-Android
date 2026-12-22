@@ -193,6 +193,27 @@ class FakeAuthDiskSource : AuthDiskSource {
         return true
     }
 
+    @Suppress("DEPRECATION")
+    override fun scrubOrdinaryCredentialsSynchronously(userId: String): Boolean {
+        storeDeviceKey(userId = userId, deviceKey = null)
+        storeShouldTrustDevice(userId = userId, shouldTrustDevice = null)
+        storeEncryptedPin(userId = userId, encryptedPin = null)
+        storePinLength(userId = userId, pinLength = null)
+        storePinProtectedUserKey(userId = userId, pinProtectedUserKey = null)
+        storeEphemeralPinProtectedUserKeyEnvelope(
+            userId = userId,
+            pinProtectedUserKeyEnvelope = null,
+        )
+        storePersistentPinProtectedUserKeyEnvelope(
+            userId = userId,
+            pinProtectedUserKeyEnvelope = null,
+        )
+        storeUserAutoUnlockKey(userId = userId, userAutoUnlockKey = null)
+        storeUserBiometricUnlockKey(userId = userId, biometricsKey = null)
+        storeUserBiometricInitVector(userId = userId, iv = null)
+        return true
+    }
+
     override fun storeUserKeyId(userId: String, userKeyId: String?) {
         storedUserKeyIds[userId] = userKeyId
     }

@@ -1747,8 +1747,36 @@ internal class AuthRepositoryImpl(
     /**
      * A helper method that processes the [GetTokenResponseJson.Success] when logging in.
      */
-    @Suppress("CyclomaticComplexMethod", "LongMethod")
+    @Suppress("LongParameterList")
     private suspend fun handleLoginCommonSuccess(
+        loginResponse: GetTokenResponseJson.Success,
+        email: String,
+        password: String?,
+        deviceData: DeviceDataModel?,
+        orgIdentifier: String?,
+        userConfirmedKeyConnector: Boolean,
+    ): LoginResult = vaultKeyringAccountStore
+        ?.withAccountCreationLock {
+            executeLoginCommonSuccess(
+                loginResponse = loginResponse,
+                email = email,
+                password = password,
+                deviceData = deviceData,
+                orgIdentifier = orgIdentifier,
+                userConfirmedKeyConnector = userConfirmedKeyConnector,
+            )
+        }
+        ?: executeLoginCommonSuccess(
+            loginResponse = loginResponse,
+            email = email,
+            password = password,
+            deviceData = deviceData,
+            orgIdentifier = orgIdentifier,
+            userConfirmedKeyConnector = userConfirmedKeyConnector,
+        )
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
+    private suspend fun executeLoginCommonSuccess(
         loginResponse: GetTokenResponseJson.Success,
         email: String,
         password: String?,

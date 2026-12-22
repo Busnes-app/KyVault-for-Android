@@ -4,6 +4,7 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -163,7 +164,7 @@ class VaultUserKeyStoreTest {
             setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS, VaultUserKeyStore.ALT_KEYSTORE_ALIAS),
             backend.keys.keys,
         )
-        assertTrue(stagedEnc.cipher != null)
+        assertNotNull(stagedEnc.cipher)
 
         // User cancels BiometricPrompt before commitSave().
         store.cancelSave()
@@ -529,7 +530,7 @@ class VaultUserKeyStoreTest {
             VaultUserKeyStore.CacheOwnershipState.NONE,
             store.inspectOwnershipForAccount(scopeA.vaultUserUuid),
         )
-        assertFalse(store.hasUnprovableOrOwnedCacheForAccount(scopeA.vaultUserUuid))
+        assertFalse(store.hasCachedRecordForAccount(scopeA.vaultUserUuid))
 
         // 2. Valid cache for A -> OWNED_BY_USER for A, OWNED_BY_OTHER for B (no interference).
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
@@ -538,12 +539,12 @@ class VaultUserKeyStoreTest {
             VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER,
             store.inspectOwnershipForAccount(scopeA.vaultUserUuid),
         )
-        assertTrue(store.hasUnprovableOrOwnedCacheForAccount(scopeA.vaultUserUuid))
+        assertTrue(store.hasCachedRecordForAccount(scopeA.vaultUserUuid))
         assertEquals(
             VaultUserKeyStore.CacheOwnershipState.OWNED_BY_OTHER,
             store.inspectOwnershipForAccount("vault-uuid-B"),
         )
-        assertFalse(store.hasUnprovableOrOwnedCacheForAccount("vault-uuid-B"))
+        assertFalse(store.hasCachedRecordForAccount("vault-uuid-B"))
         // wipeCorruptOrUnowned must never delete a valid cache owned by A.
         assertFalse(store.wipeCorruptOrUnowned())
         assertTrue(store.hasCachedKeyFor(scopeA.vaultUserUuid, scopeA.issuer))
@@ -556,7 +557,7 @@ class VaultUserKeyStoreTest {
             VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
             store.inspectOwnershipForAccount("vault-uuid-B"),
         )
-        assertTrue(store.hasUnprovableOrOwnedCacheForAccount("vault-uuid-B"))
+        assertFalse(store.hasCachedRecordForAccount("vault-uuid-B"))
         assertTrue(store.wipeCorruptOrUnowned())
         assertEquals(
             VaultUserKeyStore.CacheOwnershipState.NONE,
@@ -580,5 +581,45 @@ class VaultUserKeyStoreTest {
         )
         assertTrue(store.wipeCorruptOrUnowned())
         assertFalse(pointerFile.exists())
+    }
+
+    @Test
+    fun `commitSave preserves existing cache and cleans staging alias on IOException failures`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val firstKey = ByteArray(64) { (it + 15).toByte() }
+        val secondKey = ByteArray(64) { (it + 45).toByte() }
+
+        val firstEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(firstEnc.cipher, firstKey, scope))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+
+        // 1. Atomic move failure -> returns false, old key & alias intact, staging deleted.
+        val moveFailEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        store.atomicWriteOverrideForTest = { _, _ ->
+            throw java.io.IOException("simulated atomic move failure")
+        }
+        assertFalse(store.commitSave(moveFailEnc.cipher, secondKey, scope.copy(keyVersion = 2)))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+        val dec1 = store.prepareUnlock(
+            expectedVaultUserUuid = scope.vaultUserUuid,
+            expectedIssuer = scope.issuer,
+        ) as VaultUserKeyStore.PrepareResult.Ready
+        val res1 = store.finishUnlock(dec1.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(firstKey, res1.userKey)
+
+        // 2. Full-disk write failure (IOException) -> returns false, no throw, old cache intact.
+        val diskFullEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        store.atomicWriteOverrideForTest = { _, _ ->
+            throw java.io.IOException("No space left on device")
+        }
+        assertFalse(store.commitSave(diskFullEnc.cipher, secondKey, scope.copy(keyVersion = 3)))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+        val dec2 = store.prepareUnlock(
+            expectedVaultUserUuid = scope.vaultUserUuid,
+            expectedIssuer = scope.issuer,
+        ) as VaultUserKeyStore.PrepareResult.Ready
+        val res2 = store.finishUnlock(dec2.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(firstKey, res2.userKey)
     }
 }

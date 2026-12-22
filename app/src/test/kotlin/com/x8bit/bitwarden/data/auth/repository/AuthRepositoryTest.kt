@@ -162,6 +162,8 @@ import io.mockk.runs
 import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonNull
@@ -7810,7 +7812,10 @@ class AuthRepositoryTest {
                 packageName = "org.kysecurity.vault",
             )
             val mockUserKeyStore = mockk<VaultUserKeyStore> {
-                every { hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns false
+                every { hasCachedRecordForAccount(USER_ID_1) } returns false
+                every { inspectOwnershipForAccount(USER_ID_1) } returns
+                    VaultUserKeyStore.CacheOwnershipState.NONE
+                every { wipeCorruptOrUnowned() } returns false
             }
             val guardedRepo = AuthRepositoryImpl(
                 clock = FIXED_CLOCK,
@@ -7853,10 +7858,14 @@ class AuthRepositoryTest {
             assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
             fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, false)
 
-            // 2. Corrupt/unowned cache without valid kind refuses password login.
-            every { mockUserKeyStore.hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns true
+            // 2. Owned cached keyring key without valid kind refuses password login.
+            every { mockUserKeyStore.hasCachedRecordForAccount(USER_ID_1) } returns true
+            every { mockUserKeyStore.inspectOwnershipForAccount(USER_ID_1) } returns
+                VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER
             assertTrue(guardedRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
-            every { mockUserKeyStore.hasUnprovableOrOwnedCacheForAccount(USER_ID_1) } returns false
+            every { mockUserKeyStore.hasCachedRecordForAccount(USER_ID_1) } returns false
+            every { mockUserKeyStore.inspectOwnershipForAccount(USER_ID_1) } returns
+                VaultUserKeyStore.CacheOwnershipState.NONE
 
             // 3. Legacy has_wrap=true without valid kind refuses password login.
             keyringPrefs.edit().putBoolean("vault_kr_${USER_ID_1}_has_wrap", true).commit()
@@ -7869,6 +7878,7 @@ class AuthRepositoryTest {
                 }
             val failingPrefs = mockk<android.content.SharedPreferences>(relaxed = true) {
                 every { edit() } returns failingEditor
+                every { contains("vault_kr_${USER_ID_1}_kind") } returns true
             }
             val wipePendingStore = VaultKeyringAccountStore(
                 prefs = failingPrefs,
@@ -7912,6 +7922,138 @@ class AuthRepositoryTest {
             assertTrue(wipePendingRepo.login(EMAIL, PASSWORD) is LoginResult.Error)
             assertNull(fakeAuthDiskSource.userState)
             assertNull(fakeAuthDiskSource.getAccountTokens(USER_ID_1))
+        }
+
+    @Test
+    fun `shared account creation mutex serializes concurrent ordinary login and keyring signup`() =
+        runTest {
+            val keyringPrefs = FakeSharedPreferences()
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = keyringPrefs,
+                packageName = "org.kysecurity.vault",
+            )
+            val mockUserKeyStore = mockk<VaultUserKeyStore> {
+                every { hasCachedRecordForAccount(USER_ID_1) } returns false
+                every { inspectOwnershipForAccount(USER_ID_1) } returns
+                    VaultUserKeyStore.CacheOwnershipState.NONE
+                every { wipeCorruptOrUnowned() } returns false
+            }
+            val guardedRepo = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+            setupPasswordLoginSuccess()
+
+            // Order 1: keyring registration holds the shared mutex while ordinary login arrives.
+            val keyringEntered = CompletableDeferred<Unit>()
+            val releaseKeyring = CompletableDeferred<Unit>()
+            val keyringJob = async {
+                keyringStore.withAccountCreationLock {
+                    keyringEntered.complete(Unit)
+                    releaseKeyring.await()
+                    keyringStore.registerOrVerifyAccount(
+                        VaultKeyringAccountStore.KeyringAccountMetadata(
+                            vaultUserUuid = USER_ID_1,
+                            issuer = "https://id.krotri.app",
+                            orgId = "org-1",
+                            kyUserId = "ky-1",
+                            keyVersion = 1,
+                            hasMasterPassword = false,
+                        ),
+                    )
+                    fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, true)
+                }
+            }
+            keyringEntered.await()
+
+            val ordinaryLoginJob = async {
+                guardedRepo.login(EMAIL, PASSWORD)
+            }
+            testScheduler.runCurrent()
+            assertFalse(ordinaryLoginJob.isCompleted)
+
+            releaseKeyring.complete(Unit)
+            keyringJob.await()
+            val ordinaryOutcome = ordinaryLoginJob.await()
+            assertTrue(ordinaryOutcome is LoginResult.Error)
+            assertNull(fakeAuthDiskSource.userState)
+            assertNull(fakeAuthDiskSource.getAccountTokens(USER_ID_1))
+
+            // Order 2: ordinary login enters the shared mutex first (pauses in unlockVault);
+            // keyring registration waits, then sees existing ordinary account and refuses.
+            keyringStore.clearAccount(USER_ID_1)
+            fakeAuthDiskSource.storeKeyringAccountProvenance(USER_ID_1, false)
+            val enteredUnlock = CompletableDeferred<Unit>()
+            val releaseUnlock = CompletableDeferred<Unit>()
+            coEvery {
+                vaultRepository.unlockVault(
+                    accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE_V2,
+                    userId = USER_ID_1,
+                    email = EMAIL,
+                    kdf = ACCOUNT_1.profile.toSdkParams(),
+                    initUserCryptoMethod = InitUserCryptoMethod.MasterPasswordUnlock(
+                        password = PASSWORD,
+                        masterPasswordUnlock = MOCK_MASTER_PASSWORD_UNLOCK,
+                    ),
+                    organizationKeys = null,
+                )
+            } coAnswers {
+                enteredUnlock.complete(Unit)
+                releaseUnlock.await()
+                VaultUnlockResult.Success
+            }
+
+            val winningOrdinaryJob = async {
+                guardedRepo.login(EMAIL, PASSWORD)
+            }
+            enteredUnlock.await()
+
+            val keyringRefused = async {
+                keyringStore.withAccountCreationLock {
+                    val hasOrdinaryAccount =
+                        fakeAuthDiskSource.userState?.accounts?.containsKey(USER_ID_1) == true &&
+                            !keyringStore.isKeyringAccount(USER_ID_1)
+                    hasOrdinaryAccount
+                }
+            }
+            testScheduler.runCurrent()
+            assertFalse(keyringRefused.isCompleted)
+
+            releaseUnlock.complete(Unit)
+            assertEquals(LoginResult.Success, winningOrdinaryJob.await())
+            assertTrue(keyringRefused.await())
+            assertFalse(keyringStore.isKeyringAccount(USER_ID_1))
+            assertEquals(SINGLE_USER_STATE_1, fakeAuthDiskSource.userState)
         }
 
     private fun setupPasswordLoginSuccess() {

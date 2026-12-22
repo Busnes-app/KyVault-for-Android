@@ -22,6 +22,7 @@ import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
+import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -29,9 +30,6 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -427,6 +425,7 @@ class UserLogoutManagerTest {
     @Test
     fun `softLogout and wipeTokensAndKeyringForTier2 pass target userId to keyring flow manager`() {
         setupSoftLogoutStubs(userId = USER_ID_2)
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_2) } returns true
         every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_2) } returns false
         every { authDiskSource.storeAccountTokens(userId = USER_ID_1, accountTokens = null) } just runs
 
@@ -502,27 +501,72 @@ class UserLogoutManagerTest {
     }
 
     @Test
-    fun `awaitPendingCleanup blocks until async logout vault deletion finishes`() = runTest {
-        val deleteStarted = CompletableDeferred<Unit>()
-        val allowDeleteFinish = CompletableDeferred<Unit>()
-        every { authDiskSource.userState } returns SINGLE_USER_STATE_1
-        every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns true
-        coEvery { vaultDiskSource.deleteVaultData(USER_ID_1) } coAnswers {
-            deleteStarted.complete(Unit)
-            allowDeleteFinish.await()
+    fun `ordinary account logout does not enter keyring cleanup even when keyring commit fails`() {
+        val pendingWipeDir = java.nio.file.Files.createTempDirectory("ord-logout-wipes").toFile()
+        try {
+            val failingEditor = mockk<android.content.SharedPreferences.Editor>(relaxed = true) {
+                every { commit() } returns false
+            }
+            val failingPrefs = mockk<android.content.SharedPreferences>(relaxed = true) {
+                every { edit() } returns failingEditor
+                every { contains(any()) } returns false
+                every { getString(any(), any()) } returns null
+                every { getInt(any(), any()) } returns 0
+                every { all } returns emptyMap<String, Any?>()
+            }
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = failingPrefs,
+                packageName = "org.kysecurity.vault",
+                pendingWipeDir = pendingWipeDir,
+            )
+            val userKeyStore = mockk<VaultUserKeyStore>(relaxed = true) {
+                every { hasCachedRecordForAccount(USER_ID_1) } returns false
+                every { inspectOwnershipForAccount(USER_ID_1) } returns
+                    VaultUserKeyStore.CacheOwnershipState.NONE
+            }
+            val flowManager = mockk<VaultKeyringFlowManager>(relaxed = true)
+            every { authDiskSource.userState } returns SINGLE_USER_STATE_1
+            every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns false
+            every { authDiskSource.storeKeyringAccountProvenance(USER_ID_1, any()) } returns false
+
+            val manager = UserLogoutManagerImpl(
+                authDiskSource = authDiskSource,
+                generatorDiskSource = generatorDiskSource,
+                passwordHistoryDiskSource = passwordHistoryDiskSource,
+                pushDiskSource = pushDiskSource,
+                settingsDiskSource = settingsDiskSource,
+                toastManager = toastManager,
+                vaultDiskSource = vaultDiskSource,
+                vaultSdkSource = vaultSdkSource,
+                dispatcherManager = FakeDispatcherManager(),
+                credentialExchangeRegistryManager = credentialExchangeRegistryManager,
+                userNotificationPolicyManager = userNotificationPolicyManager,
+                vaultKeyringFlowManager = flowManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = userKeyStore,
+            )
+
+            manager.logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+
+            verify(exactly = 0) { flowManager.wipeForTier1(any()) }
+            verify(exactly = 0) {
+                authDiskSource.storeKeyringAccountProvenance(USER_ID_1, any())
+            }
+            assertFalse(keyringStore.isKeyringAccount(USER_ID_1))
+            assertFalse(keyringStore.isWipePending(USER_ID_1))
+            assertTrue(pendingWipeDir.listFiles().orEmpty().isEmpty())
+
+            // Simulated restart with a fresh store instance still sees the account as ordinary.
+            val restartedStore = VaultKeyringAccountStore(
+                prefs = failingPrefs,
+                packageName = "org.kysecurity.vault",
+                pendingWipeDir = pendingWipeDir,
+            )
+            assertFalse(restartedStore.isKeyringAccount(USER_ID_1))
+            assertFalse(restartedStore.isWipePending(USER_ID_1))
+        } finally {
+            pendingWipeDir.deleteRecursively()
         }
-
-        userLogoutManager.logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
-        deleteStarted.await()
-
-        val awaiter = async {
-            userLogoutManager.awaitPendingCleanup(USER_ID_1)
-        }
-        assertFalse(awaiter.isCompleted)
-
-        allowDeleteFinish.complete(Unit)
-        awaiter.await()
-        assertTrue(awaiter.isCompleted)
     }
 
     @Test

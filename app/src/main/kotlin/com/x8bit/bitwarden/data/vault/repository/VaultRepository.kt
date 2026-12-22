@@ -120,6 +120,7 @@ interface VaultRepository :
      */
     suspend fun unlockVaultWithKeyringKey(
         verifiedKey: KeyringVerifiedUserKey,
+        isStillCurrent: () -> Boolean = { true },
     ): VaultUnlockResult
 
     /**

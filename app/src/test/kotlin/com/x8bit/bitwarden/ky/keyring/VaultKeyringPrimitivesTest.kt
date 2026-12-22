@@ -188,16 +188,33 @@ class VaultKeyringPrimitivesTest {
     }
 
     @Test
-    fun `xwing private key wipe zeroes seed copy`() {
+    fun `xwing private key wipe zeroes seed copy, drops keyPair, and rejects subsequent open`() {
         val seed = ByteArray(32) { (it + 1).toByte() }
         val privateKey = VaultXWing.fromSeed(seed)
         val seedRef = privateKey.seedRefForTest()
         assertEquals(32, seedRef.size)
         assertEquals(false, seedRef.all { it == 0.toByte() })
+        assertNotNull(privateKey.keyPairForTest())
+
+        val sealed = VaultXWing.seal(
+            privateKey.publicKey,
+            info = "info".toByteArray(),
+            aad = "aad".toByteArray(),
+            plaintext = ByteArray(32) { 0x42 },
+        )
 
         privateKey.wipe()
 
         assertEquals(true, seedRef.all { it == 0.toByte() })
+        assertNull(privateKey.keyPairForTest())
+        assertThrows(IllegalStateException::class.java) {
+            VaultXWing.open(
+                privateKey = privateKey,
+                info = "info".toByteArray(),
+                aad = "aad".toByteArray(),
+                sealed = sealed,
+            )
+        }
     }
 
     @Test

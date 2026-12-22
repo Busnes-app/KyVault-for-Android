@@ -51,9 +51,7 @@ import com.x8bit.bitwarden.data.vault.manager.VaultSyncManager
 import com.x8bit.bitwarden.data.vault.manager.VaultSyncManagerImpl
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
-import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
-import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -191,7 +189,6 @@ object VaultManagerModule {
         keyRotationManager: KeyRotationManager,
         vaultKeyringAccountStore: VaultKeyringAccountStore,
         vaultUserKeyStore: VaultUserKeyStore,
-        vaultKeyringFlowManager: Lazy<VaultKeyringFlowManager>,
     ): VaultLockManager =
         VaultLockManagerImpl(
             context = context,
@@ -211,9 +208,6 @@ object VaultManagerModule {
             keyRotationManager = keyRotationManager,
             vaultKeyringAccountStore = vaultKeyringAccountStore,
             vaultUserKeyStore = vaultUserKeyStore,
-            onKeyringAnomaly = { userId ->
-                vaultKeyringFlowManager.get().recoverKeyringAnomaly(userId)
-            },
         )
 
     @Provides

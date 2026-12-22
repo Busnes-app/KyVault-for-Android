@@ -474,4 +474,11 @@ interface AuthDiskSource : AppIdProvider {
         userId: String,
         isKeyring: Boolean,
     ): Boolean = true
+
+    /**
+     * Synchronously removes leftover ordinary unlock credentials (PIN, auto-unlock, legacy
+     * biometrics, device-trust) across all backing preference files via checked `commit()`.
+     * Returns `true` only when every `commit()` succeeds.
+     */
+    fun scrubOrdinaryCredentialsSynchronously(userId: String): Boolean = true
 }

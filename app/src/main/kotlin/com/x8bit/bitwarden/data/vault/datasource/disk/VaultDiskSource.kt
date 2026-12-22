@@ -160,4 +160,10 @@ interface VaultDiskSource {
      * Deletes all stored vault data from the data source for a given [userId].
      */
     suspend fun deleteVaultData(userId: String)
+
+    /**
+     * Returns `true` when all locally stored vault tables (ciphers, folders, collections,
+     * domains, and sends) are empty for [userId].
+     */
+    suspend fun isVaultDataEmpty(userId: String): Boolean = true
 }

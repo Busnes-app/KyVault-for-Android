@@ -33,27 +33,36 @@ object VaultXWing {
     )
 
     /**
-     * Ephemeral X-Wing private key holder whose owned [seedBytes] copy can be zeroed via [wipe].
+     * Ephemeral X-Wing private key holder whose owned [seedBytes] copy can be zeroed and whose
+     * underlying BouncyCastle key pair reference is dropped via [wipe].
      */
     class PrivateKey internal constructor(
         private val seedBytes: ByteArray,
-        internal val keyPair: AsymmetricCipherKeyPair,
+        keyPair: AsymmetricCipherKeyPair,
     ) : Closeable {
+        private var keyPair: AsymmetricCipherKeyPair? = keyPair
+
+        val publicKey: PublicKey = PublicKey(newHpke().serializePublicKey(keyPair.public))
         val seed: ByteArray get() = seedBytes.clone()
-        val publicKey: PublicKey get() = PublicKey(newHpke().serializePublicKey(keyPair.public))
 
         /**
-         * Zeroes the owned seed byte buffer in memory.
+         * Zeroes the owned seed byte buffer and drops the key pair reference.
          */
         fun wipe() {
             seedBytes.fill(0)
+            keyPair = null
         }
 
         override fun close() {
             wipe()
         }
 
+        internal fun requireKeyPair(): AsymmetricCipherKeyPair =
+            keyPair ?: throw IllegalStateException("xwing: private key has been wiped")
+
         internal fun seedRefForTest(): ByteArray = seedBytes
+
+        internal fun keyPairForTest(): AsymmetricCipherKeyPair? = keyPair
     }
 
     /**
@@ -157,11 +166,12 @@ object VaultXWing {
         require(sealed.size >= OVERHEAD && sealed[0] == VERSION) {
             "xwing: message does not open"
         }
+        val kp = privateKey.requireKeyPair()
         val enc = sealed.copyOfRange(1, 1 + ENCAPSULATION_BYTES)
         val ct = sealed.copyOfRange(1 + ENCAPSULATION_BYTES, sealed.size)
         return try {
             val hpke = newHpke()
-            val ctx = hpke.setupBaseR(enc, privateKey.keyPair, info)
+            val ctx = hpke.setupBaseR(enc, kp, info)
             ctx.open(aad ?: ByteArray(0), ct)
         } catch (_: Exception) {
             throw IllegalArgumentException("xwing: message does not open")

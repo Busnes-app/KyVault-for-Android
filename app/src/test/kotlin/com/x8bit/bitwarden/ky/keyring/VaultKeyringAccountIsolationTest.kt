@@ -1,33 +1,33 @@
 package com.x8bit.bitwarden.ky.keyring
 
 import android.content.SharedPreferences
-import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
+import com.bitwarden.data.datasource.disk.FlightRecorderDiskSource
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.network.model.KdfTypeJson
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSourceImpl
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
-import com.x8bit.bitwarden.data.auth.manager.UserLogoutManagerImpl
-import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
+import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
+import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSourceImpl
+import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.LegacySecureStorageMigrator
 import com.x8bit.bitwarden.data.platform.datasource.disk.util.FakeSettingsDiskSource
 import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
-import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
+import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager.FlowEvent
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager.UnlockWithKeyringOutcome
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -55,8 +55,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Unit and integration tests for keyring account isolation, immutable kind persistence,
- * ordinary-account refusal, leftover credential cleanup, pending-logout synchronization,
- * anomaly recovery, durable wipe-pending markers, monotonic deadlines, and transport guards.
+ * ordinary-account refusal, leftover credential cleanup, local vault purge verification,
+ * durable wipe-pending markers, monotonic deadlines, and transport guards.
  */
 @Suppress("LargeClass")
 class VaultKeyringAccountIsolationTest {
@@ -423,142 +423,258 @@ class VaultKeyringAccountIsolationTest {
         }
 
     @Test
-    fun `keyring registration awaits in-flight async logout deletion before committing kind`() =
+    fun `registration directly purges leftover local vault data and fails if purge fails`() =
         runBlocking {
-            val prefs = ControllableSharedPreferences()
-            val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
-            val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
-            val authDiskSource = FakeAuthDiskSource().apply {
-                userState = createSingleAccountState(testVaultUserUuid)
-                storeDeviceKey(testVaultUserUuid, "retained-on-ordinary-logout")
-            }
-            val deleteStarted = CompletableDeferred<Unit>()
-            val allowDeleteFinish = CompletableDeferred<Unit>()
-            val vaultDiskSource = mockk<VaultDiskSource> {
-                coEvery { deleteVaultData(testVaultUserUuid) } coAnswers {
-                    deleteStarted.complete(Unit)
-                    allowDeleteFinish.await()
-                }
-            }
-            val logoutManager = UserLogoutManagerImpl(
-                authDiskSource = authDiskSource,
-                generatorDiskSource = mockk(relaxed = true),
-                passwordHistoryDiskSource = mockk(relaxed = true),
-                pushDiskSource = mockk(relaxed = true),
-                settingsDiskSource = FakeSettingsDiskSource(),
-                toastManager = mockk(relaxed = true),
-                vaultDiskSource = vaultDiskSource,
-                vaultSdkSource = mockk(relaxed = true),
-                credentialExchangeRegistryManager = mockk(relaxed = true),
-                userNotificationPolicyManager = mockk(relaxed = true),
-                dispatcherManager = FakeDispatcherManager(),
-                vaultKeyringFlowManager = null,
-                vaultKeyringAccountStore = accountStore,
-            )
-
-            // Ordinary logout removes active account, retains DeviceKey, and starts async delete.
-            logoutManager.logout(testVaultUserUuid, LogoutReason.Click("test"))
-            deleteStarted.await()
-            assertEquals(
-                "retained-on-ordinary-logout",
-                authDiskSource.getDeviceKey(testVaultUserUuid),
-            )
-
             val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)
             harness.start()
             try {
-                val flowManager = harness.createFlowManager(
-                    accountStore = accountStore,
-                    userKeyStore = userKeyStore,
-                    authDiskSource = authDiskSource,
-                    awaitPendingLogoutCleanup = { logoutManager.awaitPendingCleanup(it) },
+                // 1. Process restart mid-deletion: leftover rows in local vault/password history
+                // are directly deleted and verified empty by a fresh flow manager.
+                val leftoverVaultRows = mutableListOf("stale-cipher-1")
+                val leftoverHistoryRows = mutableListOf("stale-pw-1")
+                val prefs1 = ControllableSharedPreferences()
+                val store1 = VaultKeyringAccountStore(prefs1, "org.kysecurity.vault")
+                val ks1 = VaultUserKeyStore(
+                    File(tempDir, "purge-ok").apply { mkdirs() },
+                    { true },
+                    FakeKeyStoreBackend(),
                 )
-                val epoch = harness.runStartAndCallback(flowManager)
-                val kindCommitted = AtomicBoolean(false)
-
-                val completion = async {
-                    flowManager.completeKeyringUnlock(
-                        accessToken = mockJwtForSubject(testVaultUserUuid),
-                        vaultUserUuid = testVaultUserUuid,
-                        expectedFlowEpoch = epoch,
-                        generateFirstOpenKeys = { error("not first open") },
-                        onAccountKindCommitted = { _, _ -> kindCommitted.set(true) },
-                    )
+                val authDisk1 = FakeAuthDiskSource().apply {
+                    storeDeviceKey(testVaultUserUuid, "retained-on-ordinary-logout")
                 }
+                val fm1 = harness.createFlowManager(
+                    accountStore = store1,
+                    userKeyStore = ks1,
+                    authDiskSource = authDisk1,
+                    purgeLocalVaultData = {
+                        leftoverVaultRows.clear()
+                        leftoverHistoryRows.clear()
+                        leftoverVaultRows.isEmpty() && leftoverHistoryRows.isEmpty()
+                    },
+                )
+                val epoch1 = harness.runStartAndCallback(fm1)
+                val okOutcome = fm1.completeKeyringUnlock(
+                    accessToken = mockJwtForSubject(testVaultUserUuid),
+                    vaultUserUuid = testVaultUserUuid,
+                    expectedFlowEpoch = epoch1,
+                    generateFirstOpenKeys = { error("not first open") },
+                )
+                assertTrue(okOutcome is UnlockWithKeyringOutcome.Unlocked)
+                (okOutcome as UnlockWithKeyringOutcome.Unlocked).verifiedKey.wipe()
+                assertTrue(leftoverVaultRows.isEmpty())
+                assertTrue(leftoverHistoryRows.isEmpty())
+                assertTrue(store1.hasValidKindRecord(testVaultUserUuid))
+                assertNull(authDisk1.getDeviceKey(testVaultUserUuid))
 
-                // Wait until registration has reached the pending-logout barrier.
-                val enteredAwait = CompletableDeferred<Unit>()
-                val gateJob = async {
-                    logoutManager.awaitPendingCleanup(testVaultUserUuid)
-                    enteredAwait.complete(Unit)
-                }
-                assertFalse(completion.isCompleted)
-                assertFalse(kindCommitted.get())
-                assertFalse(accountStore.isKeyringAccount(testVaultUserUuid))
+                // 2. Deletion throws an exception -> fails with UNAVAILABLE, no kind/provenance.
+                val prefs2 = ControllableSharedPreferences()
+                val store2 = VaultKeyringAccountStore(prefs2, "org.kysecurity.vault")
+                val authDisk2 = FakeAuthDiskSource()
+                val fm2 = harness.createFlowManager(
+                    accountStore = store2,
+                    userKeyStore = ks1,
+                    authDiskSource = authDisk2,
+                    purgeLocalVaultData = { throw IllegalStateException("disk I/O error") },
+                )
+                val epoch2 = harness.runStartAndCallback(fm2)
+                val throwOutcome = fm2.completeKeyringUnlock(
+                    accessToken = mockJwtForSubject(testVaultUserUuid),
+                    vaultUserUuid = testVaultUserUuid,
+                    expectedFlowEpoch = epoch2,
+                    generateFirstOpenKeys = { error("not first open") },
+                )
+                assertEquals(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    (throwOutcome as UnlockWithKeyringOutcome.Failed).code,
+                )
+                assertFalse(store2.isKeyringAccount(testVaultUserUuid))
+                assertFalse(authDisk2.hasKeyringAccountProvenance(testVaultUserUuid))
 
-                // Release the async vault deletion; registration proceeds and scrubs DeviceKey.
-                allowDeleteFinish.complete(Unit)
-                gateJob.await()
-                val outcome = completion.await()
-                assertTrue(outcome is UnlockWithKeyringOutcome.Unlocked)
-                (outcome as UnlockWithKeyringOutcome.Unlocked).verifiedKey.wipe()
-                assertTrue(kindCommitted.get())
-                assertTrue(accountStore.hasValidKindRecord(testVaultUserUuid))
-                assertNull(authDiskSource.getDeviceKey(testVaultUserUuid))
+                // 3. Deletion returns without throwing but local vault is not empty -> UNAVAILABLE.
+                val prefs3 = ControllableSharedPreferences()
+                val store3 = VaultKeyringAccountStore(prefs3, "org.kysecurity.vault")
+                val authDisk3 = FakeAuthDiskSource()
+                val fm3 = harness.createFlowManager(
+                    accountStore = store3,
+                    userKeyStore = ks1,
+                    authDiskSource = authDisk3,
+                    purgeLocalVaultData = { false },
+                )
+                val epoch3 = harness.runStartAndCallback(fm3)
+                val nonEmptyOutcome = fm3.completeKeyringUnlock(
+                    accessToken = mockJwtForSubject(testVaultUserUuid),
+                    vaultUserUuid = testVaultUserUuid,
+                    expectedFlowEpoch = epoch3,
+                    generateFirstOpenKeys = { error("not first open") },
+                )
+                assertEquals(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    (nonEmptyOutcome as UnlockWithKeyringOutcome.Failed).code,
+                )
+                assertFalse(store3.isKeyringAccount(testVaultUserUuid))
+                assertFalse(authDisk3.hasKeyringAccountProvenance(testVaultUserUuid))
             } finally {
                 harness.stop()
             }
         }
 
     @Test
-    fun `recoverKeyringAnomaly wipes corrupt state, preserves other account, and allows Krotri`() =
+    fun `scrub commit failures in AuthDiskSourceImpl and SettingsDiskSourceImpl abort`() =
+        runBlocking {
+            val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)
+            harness.start()
+            try {
+                val json = Json { ignoreUnknownKeys = true }
+                val migrator = mockk<LegacySecureStorageMigrator>(relaxed = true)
+                val flightRecorder = mockk<FlightRecorderDiskSource>(relaxed = true)
+                val ks = VaultUserKeyStore(
+                    File(tempDir, "scrub-commit").apply { mkdirs() },
+                    { true },
+                    FakeKeyStoreBackend(),
+                )
+
+                // 1. Failing commit() on plain sharedPreferences in AuthDiskSourceImpl.
+                val plainPrefs1 = ControllableSharedPreferences()
+                val keystorePrefs1 = ControllableSharedPreferences()
+                val encPrefs1 = ControllableSharedPreferences()
+                val store1 = VaultKeyringAccountStore(
+                    ControllableSharedPreferences(),
+                    "org.kysecurity.vault",
+                )
+                val authDisk1 = AuthDiskSourceImpl(
+                    encryptedSharedPreferences = encPrefs1,
+                    keystoreEncryptedPreferences = keystorePrefs1,
+                    sharedPreferences = plainPrefs1,
+                    legacySecureStorageMigrator = migrator,
+                    json = json,
+                    vaultKeyringAccountStore = store1,
+                )
+                authDisk1.storeEncryptedPin(testVaultUserUuid, "leftover-pin")
+                plainPrefs1.failNextCommit.set(true)
+                val fm1 = harness.createFlowManager(
+                    accountStore = store1,
+                    userKeyStore = ks,
+                    authDiskSource = authDisk1,
+                )
+                val epoch1 = harness.runStartAndCallback(fm1)
+                val out1 = fm1.completeKeyringUnlock(
+                    accessToken = mockJwtForSubject(testVaultUserUuid),
+                    vaultUserUuid = testVaultUserUuid,
+                    expectedFlowEpoch = epoch1,
+                    generateFirstOpenKeys = { error("not first open") },
+                )
+                assertEquals(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    (out1 as UnlockWithKeyringOutcome.Failed).code,
+                )
+                assertFalse(store1.isKeyringAccount(testVaultUserUuid))
+                assertFalse(authDisk1.hasKeyringAccountProvenance(testVaultUserUuid))
+
+                // 2. Failing commit() on keystoreEncryptedPreferences in AuthDiskSourceImpl.
+                val plainPrefs2 = ControllableSharedPreferences()
+                val keystorePrefs2 = ControllableSharedPreferences()
+                val encPrefs2 = ControllableSharedPreferences()
+                val store2 = VaultKeyringAccountStore(
+                    ControllableSharedPreferences(),
+                    "org.kysecurity.vault",
+                )
+                val authDisk2 = AuthDiskSourceImpl(
+                    encryptedSharedPreferences = encPrefs2,
+                    keystoreEncryptedPreferences = keystorePrefs2,
+                    sharedPreferences = plainPrefs2,
+                    legacySecureStorageMigrator = migrator,
+                    json = json,
+                    vaultKeyringAccountStore = store2,
+                )
+                authDisk2.storeDeviceKey(testVaultUserUuid, "leftover-device-key")
+                keystorePrefs2.failNextCommit.set(true)
+                val fm2 = harness.createFlowManager(
+                    accountStore = store2,
+                    userKeyStore = ks,
+                    authDiskSource = authDisk2,
+                )
+                val epoch2 = harness.runStartAndCallback(fm2)
+                val out2 = fm2.completeKeyringUnlock(
+                    accessToken = mockJwtForSubject(testVaultUserUuid),
+                    vaultUserUuid = testVaultUserUuid,
+                    expectedFlowEpoch = epoch2,
+                    generateFirstOpenKeys = { error("not first open") },
+                )
+                assertEquals(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    (out2 as UnlockWithKeyringOutcome.Failed).code,
+                )
+                assertFalse(store2.isKeyringAccount(testVaultUserUuid))
+                assertFalse(authDisk2.hasKeyringAccountProvenance(testVaultUserUuid))
+
+                // 3. Failing commit() on SettingsDiskSourceImpl timeout reset.
+                val settingsPrefs = ControllableSharedPreferences()
+                val store3 = VaultKeyringAccountStore(
+                    ControllableSharedPreferences(),
+                    "org.kysecurity.vault",
+                )
+                val authDisk3 = FakeAuthDiskSource()
+                val settingsDisk = SettingsDiskSourceImpl(
+                    sharedPreferences = settingsPrefs,
+                    json = json,
+                    flightRecorderDiskSource = flightRecorder,
+                    vaultKeyringAccountStore = store3,
+                )
+                settingsDisk.storeVaultTimeoutInMinutes(
+                    testVaultUserUuid,
+                    VaultTimeout.Never.vaultTimeoutInMinutes,
+                )
+                settingsPrefs.failNextCommit.set(true)
+                val fm3 = harness.createFlowManager(
+                    accountStore = store3,
+                    userKeyStore = ks,
+                    authDiskSource = authDisk3,
+                    settingsDiskSource = settingsDisk,
+                )
+                val epoch3 = harness.runStartAndCallback(fm3)
+                val out3 = fm3.completeKeyringUnlock(
+                    accessToken = mockJwtForSubject(testVaultUserUuid),
+                    vaultUserUuid = testVaultUserUuid,
+                    expectedFlowEpoch = epoch3,
+                    generateFirstOpenKeys = { error("not first open") },
+                )
+                assertEquals(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    (out3 as UnlockWithKeyringOutcome.Failed).code,
+                )
+                assertFalse(store3.isKeyringAccount(testVaultUserUuid))
+                assertFalse(authDisk3.hasKeyringAccountProvenance(testVaultUserUuid))
+            } finally {
+                harness.stop()
+            }
+        }
+
+    @Test
+    fun `repeated ordinary-account check refuses registration if account appears during purge`() =
         runBlocking {
             val prefs = ControllableSharedPreferences()
             val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
-            val backend = FakeKeyStoreBackend()
-            val keyStoreDir = File(tempDir, "recover-ks").apply { mkdirs() }
-            val userKeyStore = VaultUserKeyStore(keyStoreDir, { true }, backend)
+            val ks = VaultUserKeyStore(
+                File(tempDir, "purge-race").apply { mkdirs() },
+                { true },
+                FakeKeyStoreBackend(),
+            )
             val authDiskSource = FakeAuthDiskSource().apply {
-                userState = createSingleAccountState(testVaultUserUuid)
-                storeAccountTokens(
-                    testVaultUserUuid,
-                    AccountTokensJson("stale-access", "stale-refresh"),
-                )
+                storeDeviceKey(testVaultUserUuid, "must-not-be-scrubbed")
             }
             val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)
             harness.start()
             try {
-                // Seed another validly owned keyring account B in VaultUserKeyStore.
-                val scopeB = VaultUserKeyRecordFormat.Scope(
-                    packageName = "org.kysecurity.vault",
-                    issuer = harness.issuer,
-                    orgId = testOrgId,
-                    userId = "ky-B",
-                    vaultUserUuid = "other-keyring-uuid",
-                    keyVersion = 1,
-                )
-                val encB = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
-                assertTrue(userKeyStore.commitSave(encB.cipher, ByteArray(64) { 0x33 }, scopeB))
-
-                // Seed corrupted metadata for testVaultUserUuid (legacy has_wrap without kind).
-                prefs.edit().putBoolean("vault_kr_${testVaultUserUuid}_has_wrap", true).commit()
-                assertTrue(accountStore.isKeyringRecordCorrupted(testVaultUserUuid))
-
                 val flowManager = harness.createFlowManager(
                     accountStore = accountStore,
-                    userKeyStore = userKeyStore,
+                    userKeyStore = ks,
                     authDiskSource = authDiskSource,
+                    purgeLocalVaultData = {
+                        // Simulate ordinary account appearing in userState during purge.
+                        authDiskSource.userState = createSingleAccountState(testVaultUserUuid)
+                        true
+                    },
                 )
-
-                assertTrue(flowManager.recoverKeyringAnomaly(testVaultUserUuid))
-                // Account B's valid cache is completely untouched.
-                assertTrue(userKeyStore.hasCachedKeyFor("other-keyring-uuid", harness.issuer))
-                // Corrupted metadata and tokens are cleared, while durable provenance stays set.
-                assertFalse(accountStore.isKeyringRecordCorrupted(testVaultUserUuid))
-                assertNull(authDiskSource.getAccountTokens(testVaultUserUuid))
-                assertTrue(authDiskSource.hasKeyringAccountProvenance(testVaultUserUuid))
-
-                // Fresh Krotri sign-in now restores valid keyring kind for testVaultUserUuid.
                 val epoch = harness.runStartAndCallback(flowManager)
                 val outcome = flowManager.completeKeyringUnlock(
                     accessToken = mockJwtForSubject(testVaultUserUuid),
@@ -566,9 +682,17 @@ class VaultKeyringAccountIsolationTest {
                     expectedFlowEpoch = epoch,
                     generateFirstOpenKeys = { error("not first open") },
                 )
-                assertTrue(outcome is UnlockWithKeyringOutcome.Unlocked)
-                (outcome as UnlockWithKeyringOutcome.Unlocked).verifiedKey.wipe()
-                assertTrue(accountStore.hasValidKindRecord(testVaultUserUuid))
+
+                assertEquals(
+                    VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
+                    (outcome as UnlockWithKeyringOutcome.Failed).code,
+                )
+                assertFalse(accountStore.isKeyringAccount(testVaultUserUuid))
+                assertFalse(authDiskSource.hasKeyringAccountProvenance(testVaultUserUuid))
+                assertEquals(
+                    "must-not-be-scrubbed",
+                    authDiskSource.getDeviceKey(testVaultUserUuid),
+                )
             } finally {
                 harness.stop()
             }
@@ -940,86 +1064,104 @@ class VaultKeyringAccountIsolationTest {
             }
         }
 
-    @Suppress("MaxLineLength")
     @Test
-    fun `wipeForTier1 and recoverKeyringAnomaly clear corrupt cache without locking ordinary users`() =
+    fun `unowned corrupt cache is quietly deleted without classifying ordinary account A`() =
         runBlocking {
             val prefs = ControllableSharedPreferences()
             val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
             val backend = FakeKeyStoreBackend()
-            val keyStoreDir = File(tempDir, "tier1-corrupt-ks").apply { mkdirs() }
+            val keyStoreDir = File(tempDir, "own-evidence-ks").apply { mkdirs() }
             val userKeyStore = VaultUserKeyStore(keyStoreDir, { true }, backend)
-            val ordinaryUserId = "ordinary-user-uuid"
+            val ordinaryAccountA = "ordinary-account-A"
+            val keyringAccountB = testVaultUserUuid
             val authDiskSource = FakeAuthDiskSource().apply {
-                userState = createSingleAccountState(ordinaryUserId)
+                userState = createSingleAccountState(ordinaryAccountA)
                 storeAccountTokens(
-                    ordinaryUserId,
+                    ordinaryAccountA,
                     AccountTokensJson("ord-access", "ord-refresh"),
                 )
+                storeEncryptedPin(ordinaryAccountA, "ordinary-pin")
+                storeKeyringAccountProvenance(keyringAccountB, true)
             }
-            val flowManager = VaultKeyringFlowManager(
-                apiClient = VaultKeyringApiClient(),
-                accountStore = accountStore,
-                userKeyStore = userKeyStore,
-                authDiskSource = authDiskSource,
+            accountStore.registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = keyringAccountB,
+                    issuer = testIssuer,
+                    orgId = testOrgId,
+                    kyUserId = testKyUserId,
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
             )
 
-            // 1. Manually plant a stray legacy record file with no pointer -> CORRUPT_OR_UNOWNED.
+            // 1. Keyring account B's cache pointer is malformed -> unowned corrupt cache.
+            val pointerFile = File(keyStoreDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME)
+            pointerFile.writeText("corrupted-pointer-no-pipe", StandardCharsets.UTF_8)
+            assertEquals(
+                VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
+                userKeyStore.inspectOwnershipForAccount(ordinaryAccountA),
+            )
+
+            // Ordinary account A must NOT be classified as keyring, its tokens/PIN stay intact,
+            // the unowned corrupt cache is quietly deleted, and B remains keyring via B's own
+            // evidence.
+            assertFalse(
+                VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+                    userId = ordinaryAccountA,
+                    authDiskSource = authDiskSource,
+                    vaultKeyringAccountStore = accountStore,
+                    vaultUserKeyStore = userKeyStore,
+                ),
+            )
+            assertEquals(
+                VaultUserKeyStore.CacheOwnershipState.NONE,
+                userKeyStore.inspectOwnershipForAccount(ordinaryAccountA),
+            )
+            assertEquals(
+                "ord-access",
+                authDiskSource.getAccountTokens(ordinaryAccountA)?.accessToken,
+            )
+            assertEquals("ordinary-pin", authDiskSource.getEncryptedPin(ordinaryAccountA))
+            assertTrue(
+                VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+                    userId = keyringAccountB,
+                    authDiskSource = authDiskSource,
+                    vaultKeyringAccountStore = accountStore,
+                    vaultUserKeyStore = userKeyStore,
+                ),
+            )
+
+            // 2. Stray legacy record blob without pointer -> same quiet cleanup, A unaffected.
             val strayBlob = File(keyStoreDir, VaultUserKeyRecordFormat.RECORD_FILENAME)
             strayBlob.writeBytes(ByteArray(VaultUserKeyRecordFormat.RECORD_BYTES) { 0x5A })
             assertEquals(
                 VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
-                userKeyStore.inspectOwnershipForAccount(ordinaryUserId),
+                userKeyStore.inspectOwnershipForAccount(ordinaryAccountA),
+            )
+            assertFalse(
+                VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+                    userId = ordinaryAccountA,
+                    authDiskSource = authDiskSource,
+                    vaultKeyringAccountStore = accountStore,
+                    vaultUserKeyStore = userKeyStore,
+                ),
+            )
+            assertEquals(
+                VaultUserKeyStore.CacheOwnershipState.NONE,
+                userKeyStore.inspectOwnershipForAccount(ordinaryAccountA),
+            )
+            assertEquals(
+                "ord-access",
+                authDiskSource.getAccountTokens(ordinaryAccountA)?.accessToken,
             )
             assertTrue(
                 VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
-                    userId = ordinaryUserId,
+                    userId = keyringAccountB,
                     authDiskSource = authDiskSource,
                     vaultKeyringAccountStore = accountStore,
                     vaultUserKeyStore = userKeyStore,
                 ),
             )
-
-            // 2. recoverKeyringAnomaly clears corrupt blob and tokens WITHOUT branding the
-            // ordinary account with durable keyring provenance.
-            assertTrue(flowManager.recoverKeyringAnomaly(ordinaryUserId))
-            assertEquals(
-                VaultUserKeyStore.CacheOwnershipState.NONE,
-                userKeyStore.inspectOwnershipForAccount(ordinaryUserId),
-            )
-            assertNull(authDiskSource.getAccountTokens(ordinaryUserId))
-            assertFalse(authDiskSource.hasKeyringAccountProvenance(ordinaryUserId))
-            assertFalse(
-                VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
-                    userId = ordinaryUserId,
-                    authDiskSource = authDiskSource,
-                    vaultKeyringAccountStore = accountStore,
-                    vaultUserKeyStore = userKeyStore,
-                ),
-            )
-
-            // 3. Re-plant stray blob and verify wipeForTier1 (called on logout) also clears it.
-            strayBlob.writeBytes(ByteArray(VaultUserKeyRecordFormat.RECORD_BYTES) { 0x5B })
-            assertTrue(flowManager.wipeForTier1(ordinaryUserId))
-            assertEquals(
-                VaultUserKeyStore.CacheOwnershipState.NONE,
-                userKeyStore.inspectOwnershipForAccount(ordinaryUserId),
-            )
-
-            // 4. Multi-account safety: valid cache owned by keyring account A is NOT touched by
-            // wipeForTier1 on ordinaryUserId.
-            val scopeA = VaultUserKeyRecordFormat.Scope(
-                packageName = "org.kysecurity.vault",
-                issuer = "https://id.krotri.app",
-                orgId = testOrgId,
-                userId = testKyUserId,
-                vaultUserUuid = testVaultUserUuid,
-                keyVersion = 1,
-            )
-            val encA = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
-            assertTrue(userKeyStore.commitSave(encA.cipher, ByteArray(64) { 0x6C }, scopeA))
-            assertTrue(flowManager.wipeForTier1(ordinaryUserId))
-            assertTrue(userKeyStore.hasCachedKeyFor(testVaultUserUuid, "https://id.krotri.app"))
         }
 
     private inner class KeyringTestServer(
@@ -1121,9 +1263,9 @@ class VaultKeyringAccountIsolationTest {
             accountStore: VaultKeyringAccountStore,
             userKeyStore: VaultUserKeyStore,
             authDiskSource: AuthDiskSource? = null,
-            settingsDiskSource: FakeSettingsDiskSource? = null,
+            settingsDiskSource: SettingsDiskSource? = null,
             biometricsEncryptionManager: BiometricsEncryptionManager? = null,
-            awaitPendingLogoutCleanup: (suspend (String) -> Unit)? = null,
+            purgeLocalVaultData: (suspend (String) -> Boolean)? = null,
             elapsedRealtimeMs: () -> Long = { System.nanoTime() / 1_000_000L },
             seedTtlMs: Long = VaultKeyringProtocol.SEED_TTL_MS,
         ): VaultKeyringFlowManager = VaultKeyringFlowManager(
@@ -1141,7 +1283,7 @@ class VaultKeyringAccountIsolationTest {
             authDiskSource = authDiskSource,
             settingsDiskSource = settingsDiskSource,
             biometricsEncryptionManager = biometricsEncryptionManager,
-            awaitPendingLogoutCleanup = awaitPendingLogoutCleanup,
+            purgeLocalVaultData = purgeLocalVaultData,
         )
 
         suspend fun runStartAndCallback(flowManager: VaultKeyringFlowManager): Long {

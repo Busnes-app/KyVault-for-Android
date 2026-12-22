@@ -83,6 +83,7 @@ interface VaultLockManager {
         kdf: Kdf,
         verifiedKey: KeyringVerifiedUserKey,
         organizationKeys: Map<String, String>?,
+        isStillCurrent: () -> Boolean = { true },
     ): VaultUnlockResult
 
     /**

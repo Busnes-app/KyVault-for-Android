@@ -310,6 +310,17 @@ class FakeSettingsDiskSource(
         getMutableVaultTimeoutInMinutesFlow(userId = userId)
             .onSubscription { emit(getVaultTimeoutInMinutes(userId = userId)) }
 
+    override fun ensureDefaultKeyringTimeoutSynchronously(
+        userId: String,
+        defaultMinutes: Int,
+    ): Boolean {
+        val current = getVaultTimeoutInMinutes(userId)
+        if (current == null || current == -1) {
+            storeVaultTimeoutInMinutes(userId = userId, vaultTimeoutInMinutes = defaultMinutes)
+        }
+        return true
+    }
+
     override fun storeVaultTimeoutInMinutes(
         userId: String,
         vaultTimeoutInMinutes: Int?,

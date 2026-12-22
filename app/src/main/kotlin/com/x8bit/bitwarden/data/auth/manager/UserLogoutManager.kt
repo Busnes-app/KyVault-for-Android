@@ -35,10 +35,4 @@ interface UserLogoutManager {
     fun wipeTokensAndKeyringForTier2(userId: String, reason: LogoutReason) {
         softLogout(userId = userId, reason = reason)
     }
-
-    /**
-     * Suspends until all asynchronous logout cleanup jobs (password history and local vault data
-     * deletion) currently in flight for [userId] have finished.
-     */
-    suspend fun awaitPendingCleanup(userId: String) = Unit
 }

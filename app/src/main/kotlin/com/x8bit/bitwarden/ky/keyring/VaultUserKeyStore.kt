@@ -16,6 +16,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.util.Base64
@@ -297,21 +302,6 @@ class VaultUserKeyStore(
         inspectOwnershipForAccount(vaultUserUuid) == CacheOwnershipState.OWNED_BY_USER
 
     /**
-     * Returns `true` when the on-disk cache is either owned by [vaultUserUuid] or in a corrupt /
-     * unowned state whose owner cannot be proven. Returns `false` when no cache exists or when a
-     * valid pointer proves ownership by a different account.
-     */
-    fun hasUnprovableOrOwnedCacheForAccount(vaultUserUuid: String): Boolean =
-        when (inspectOwnershipForAccount(vaultUserUuid)) {
-            CacheOwnershipState.OWNED_BY_USER,
-            CacheOwnershipState.CORRUPT_OR_UNOWNED,
-                -> true
-            CacheOwnershipState.NONE,
-            CacheOwnershipState.OWNED_BY_OTHER,
-                -> false
-        }
-
-    /**
      * Deletes local cached record files and Keystore aliases ONLY when the cache is corrupt or
      * unowned (missing pointer with record blob, malformed pointer, or legacy unowned pointer).
      *
@@ -439,6 +429,9 @@ class VaultUserKeyStore(
             _changesFlow.update { it + 1L }
             true
         } catch (_: GeneralSecurityException) {
+            cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
+            false
+        } catch (_: IOException) {
             cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
             false
         }
@@ -633,15 +626,28 @@ class VaultUserKeyStore(
         }
         recordDir.mkdirs()
         val tmp = File(recordDir, "${target.name}.tmp")
-        FileOutputStream(tmp).use { out ->
-            out.write(bytes)
-            out.fd.sync()
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+            syncDirectory(recordDir)
+        } catch (e: IOException) {
+            runCatching { tmp.delete() }
+            throw e
         }
-        if (!tmp.renameTo(target)) {
-            target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.delete()
-                throw GeneralSecurityException("Atomic rename failed for ${target.name}")
+    }
+
+    private fun syncDirectory(dir: File) {
+        runCatching {
+            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { channel ->
+                channel.force(true)
             }
         }
     }

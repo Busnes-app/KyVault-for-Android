@@ -5,6 +5,7 @@ import com.x8bit.bitwarden.BuildConfig
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
 import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -17,8 +18,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
@@ -51,7 +50,7 @@ class VaultKeyringFlowManager(
     private val authDiskSource: AuthDiskSource? = null,
     private val settingsDiskSource: SettingsDiskSource? = null,
     private val biometricsEncryptionManager: BiometricsEncryptionManager? = null,
-    private val awaitPendingLogoutCleanup: (suspend (String) -> Unit)? = null,
+    private val purgeLocalVaultData: (suspend (vaultUserUuid: String) -> Boolean)? = null,
 ) {
     /**
      * Lifecycle events emitted by the native keyring sign-in flow.
@@ -110,7 +109,6 @@ class VaultKeyringFlowManager(
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val lock = Any()
-    private val registrationMutex = Mutex()
     private var pendingFlow: PendingVaultNativeFlow? = null
     private var acceptedCallback: AcceptedCallback? = null
     private var activeCompletion: ActiveCompletion? = null
@@ -806,14 +804,10 @@ class VaultKeyringFlowManager(
         )
         var committed = false
         try {
-            return registrationMutex.withLock {
+            return accountStore.withAccountCreationLock {
                 val userId = ctx.vaultUserUuid
-                val hasLocalAccount =
-                    authDiskSource?.userState?.accounts?.containsKey(userId) == true
-                val isKnownKeyring = accountStore.isKeyringAccount(userId) ||
-                    authDiskSource?.hasKeyringAccountProvenance(userId) == true
-                if (hasLocalAccount && !isKnownKeyring) {
-                    return@withLock UnlockWithKeyringOutcome.Failed(
+                if (isExistingOrdinaryLocalAccount(userId)) {
+                    return@withAccountCreationLock UnlockWithKeyringOutcome.Failed(
                         VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
                         EXISTING_ORDINARY_ACCOUNT_MESSAGE,
                     )
@@ -821,12 +815,33 @@ class VaultKeyringFlowManager(
 
                 val isFreshRegistration = !accountStore.hasValidKindRecord(userId)
                 if (isFreshRegistration) {
-                    awaitPendingLogoutCleanup?.invoke(userId)
+                    val purged = try {
+                        purgeLocalVaultData?.invoke(userId) ?: true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        return@withAccountCreationLock UnlockWithKeyringOutcome.Failed(
+                            VaultKeyringErrorCode.UNAVAILABLE,
+                            "Could not clear leftover local vault data for account.",
+                        )
+                    }
+                    if (!purged) {
+                        return@withAccountCreationLock UnlockWithKeyringOutcome.Failed(
+                            VaultKeyringErrorCode.UNAVAILABLE,
+                            "Local vault data for account was not empty after cleanup.",
+                        )
+                    }
                     checkCompletionState(ctx, bindingIssuer = metadata.issuer)?.let {
-                        return@withLock it
+                        return@withAccountCreationLock it
+                    }
+                    if (isExistingOrdinaryLocalAccount(userId)) {
+                        return@withAccountCreationLock UnlockWithKeyringOutcome.Failed(
+                            VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
+                            EXISTING_ORDINARY_ACCOUNT_MESSAGE,
+                        )
                     }
                     if (!purgeAndVerifyLeftoverOrdinaryCredentials(userId)) {
-                        return@withLock UnlockWithKeyringOutcome.Failed(
+                        return@withAccountCreationLock UnlockWithKeyringOutcome.Failed(
                             VaultKeyringErrorCode.UNAVAILABLE,
                             "Could not clear leftover ordinary credentials for account.",
                         )
@@ -834,6 +849,12 @@ class VaultKeyringFlowManager(
                 }
 
                 accountStore.withAccountRegistrationLock(userId) {
+                    if (isExistingOrdinaryLocalAccount(userId)) {
+                        return@withAccountRegistrationLock UnlockWithKeyringOutcome.Failed(
+                            VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
+                            EXISTING_ORDINARY_ACCOUNT_MESSAGE,
+                        )
+                    }
                     val failure = persistKindAndProvenanceLocked(
                         metadata = metadata,
                         ctx = ctx,
@@ -856,6 +877,13 @@ class VaultKeyringFlowManager(
                 verifiedKey.wipe()
             }
         }
+    }
+
+    private fun isExistingOrdinaryLocalAccount(userId: String): Boolean {
+        val hasLocalAccount = authDiskSource?.userState?.accounts?.containsKey(userId) == true
+        val isKnownKeyring = accountStore.isKeyringAccount(userId) ||
+            authDiskSource?.hasKeyringAccountProvenance(userId) == true
+        return hasLocalAccount && !isKnownKeyring
     }
 
     @Suppress("TooGenericExceptionCaught")
@@ -906,31 +934,18 @@ class VaultKeyringFlowManager(
     @Suppress("DEPRECATION")
     private fun purgeAndVerifyLeftoverOrdinaryCredentials(userId: String): Boolean {
         val authDisk = authDiskSource
-        if (authDisk != null) {
-            authDisk.storeDeviceKey(userId = userId, deviceKey = null)
-            authDisk.storeShouldTrustDevice(userId = userId, shouldTrustDevice = null)
-            authDisk.storeEncryptedPin(userId = userId, encryptedPin = null)
-            authDisk.storePinLength(userId = userId, pinLength = null)
-            authDisk.storePinProtectedUserKey(userId = userId, pinProtectedUserKey = null)
-            authDisk.storeEphemeralPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = null,
-            )
-            authDisk.storePersistentPinProtectedUserKeyEnvelope(
-                userId = userId,
-                pinProtectedUserKeyEnvelope = null,
-            )
-            authDisk.storeUserAutoUnlockKey(userId = userId, userAutoUnlockKey = null)
-            authDisk.storeUserBiometricUnlockKey(userId = userId, biometricsKey = null)
-            authDisk.storeUserBiometricInitVector(userId = userId, iv = null)
+        if (authDisk != null && !authDisk.scrubOrdinaryCredentialsSynchronously(userId = userId)) {
+            return false
         }
         biometricsEncryptionManager?.clearBiometrics(userId = userId)
         val settingsDisk = settingsDiskSource
-        if (settingsDisk != null && settingsDisk.getVaultTimeoutInMinutes(userId) == null) {
-            settingsDisk.storeVaultTimeoutInMinutes(
+        if (settingsDisk != null &&
+            !settingsDisk.ensureDefaultKeyringTimeoutSynchronously(
                 userId = userId,
-                vaultTimeoutInMinutes = DEFAULT_KEYRING_TIMEOUT_MINUTES,
+                defaultMinutes = DEFAULT_KEYRING_TIMEOUT_MINUTES,
             )
+        ) {
+            return false
         }
         val authClean = authDisk == null || areOrdinaryAuthCredentialsAbsent(authDisk, userId)
         val timeoutClean = settingsDisk == null ||
@@ -1069,8 +1084,6 @@ class VaultKeyringFlowManager(
             vaultUserUuid = vaultUserUuid,
             issuer = issuer,
         )
-        // Clear any unowned/corrupt cache artifact without affecting other valid accounts.
-        userKeyStore.wipeCorruptOrUnowned()
         val cleared = accountStore.clearAccount(vaultUserUuid)
         if (cleared) {
             authDiskSource?.storeKeyringAccountProvenance(
@@ -1079,45 +1092,6 @@ class VaultKeyringFlowManager(
             )
         }
         cleared
-    }
-
-    /**
-     * Explicit recovery path when a keyring account encounters corrupted/missing kind metadata or
-     * corrupt/unowned cached keyring material.
-     *
-     * Wipes local corrupt/unowned keyring cache and stale metadata for [vaultUserUuid] without
-     * touching another validly owned account's cache, clears OAuth tokens so fresh re-auth is
-     * required, and keeps durable keyring provenance for accounts with keyring evidence while they
-     * remain in `userState` so they can never fall back to ordinary password, PIN, or legacy
-     * biometric unlock.
-     */
-    fun recoverKeyringAnomaly(vaultUserUuid: String): Boolean = synchronized(lock) {
-        accountWipeGenerations[vaultUserUuid] =
-            (accountWipeGenerations[vaultUserUuid] ?: 0L) + 1L
-        val issuer = accountStore.getAccountKind(vaultUserUuid)?.issuer
-        val hadAccountSpecificEvidence =
-            VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
-                userId = vaultUserUuid,
-                authDiskSource = authDiskSource,
-                vaultKeyringAccountStore = accountStore,
-                vaultUserKeyStore = userKeyStore,
-            )
-        val accountRemainsLocal =
-            authDiskSource?.userState?.accounts?.containsKey(vaultUserUuid) == true
-        if (hadAccountSpecificEvidence && accountRemainsLocal) {
-            authDiskSource.storeKeyringAccountProvenance(
-                userId = vaultUserUuid,
-                isKeyring = true,
-            )
-        }
-        userKeyStore.wipeForAccount(
-            vaultUserUuid = vaultUserUuid,
-            issuer = issuer,
-        )
-        userKeyStore.wipeCorruptOrUnowned()
-        val clearedMeta = accountStore.clearAccount(vaultUserUuid)
-        authDiskSource?.storeAccountTokens(userId = vaultUserUuid, accountTokens = null)
-        clearedMeta
     }
 
     /**

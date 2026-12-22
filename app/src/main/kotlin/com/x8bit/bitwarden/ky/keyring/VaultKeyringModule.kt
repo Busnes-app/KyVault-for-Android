@@ -3,15 +3,16 @@ package com.x8bit.bitwarden.ky.keyring
 import android.content.Context
 import android.os.SystemClock
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
-import com.x8bit.bitwarden.data.auth.manager.UserLogoutManager
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
 import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
-import dagger.Lazy
+import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
+import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.first
 import javax.inject.Singleton
 
 /**
@@ -47,7 +48,8 @@ object VaultKeyringModule {
         authDiskSource: AuthDiskSource,
         settingsDiskSource: SettingsDiskSource,
         biometricsEncryptionManager: BiometricsEncryptionManager,
-        userLogoutManager: Lazy<UserLogoutManager>,
+        vaultDiskSource: VaultDiskSource,
+        passwordHistoryDiskSource: PasswordHistoryDiskSource,
     ): VaultKeyringFlowManager = VaultKeyringFlowManager(
         apiClient = apiClient,
         accountStore = accountStore,
@@ -56,8 +58,13 @@ object VaultKeyringModule {
         authDiskSource = authDiskSource,
         settingsDiskSource = settingsDiskSource,
         biometricsEncryptionManager = biometricsEncryptionManager,
-        awaitPendingLogoutCleanup = { userId ->
-            userLogoutManager.get().awaitPendingCleanup(userId = userId)
+        purgeLocalVaultData = { userId ->
+            passwordHistoryDiskSource.clearPasswordHistories(userId = userId)
+            vaultDiskSource.deleteVaultData(userId = userId)
+            vaultDiskSource.isVaultDataEmpty(userId = userId) &&
+                passwordHistoryDiskSource.getPasswordHistoriesForUser(userId = userId)
+                    .first()
+                    .isEmpty()
         },
     )
 }

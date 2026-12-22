@@ -289,6 +289,7 @@ internal class VaultRepositoryImpl(
 
     override suspend fun unlockVaultWithKeyringKey(
         verifiedKey: KeyringVerifiedUserKey,
+        isStillCurrent: () -> Boolean,
     ): VaultUnlockResult {
         val userId = verifiedKey.vaultUserUuid
         val account = authDiskSource.userState?.accounts?.get(userId)
@@ -306,6 +307,7 @@ internal class VaultRepositoryImpl(
             kdf = account.profile.toSdkParams(),
             verifiedKey = verifiedKey,
             organizationKeys = organizationKeys,
+            isStillCurrent = isStillCurrent,
         )
     }
 
