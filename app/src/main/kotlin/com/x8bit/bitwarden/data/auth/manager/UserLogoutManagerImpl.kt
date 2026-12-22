@@ -175,14 +175,25 @@ internal class UserLogoutManagerImpl(
     }
 
     private fun clearData(userId: String) {
+        val deletionEpoch = vaultKeyringAccountStore?.currentRegistrationEpoch(userId) ?: 0L
         vaultSdkSource.clearCrypto(userId = userId)
         authDiskSource.clearData(userId = userId)
         generatorDiskSource.clearData(userId = userId)
         pushDiskSource.clearData(userId = userId)
         settingsDiskSource.clearData(userId = userId)
         unconfinedScope.launch {
-            passwordHistoryDiskSource.clearPasswordHistories(userId = userId)
-            vaultDiskSource.deleteVaultData(userId = userId)
+            val store = vaultKeyringAccountStore
+            if (store != null) {
+                store.withAccountCreationLock {
+                    if (store.currentRegistrationEpoch(userId) == deletionEpoch) {
+                        passwordHistoryDiskSource.clearPasswordHistories(userId = userId)
+                        vaultDiskSource.deleteVaultData(userId = userId)
+                    }
+                }
+            } else {
+                passwordHistoryDiskSource.clearPasswordHistories(userId = userId)
+                vaultDiskSource.deleteVaultData(userId = userId)
+            }
         }
     }
 

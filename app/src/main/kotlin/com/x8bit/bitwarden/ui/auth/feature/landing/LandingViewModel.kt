@@ -23,6 +23,13 @@ import com.x8bit.bitwarden.data.platform.manager.FeatureFlagManager
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
+import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
+import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflightClient
+import com.x8bit.bitwarden.ky.keyring.VaultBrowserSelection
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringBrowserChoice
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringBrowserInstallChoice
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringSignInDialog
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toAccountSummaries
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -33,6 +40,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import javax.inject.Inject
 
@@ -51,6 +59,8 @@ class LandingViewModel @Inject constructor(
     snackbarRelayManager: SnackbarRelayManager<SnackbarRelay>,
     savedStateHandle: SavedStateHandle,
     featureFlagManager: FeatureFlagManager,
+    private val vaultKeyringSignInCoordinator: VaultKeyringSignInCoordinator,
+    private val vaultAppLinksPreflightClient: VaultAppLinksPreflightClient,
 ) : BaseViewModel<LandingState, LandingEvent, LandingAction>(
     initialState = savedStateHandle[KEY_STATE] ?: run {
         val environment = environmentRepository.environment
@@ -76,6 +86,9 @@ class LandingViewModel @Inject constructor(
                 ?.serverData
                 ?.settings
                 ?.disableUserRegistration == true,
+            isKrotriSignInAvailable = vaultAppLinksPreflightClient.isHostedKrotriEnvironment(
+                environment = environment,
+            ),
         )
     },
 ) {
@@ -139,6 +152,12 @@ class LandingViewModel @Inject constructor(
             .map { LandingAction.Internal.ServerConfigReceived(it) }
             .onEach(::sendAction)
             .launchIn(viewModelScope)
+
+        vaultKeyringSignInCoordinator
+            .stateFlow
+            .map { LandingAction.Internal.KrotriSignInStateReceived(it) }
+            .onEach(::sendAction)
+            .launchIn(viewModelScope)
     }
 
     override fun handleAction(action: LandingAction) {
@@ -157,6 +176,11 @@ class LandingViewModel @Inject constructor(
             is LandingAction.RememberMeToggle -> handleRememberMeToggled(action)
             is LandingAction.EmailInputChanged -> handleEmailInputChanged(action)
             is LandingAction.EnvironmentTypeSelect -> handleEnvironmentTypeSelect(action)
+            LandingAction.KrotriSignInClick -> handleKrotriSignInClick()
+            LandingAction.OpenAppLinksSettingsClick -> handleOpenAppLinksSettingsClick()
+            is LandingAction.KrotriBrowserSelected -> handleKrotriBrowserSelected(action)
+            is LandingAction.InstallBrowserClick -> handleInstallBrowserClick(action)
+            LandingAction.CancelKrotriSignInClick -> handleCancelKrotriSignInClick()
             is LandingAction.Internal -> handleInternalActions(action)
         }
     }
@@ -171,6 +195,9 @@ class LandingViewModel @Inject constructor(
             is LandingAction.Internal.SnackbarDataReceived -> handleSnackbarDataReceived(action)
             is LandingAction.Internal.FedRampFeatureUpdated -> handleFedRampFeatureUpdated(action)
             is LandingAction.Internal.ServerConfigReceived -> handleServerConfigReceived(action)
+            is LandingAction.Internal.KrotriSignInStateReceived -> {
+                handleKrotriSignInStateReceived(action)
+            }
         }
     }
 
@@ -253,8 +280,162 @@ class LandingViewModel @Inject constructor(
     }
 
     private fun handleDialogDismiss() {
+        vaultKeyringSignInCoordinator.dismissError()
         mutableStateFlow.update {
-            it.copy(dialog = null)
+            it.copy(dialog = null, keyringDialog = null)
+        }
+    }
+
+    private fun handleKrotriSignInClick() {
+        if (!state.isKrotriSignInAvailable) return
+        when (val status = vaultAppLinksPreflightClient.checkAppLinks()) {
+            VaultAppLinksPreflight.AppLinkStatus.Verified -> {
+                resolveBrowserAndStartKrotriSignIn()
+            }
+
+            VaultAppLinksPreflight.AppLinkStatus.LinkHandlingDisabled -> {
+                mutableStateFlow.update {
+                    it.copy(keyringDialog = KeyringSignInDialog.AppLinksDisabled)
+                }
+            }
+
+            is VaultAppLinksPreflight.AppLinkStatus.DomainUnverified -> {
+                mutableStateFlow.update {
+                    it.copy(keyringDialog = KeyringSignInDialog.DomainUnverified(status.host))
+                }
+            }
+
+            VaultAppLinksPreflight.AppLinkStatus.Unavailable -> {
+                mutableStateFlow.update {
+                    it.copy(
+                        dialog = LandingState.DialogState.Error(
+                            message = "Krotri sign-in is unavailable in this build.".asText(),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun resolveBrowserAndStartKrotriSignIn() {
+        when (val selection = vaultAppLinksPreflightClient.resolvePinnedBrowserSelection()) {
+            is VaultBrowserSelection.Direct -> {
+                startKrotriNativeSignIn(browserPackage = selection.browser.packageName)
+            }
+
+            is VaultBrowserSelection.Picker -> {
+                mutableStateFlow.update {
+                    it.copy(
+                        keyringDialog = KeyringSignInDialog.BrowserPicker(
+                            choices = selection.browsers.map { browser ->
+                                KeyringBrowserChoice(
+                                    packageName = browser.packageName,
+                                    displayName = browser.displayName,
+                                )
+                            }.toImmutableList(),
+                        ),
+                    )
+                }
+            }
+
+            is VaultBrowserSelection.InstallRequired -> {
+                mutableStateFlow.update {
+                    it.copy(
+                        keyringDialog = KeyringSignInDialog.BrowserInstallRequired(
+                            candidates = selection.candidates.map { candidate ->
+                                KeyringBrowserInstallChoice(
+                                    packageName = candidate.packageName,
+                                    displayName = candidate.displayName,
+                                    installUrl = candidate.installUrl,
+                                )
+                            }.toImmutableList(),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleOpenAppLinksSettingsClick() {
+        mutableStateFlow.update { it.copy(keyringDialog = null) }
+        sendEvent(LandingEvent.OpenAppLinksSettings)
+    }
+
+    private fun handleKrotriBrowserSelected(action: LandingAction.KrotriBrowserSelected) {
+        startKrotriNativeSignIn(browserPackage = action.packageName)
+    }
+
+    private fun handleInstallBrowserClick(action: LandingAction.InstallBrowserClick) {
+        mutableStateFlow.update { it.copy(keyringDialog = null) }
+        sendEvent(LandingEvent.LaunchBrowserInstall(installUrl = action.installUrl))
+    }
+
+    private fun handleCancelKrotriSignInClick() {
+        vaultKeyringSignInCoordinator.cancelSignIn()
+        mutableStateFlow.update { it.copy(keyringDialog = null) }
+    }
+
+    private fun startKrotriNativeSignIn(browserPackage: String) {
+        mutableStateFlow.update {
+            it.copy(dialog = null, keyringDialog = KeyringSignInDialog.InProgress)
+        }
+        viewModelScope.launch {
+            when (val result = vaultKeyringSignInCoordinator.startSignIn()) {
+                is VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl -> {
+                    sendEvent(
+                        LandingEvent.LaunchKrotriCustomTab(
+                            browserPackage = browserPackage,
+                            authorizeUrl = result.url,
+                        ),
+                    )
+                }
+
+                is VaultKeyringSignInCoordinator.StartSignInResult.Failed -> {
+                    mutableStateFlow.update {
+                        it.copy(
+                            keyringDialog = null,
+                            dialog = LandingState.DialogState.Error(
+                                message = result.message.asText(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleKrotriSignInStateReceived(
+        action: LandingAction.Internal.KrotriSignInStateReceived,
+    ) {
+        when (val signInState = action.signInState) {
+            VaultKeyringSignInCoordinator.SignInState.Idle,
+            is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave,
+                -> {
+                mutableStateFlow.update { current ->
+                    if (current.keyringDialog is KeyringSignInDialog.InProgress) {
+                        current.copy(keyringDialog = null)
+                    } else {
+                        current
+                    }
+                }
+            }
+
+            VaultKeyringSignInCoordinator.SignInState.InProgress -> {
+                mutableStateFlow.update {
+                    it.copy(keyringDialog = KeyringSignInDialog.InProgress)
+                }
+            }
+
+            is VaultKeyringSignInCoordinator.SignInState.Error -> {
+                mutableStateFlow.update {
+                    it.copy(
+                        keyringDialog = null,
+                        dialog = LandingState.DialogState.Error(
+                            message = signInState.message.asText(),
+                        ),
+                    )
+                }
+            }
         }
     }
 
@@ -287,6 +468,9 @@ class LandingViewModel @Inject constructor(
                 selectedEnvironmentType = KyBrandConfig.selectorTypeFor(action.environment),
                 selectedEnvironmentLabel = action.environment.label,
                 isSelectedEnvironmentFedRamp = action.environment.isFedRamp,
+                isKrotriSignInAvailable = vaultAppLinksPreflightClient.isHostedKrotriEnvironment(
+                    environment = action.environment,
+                ),
             )
         }
     }
@@ -340,6 +524,8 @@ data class LandingState(
     val accountSummaries: ImmutableList<AccountSummary>,
     val isFedRampEnabled: Boolean,
     val disableCreateAccount: Boolean,
+    val isKrotriSignInAvailable: Boolean = false,
+    val keyringDialog: KeyringSignInDialog? = null,
 ) : Parcelable {
     /**
      * The selectable environments.
@@ -424,6 +610,26 @@ sealed class LandingEvent {
     data class ShowSnackbar(
         val data: BitwardenSnackbarData,
     ) : LandingEvent(), BackgroundEvent
+
+    /**
+     * Opens Android App Links settings for the Krotri Vault app.
+     */
+    data object OpenAppLinksSettings : LandingEvent()
+
+    /**
+     * Launches the validated Krotri authorize URL in the selected cert-pinned Custom Tab browser.
+     */
+    data class LaunchKrotriCustomTab(
+        val browserPackage: String,
+        val authorizeUrl: String,
+    ) : LandingEvent()
+
+    /**
+     * Opens the store/download URL for a supported Custom Tabs browser.
+     */
+    data class LaunchBrowserInstall(
+        val installUrl: String,
+    ) : LandingEvent()
 }
 
 /**
@@ -503,6 +709,35 @@ sealed class LandingAction {
     ) : LandingAction()
 
     /**
+     * User clicked "Sign in with Krotri".
+     */
+    data object KrotriSignInClick : LandingAction()
+
+    /**
+     * User clicked "Open settings" on the App Links preflight dialog.
+     */
+    data object OpenAppLinksSettingsClick : LandingAction()
+
+    /**
+     * User selected a verified browser from the Custom Tabs picker.
+     */
+    data class KrotriBrowserSelected(
+        val packageName: String,
+    ) : LandingAction()
+
+    /**
+     * User selected a supported browser install candidate.
+     */
+    data class InstallBrowserClick(
+        val installUrl: String,
+    ) : LandingAction()
+
+    /**
+     * User cancelled the in-progress Krotri sign-in flow.
+     */
+    data object CancelKrotriSignInClick : LandingAction()
+
+    /**
      * Actions for internal use by the ViewModel.
      */
     sealed class Internal : LandingAction() {
@@ -537,6 +772,13 @@ sealed class LandingAction {
          */
         data class FedRampFeatureUpdated(
             val isEnabled: Boolean,
+        ) : Internal()
+
+        /**
+         * Indicates a state transition from [VaultKeyringSignInCoordinator].
+         */
+        data class KrotriSignInStateReceived(
+            val signInState: VaultKeyringSignInCoordinator.SignInState,
         ) : Internal()
     }
 }

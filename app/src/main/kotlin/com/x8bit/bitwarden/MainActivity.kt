@@ -38,6 +38,8 @@ import com.x8bit.bitwarden.data.autofill.manager.AutofillActivityManager
 import com.x8bit.bitwarden.data.autofill.manager.AutofillCompletionManager
 import com.x8bit.bitwarden.data.platform.manager.util.ObserveScreenDataEffect
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator
+import com.x8bit.bitwarden.ui.auth.feature.keyring.VaultKeyringBiometricCachePromptHost
 import com.x8bit.bitwarden.ui.platform.composition.LocalManagerProvider
 import com.x8bit.bitwarden.ui.platform.feature.debugmenu.debugMenuDestination
 import com.x8bit.bitwarden.ui.platform.feature.debugmenu.manager.DebugMenuLaunchManager
@@ -74,6 +76,9 @@ class MainActivity : AppCompatActivity() {
 
     @Inject
     lateinit var debugLaunchManager: DebugMenuLaunchManager
+
+    @Inject
+    lateinit var vaultKeyringSignInCoordinator: VaultKeyringSignInCoordinator
 
     private val duoLauncher = AuthTabIntent.registerActivityResultLauncher(this) {
         mainViewModel.trySendAction(MainAction.DuoResult(it))
@@ -134,6 +139,7 @@ class MainActivity : AppCompatActivity() {
                 state = state,
                 authTabLaunchers = authTabLaunchers,
                 navigationController = navigationController,
+                vaultKeyringSignInCoordinator = vaultKeyringSignInCoordinator,
                 sendAction = mainViewModel::trySendAction,
                 onSplashScreenRemoved = { shouldShowSplashScreen = false },
             )
@@ -267,6 +273,7 @@ private fun MainActivityContent(
     state: MainState,
     authTabLaunchers: AuthTabLaunchers,
     navigationController: NavigationController<MainGraph>,
+    vaultKeyringSignInCoordinator: VaultKeyringSignInCoordinator,
     sendAction: (MainAction) -> Unit,
     onSplashScreenRemoved: () -> Unit,
 ) {
@@ -297,6 +304,11 @@ private fun MainActivityContent(
                     )
                 },
             )
+            if (BuildConfig.IS_HOSTED_BRAND) {
+                VaultKeyringBiometricCachePromptHost(
+                    coordinator = vaultKeyringSignInCoordinator,
+                )
+            }
         }
     }
 }

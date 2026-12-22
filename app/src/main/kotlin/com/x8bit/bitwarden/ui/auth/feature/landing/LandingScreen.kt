@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -55,6 +56,9 @@ import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
+import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringSignInDialogHost
+import com.x8bit.bitwarden.ui.auth.feature.keyring.launchBrowserInstallUrl
 import com.x8bit.bitwarden.ui.platform.components.dropdown.EnvironmentSelector
 import com.x8bit.bitwarden.ui.platform.util.ScreenTags
 
@@ -73,6 +77,7 @@ fun LandingScreen(
 ) {
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
     val snackbarHostState = rememberBitwardenSnackbarHostState()
+    val context = LocalContext.current
     EventsEffect(viewModel = viewModel) { event ->
         when (event) {
             is LandingEvent.NavigateToLogin -> onNavigateToLogin(event.emailAddress)
@@ -80,6 +85,25 @@ fun LandingScreen(
             LandingEvent.NavigateToStartRegistration -> onNavigateToStartRegistration()
             LandingEvent.NavigateToSettings -> onNavigateToPreAuthSettings()
             is LandingEvent.ShowSnackbar -> snackbarHostState.showSnackbar(event.data)
+            LandingEvent.OpenAppLinksSettings -> {
+                runCatching {
+                    context.startActivity(
+                        VaultAppLinksPreflight.openAppLinksSettingsIntent(context),
+                    )
+                }
+            }
+
+            is LandingEvent.LaunchKrotriCustomTab -> {
+                VaultAppLinksPreflight.launchCustomTab(
+                    context = context,
+                    browserPackage = event.browserPackage,
+                    authorizeUrl = event.authorizeUrl,
+                )
+            }
+
+            is LandingEvent.LaunchBrowserInstall -> {
+                launchBrowserInstallUrl(context = context, installUrl = event.installUrl)
+            }
         }
     }
 
@@ -112,6 +136,23 @@ fun LandingScreen(
 
         null -> Unit
     }
+
+    KeyringSignInDialogHost(
+        dialog = state.keyringDialog,
+        onOpenAppLinksSettings = {
+            viewModel.trySendAction(LandingAction.OpenAppLinksSettingsClick)
+        },
+        onSelectBrowser = { packageName, _ ->
+            viewModel.trySendAction(LandingAction.KrotriBrowserSelected(packageName))
+        },
+        onInstallBrowser = { installUrl ->
+            viewModel.trySendAction(LandingAction.InstallBrowserClick(installUrl))
+        },
+        onCancelInProgress = {
+            viewModel.trySendAction(LandingAction.CancelKrotriSignInClick)
+        },
+        onDismiss = { viewModel.trySendAction(LandingAction.DialogDismiss) },
+    )
 
     var isAccountMenuVisible by rememberSaveable { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(
@@ -172,6 +213,7 @@ fun LandingScreen(
             },
             onRememberMeToggle = { viewModel.trySendAction(LandingAction.RememberMeToggle(it)) },
             onContinueClick = { viewModel.trySendAction(LandingAction.ContinueButtonClick) },
+            onKrotriSignInClick = { viewModel.trySendAction(LandingAction.KrotriSignInClick) },
             onCreateAccountClick = { viewModel.trySendAction(LandingAction.CreateAccountClick) },
             onAppSettingsClick = { viewModel.trySendAction(LandingAction.AppSettingsClick) },
         )
@@ -186,6 +228,7 @@ private fun LandingScreenContent(
     onEnvironmentTypeSelect: (Environment.Type) -> Unit,
     onRememberMeToggle: (Boolean) -> Unit,
     onContinueClick: () -> Unit,
+    onKrotriSignInClick: () -> Unit,
     onCreateAccountClick: () -> Unit,
     onAppSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -222,6 +265,18 @@ private fun LandingScreenContent(
         )
 
         Spacer(modifier = Modifier.height(height = 24.dp))
+
+        if (state.isKrotriSignInAvailable) {
+            BitwardenFilledButton(
+                label = "Sign in with Krotri",
+                onClick = onKrotriSignInClick,
+                modifier = Modifier
+                    .testTag("SignInWithKrotriButton")
+                    .standardHorizontalMargin()
+                    .fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(height = 16.dp))
+        }
 
         BitwardenTextField(
             modifier = Modifier

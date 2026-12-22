@@ -1746,7 +1746,14 @@ internal class AuthRepositoryImpl(
 
     private suspend fun <T> withAccountCreationLockIfAvailable(
         block: suspend () -> T,
-    ): T = vaultKeyringAccountStore?.withAccountCreationLock(block) ?: block()
+    ): T {
+        val store = vaultKeyringAccountStore
+        return if (store != null) {
+            store.withAccountCreationLock(block)
+        } else {
+            block()
+        }
+    }
 
     /**
      * A helper method that processes the [GetTokenResponseJson.Success] when logging in.
@@ -1778,6 +1785,7 @@ internal class AuthRepositoryImpl(
             if (isKeyringOrCorruptedAccount(userId)) {
                 true
             } else {
+                vaultKeyringAccountStore?.beginOrdinaryLogin(userId)
                 authDiskSource.storeAccountTokens(
                     userId = userId,
                     accountTokens = AccountTokensJson(
@@ -1799,81 +1807,88 @@ internal class AuthRepositoryImpl(
             )
         }
 
-        checkForVaultUnlockError(
-            onVaultUnlockError = { vaultUnlockError ->
-                authDiskSource.storeAccountTokens(userId = profile.userId, accountTokens = null)
-                return@userStateTransaction vaultUnlockError.toLoginErrorResult()
-            },
-        ) {
-            val keyConnectorUrl = loginResponse
-                .userDecryptionOptions
-                ?.keyConnectorUserDecryptionOptions
-                ?.keyConnectorUrl
-            val isDeviceUnlockAvailable = deviceData != null ||
-                loginResponse.userDecryptionOptions?.trustedDeviceUserDecryptionOptions != null
-            // if possible attempt to unlock the vault with trusted device data
-            if (isDeviceUnlockAvailable) {
-                unlockVaultWithTdeOnLoginSuccess(
-                    loginResponse = loginResponse,
-                    profile = profile,
-                    deviceData = deviceData,
-                )
-            } else if (keyConnectorUrl != null && orgIdentifier != null) {
-                val isNewKeyConnectorUser =
-                    loginResponse.userDecryptionOptions?.hasMasterPassword == false &&
-                        loginResponse.key == null &&
-                        loginResponse.privateKeyOrNull() == null
-                val isNotConfirmed = !userConfirmedKeyConnector
-
-                // If a new KeyConnector user is logging in for the first time,
-                // we should ask him to confirm the domain
-                if (isNewKeyConnectorUser && isNotConfirmed) {
+        try {
+            checkForVaultUnlockError(
+                onVaultUnlockError = { vaultUnlockError ->
                     authDiskSource.storeAccountTokens(userId = profile.userId, accountTokens = null)
-                    keyConnectorResponse = loginResponse
-                    return@userStateTransaction LoginResult.ConfirmKeyConnectorDomain(
-                        domain = keyConnectorUrl,
+                    return@userStateTransaction vaultUnlockError.toLoginErrorResult()
+                },
+            ) {
+                val keyConnectorUrl = loginResponse
+                    .userDecryptionOptions
+                    ?.keyConnectorUserDecryptionOptions
+                    ?.keyConnectorUrl
+                val isDeviceUnlockAvailable = deviceData != null ||
+                    loginResponse.userDecryptionOptions?.trustedDeviceUserDecryptionOptions != null
+                // if possible attempt to unlock the vault with trusted device data
+                if (isDeviceUnlockAvailable) {
+                    unlockVaultWithTdeOnLoginSuccess(
+                        loginResponse = loginResponse,
+                        profile = profile,
+                        deviceData = deviceData,
+                    )
+                } else if (keyConnectorUrl != null && orgIdentifier != null) {
+                    val isNewKeyConnectorUser =
+                        loginResponse.userDecryptionOptions?.hasMasterPassword == false &&
+                            loginResponse.key == null &&
+                            loginResponse.privateKeyOrNull() == null
+                    val isNotConfirmed = !userConfirmedKeyConnector
+
+                    // If a new KeyConnector user is logging in for the first time,
+                    // we should ask him to confirm the domain
+                    if (isNewKeyConnectorUser && isNotConfirmed) {
+                        authDiskSource.storeAccountTokens(
+                            userId = profile.userId,
+                            accountTokens = null,
+                        )
+                        keyConnectorResponse = loginResponse
+                        return@userStateTransaction LoginResult.ConfirmKeyConnectorDomain(
+                            domain = keyConnectorUrl,
+                        )
+                    }
+
+                    unlockVaultWithKeyConnectorOnLoginSuccess(
+                        profile = profile,
+                        keyConnectorUrl = keyConnectorUrl,
+                        orgIdentifier = orgIdentifier,
+                        loginResponse = loginResponse,
+                    )
+                } else {
+                    unlockVaultWithPasswordOnLoginSuccess(
+                        loginResponse = loginResponse,
+                        profile = profile,
+                        password = password,
                     )
                 }
+            }
 
-                unlockVaultWithKeyConnectorOnLoginSuccess(
-                    profile = profile,
-                    keyConnectorUrl = keyConnectorUrl,
-                    orgIdentifier = orgIdentifier,
-                    loginResponse = loginResponse,
-                )
-            } else {
-                unlockVaultWithPasswordOnLoginSuccess(
-                    loginResponse = loginResponse,
-                    profile = profile,
-                    password = password,
+            val blockedBeforeUserState = withAccountCreationLockIfAvailable {
+                if (isKeyringOrCorruptedAccount(userId)) {
+                    authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+                    true
+                } else {
+                    val latestUserStateJson = loginResponse.toUserState(
+                        previousUserState = authDiskSource.userState,
+                        environmentUrlData = environmentUrlData,
+                        passwordPassesPolicy = passwordPassesPolicy,
+                    )
+                    settingsRepository.hasUserLoggedInOrCreatedAccount = true
+                    authDiskSource.userState = latestUserStateJson
+                    false
+                }
+            }
+            if (blockedBeforeUserState) {
+                vaultSdkSource.clearCrypto(userId = userId)
+                return@userStateTransaction LoginResult.Error(
+                    errorMessage = "This account uses Krotri sign-in on this device. " +
+                        "Please sign in with your Krotri account.",
+                    error = IllegalStateException(
+                        "Password sign-in is disabled for keyring accounts.",
+                    ),
                 )
             }
-        }
-
-        val blockedBeforeUserState = withAccountCreationLockIfAvailable {
-            if (isKeyringOrCorruptedAccount(userId)) {
-                authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
-                true
-            } else {
-                val latestUserStateJson = loginResponse.toUserState(
-                    previousUserState = authDiskSource.userState,
-                    environmentUrlData = environmentUrlData,
-                    passwordPassesPolicy = passwordPassesPolicy,
-                )
-                settingsRepository.hasUserLoggedInOrCreatedAccount = true
-                authDiskSource.userState = latestUserStateJson
-                false
-            }
-        }
-        if (blockedBeforeUserState) {
-            vaultSdkSource.clearCrypto(userId = userId)
-            return@userStateTransaction LoginResult.Error(
-                errorMessage = "This account uses Krotri sign-in on this device. " +
-                    "Please sign in with your Krotri account.",
-                error = IllegalStateException(
-                    "Password sign-in is disabled for keyring accounts.",
-                ),
-            )
+        } finally {
+            vaultKeyringAccountStore?.endOrdinaryLogin(userId)
         }
         password?.let {
             // Automatically update kdf to minimums after password unlock and userState update

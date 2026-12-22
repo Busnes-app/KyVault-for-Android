@@ -473,13 +473,14 @@ class VaultKeyringFlowManager(
         accessToken: String,
         vaultUserUuid: String,
         expectedFlowEpoch: Long,
-        generateFirstOpenKeys: () -> GeneratedAccountKeys,
+        generateFirstOpenKeys: suspend () -> GeneratedAccountKeys,
         onAccountKindCommitted: (
             (KeyringVerifiedUserKey, VaultKeyringAccountStore.KeyringAccountMetadata) -> Unit
         )? = null,
     ): UnlockWithKeyringOutcome {
+        val canonicalUserId = VaultKeyringUuid.canonicalize(vaultUserUuid)
         val tokenSubject = VaultKeyringJsonGuard.extractJwtSubjectOrNull(accessToken)
-        if (tokenSubject == null || tokenSubject != vaultUserUuid) {
+        if (tokenSubject == null || !VaultKeyringUuid.equalsCanonical(tokenSubject, canonicalUserId)) {
             return UnlockWithKeyringOutcome.Failed(
                 VaultKeyringErrorCode.INVALID_TRANSCRIPT,
                 "Access token subject does not match target account.",
@@ -488,7 +489,7 @@ class VaultKeyringFlowManager(
 
         val (completion, initialWipeGen) = acquireActiveCompletion(
             expectedFlowEpoch = expectedFlowEpoch,
-            vaultUserUuid = vaultUserUuid,
+            vaultUserUuid = canonicalUserId,
         ) ?: return UnlockWithKeyringOutcome.Failed(
             VaultKeyringErrorCode.SEED_MISSING,
             "No matching active keyring handoff to complete.",
@@ -498,7 +499,7 @@ class VaultKeyringFlowManager(
         val ctx = CompletionContext(
             completionEpoch = completion.epoch,
             expiresAtMonotonicMs = accepted.flow.expiresAtMonotonicMs,
-            vaultUserUuid = vaultUserUuid,
+            vaultUserUuid = canonicalUserId,
             initialWipeGen = initialWipeGen,
             expectedIssuer = accepted.flow.expectedIssuer,
             onAccountKindCommitted = onAccountKindCommitted,
@@ -633,7 +634,7 @@ class VaultKeyringFlowManager(
         subkey: ByteArray,
         binding: VaultKeyringBinding,
         keyVersion: Int,
-        generateFirstOpenKeys: () -> GeneratedAccountKeys,
+        generateFirstOpenKeys: suspend () -> GeneratedAccountKeys,
         ctx: CompletionContext,
     ): UnlockWithKeyringOutcome = when (getOutcome) {
         is VaultKeyringApiClient.GetKeyringOutcome.Found -> openEnvelopeAndCommit(
@@ -674,7 +675,7 @@ class VaultKeyringFlowManager(
         subkey: ByteArray,
         binding: VaultKeyringBinding,
         keyVersion: Int,
-        generateFirstOpenKeys: () -> GeneratedAccountKeys,
+        generateFirstOpenKeys: suspend () -> GeneratedAccountKeys,
         ctx: CompletionContext,
     ): UnlockWithKeyringOutcome {
         checkCompletionState(ctx, bindingIssuer = binding.issuer)?.let { return it }
@@ -814,6 +815,9 @@ class VaultKeyringFlowManager(
                 }
 
                 val isFreshRegistration = !accountStore.hasValidKindRecord(userId)
+                // Advance the per-UUID registration epoch before purging or persisting so any
+                // queued asynchronous logout deletion job for this UUID cannot run afterward.
+                accountStore.advanceRegistrationEpoch(userId)
                 if (isFreshRegistration) {
                     val purged = try {
                         purgeLocalVaultData?.invoke(userId) ?: true
@@ -880,9 +884,12 @@ class VaultKeyringFlowManager(
     }
 
     private fun isExistingOrdinaryLocalAccount(userId: String): Boolean {
-        val hasLocalAccount =
-            authDiskSource?.userState?.accounts?.containsKey(userId) == true ||
-                authDiskSource?.getAccountTokens(userId)?.accessToken?.isNotBlank() == true
+        val hasUserStateAccount =
+            authDiskSource?.userState?.accounts?.keys?.any {
+                VaultKeyringUuid.equalsCanonical(it, userId)
+            } == true
+        val hasInFlightOrdinaryLogin = accountStore.isOrdinaryLoginInProgress(userId)
+        val hasLocalAccount = hasUserStateAccount || hasInFlightOrdinaryLogin
         val isKnownKeyring = accountStore.isKeyringAccount(userId) ||
             authDiskSource?.hasKeyringAccountProvenance(userId) == true
         return hasLocalAccount && !isKnownKeyring
@@ -936,8 +943,17 @@ class VaultKeyringFlowManager(
     @Suppress("DEPRECATION")
     private fun purgeAndVerifyLeftoverOrdinaryCredentials(userId: String): Boolean {
         val authDisk = authDiskSource
-        if (authDisk != null && !authDisk.scrubOrdinaryCredentialsSynchronously(userId = userId)) {
-            return false
+        if (authDisk != null) {
+            if (!authDisk.scrubOrdinaryCredentialsSynchronously(userId = userId)) {
+                return false
+            }
+            val hasActiveAccount = authDisk.userState?.accounts?.keys?.any {
+                VaultKeyringUuid.equalsCanonical(it, userId)
+            } == true
+            if (!hasActiveAccount) {
+                // Scrub any orphaned tokens left behind by a prior failed/crashed ordinary login.
+                authDisk.storeAccountTokens(userId = userId, accountTokens = null)
+            }
         }
         biometricsEncryptionManager?.clearBiometrics(userId = userId)
         val settingsDisk = settingsDiskSource
@@ -1079,17 +1095,18 @@ class VaultKeyringFlowManager(
      * Returns `true` if the kind record commit succeeded; `false` if cleanup is pending retry.
      */
     fun wipeForTier1(vaultUserUuid: String): Boolean = synchronized(lock) {
-        accountWipeGenerations[vaultUserUuid] =
-            (accountWipeGenerations[vaultUserUuid] ?: 0L) + 1L
-        val issuer = accountStore.getAccountKind(vaultUserUuid)?.issuer
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        accountWipeGenerations[canonicalId] =
+            (accountWipeGenerations[canonicalId] ?: 0L) + 1L
+        val issuer = accountStore.getAccountKind(canonicalId)?.issuer
         userKeyStore.wipeForAccount(
-            vaultUserUuid = vaultUserUuid,
+            vaultUserUuid = canonicalId,
             issuer = issuer,
         )
-        val cleared = accountStore.clearAccount(vaultUserUuid)
+        val cleared = accountStore.clearAccount(canonicalId)
         if (cleared) {
             authDiskSource?.storeKeyringAccountProvenance(
-                userId = vaultUserUuid,
+                userId = canonicalId,
                 isKeyring = false,
             )
         }
@@ -1102,11 +1119,12 @@ class VaultKeyringFlowManager(
      */
     fun wipeForTier2(vaultUserUuid: String) {
         synchronized(lock) {
-            accountWipeGenerations[vaultUserUuid] =
-                (accountWipeGenerations[vaultUserUuid] ?: 0L) + 1L
-            val issuer = accountStore.getAccountKind(vaultUserUuid)?.issuer
+            val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+            accountWipeGenerations[canonicalId] =
+                (accountWipeGenerations[canonicalId] ?: 0L) + 1L
+            val issuer = accountStore.getAccountKind(canonicalId)?.issuer
             userKeyStore.wipeForAccount(
-                vaultUserUuid = vaultUserUuid,
+                vaultUserUuid = canonicalId,
                 issuer = issuer,
             )
         }

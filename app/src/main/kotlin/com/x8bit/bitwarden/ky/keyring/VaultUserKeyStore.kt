@@ -264,7 +264,9 @@ class VaultUserKeyStore(
     ): Boolean = synchronized(lock) {
         val pointer = readPointerLocked()
         if (pointer.malformed) return@synchronized false
-        if (pointer.vaultUserUuid != vaultUserUuid) return@synchronized false
+        if (!VaultKeyringUuid.equalsCanonical(pointer.vaultUserUuid, vaultUserUuid)) {
+            return@synchronized false
+        }
         if (issuer != null && pointer.issuer != issuer) return@synchronized false
         hasActiveRecordLocked(pointer) && keyStoreBackend.hasKey(pointer.alias)
     }
@@ -288,7 +290,7 @@ class VaultUserKeyStore(
         if (pointer.malformed || pointer.vaultUserUuid == null || pointer.issuer == null) {
             return@synchronized CacheOwnershipState.CORRUPT_OR_UNOWNED
         }
-        if (pointer.vaultUserUuid == vaultUserUuid) {
+        if (VaultKeyringUuid.equalsCanonical(pointer.vaultUserUuid, vaultUserUuid)) {
             CacheOwnershipState.OWNED_BY_USER
         } else {
             CacheOwnershipState.OWNED_BY_OTHER
@@ -464,7 +466,9 @@ class VaultUserKeyStore(
             val issuerMatches = expectedIssuer == null ||
                 pointer.issuer == null ||
                 pointer.issuer == expectedIssuer
-            val ownerMatches = pointer.vaultUserUuid == expectedVaultUserUuid && issuerMatches
+            val ownerMatches =
+                VaultKeyringUuid.equalsCanonical(pointer.vaultUserUuid, expectedVaultUserUuid) &&
+                    issuerMatches
             if (!ownerMatches) {
                 return@synchronized PrepareResult.DifferentAccount
             }
@@ -517,7 +521,8 @@ class VaultUserKeyStore(
             wipeLocked()
             return@synchronized DecryptResult.Invalidated
         }
-        if ((pointer.vaultUserUuid != null && pointer.vaultUserUuid != scope.vaultUserUuid) ||
+        if ((pointer.vaultUserUuid != null &&
+                !VaultKeyringUuid.equalsCanonical(pointer.vaultUserUuid, scope.vaultUserUuid)) ||
             (pointer.issuer != null && pointer.issuer != scope.issuer)
         ) {
             // Pointer belongs to another account: refuse decryption without wiping the other
@@ -577,7 +582,7 @@ class VaultUserKeyStore(
         val ownerMatches = when {
             pointer.malformed -> true
             pointer.vaultUserUuid == null -> true
-            pointer.vaultUserUuid != vaultUserUuid -> false
+            !VaultKeyringUuid.equalsCanonical(pointer.vaultUserUuid, vaultUserUuid) -> false
             issuer != null && pointer.issuer != null && pointer.issuer != issuer -> false
             else -> true
         }
@@ -618,6 +623,7 @@ class VaultUserKeyStore(
     }
 
     internal var atomicWriteOverrideForTest: ((File, ByteArray) -> Unit)? = null
+    internal var syncDirectoryOverrideForTest: ((File) -> Unit)? = null
 
     private fun atomicWrite(target: File, bytes: ByteArray) {
         atomicWriteOverrideForTest?.let { override ->
@@ -625,7 +631,13 @@ class VaultUserKeyStore(
             return
         }
         recordDir.mkdirs()
+        val previousBytes = if (target.isFile) {
+            runCatching { target.readBytes() }.getOrNull()
+        } else {
+            null
+        }
         val tmp = File(recordDir, "${target.name}.tmp")
+        var moved = false
         try {
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
@@ -637,18 +649,46 @@ class VaultUserKeyStore(
                 StandardCopyOption.REPLACE_EXISTING,
                 StandardCopyOption.ATOMIC_MOVE,
             )
+            moved = true
             syncDirectory(recordDir)
         } catch (e: IOException) {
             runCatching { tmp.delete() }
+            if (moved) {
+                restoreAfterFailedDirSync(target = target, previousBytes = previousBytes)
+            }
             throw e
         }
     }
 
-    private fun syncDirectory(dir: File) {
+    private fun restoreAfterFailedDirSync(target: File, previousBytes: ByteArray?) {
+        if (previousBytes == null) {
+            runCatching { target.delete() }
+            return
+        }
+        val rollbackTmp = File(recordDir, "${target.name}.rollback.tmp")
         runCatching {
-            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { channel ->
-                channel.force(true)
+            FileOutputStream(rollbackTmp).use { out ->
+                out.write(previousBytes)
+                out.fd.sync()
             }
+            Files.move(
+                rollbackTmp.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        }.onFailure {
+            runCatching { rollbackTmp.delete() }
+        }
+    }
+
+    private fun syncDirectory(dir: File) {
+        syncDirectoryOverrideForTest?.let { override ->
+            override(dir)
+            return
+        }
+        FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { channel ->
+            channel.force(true)
         }
     }
 

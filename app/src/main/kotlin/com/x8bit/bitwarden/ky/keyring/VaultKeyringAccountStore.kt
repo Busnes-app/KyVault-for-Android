@@ -86,6 +86,8 @@ class VaultKeyringAccountStore(
     private val stateLock = Any()
     private val accountCreationMutex = Mutex()
     private val inProgressRegistrations = mutableSetOf<String>()
+    private val inFlightOrdinaryLogins = mutableMapOf<String, Int>()
+    private val accountRegistrationEpochs = mutableMapOf<String, Long>()
     private val pendingWipeUserIds = mutableSetOf<String>()
     private var pendingWipeAll = false
     private val _changesFlow = MutableStateFlow(0L)
@@ -105,9 +107,10 @@ class VaultKeyringAccountStore(
      * auto-unlock, or legacy biometric paths.
      */
     fun isKeyringAccount(vaultUserUuid: String): Boolean = synchronized(stateLock) {
-        isWipePendingLocked(vaultUserUuid) ||
-            getAccountKindLocked(vaultUserUuid) != null ||
-            isKeyringRecordCorruptedLocked(vaultUserUuid)
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        isWipePendingLocked(canonicalId) ||
+            getAccountKindLocked(canonicalId) != null ||
+            isKeyringRecordCorruptedLocked(canonicalId)
     }
 
     /**
@@ -120,7 +123,8 @@ class VaultKeyringAccountStore(
      * unfinished wipe marker.
      */
     fun hasValidKindRecord(vaultUserUuid: String): Boolean = synchronized(stateLock) {
-        !isWipePendingLocked(vaultUserUuid) && getAccountKindLocked(vaultUserUuid) != null
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        !isWipePendingLocked(canonicalId) && getAccountKindLocked(canonicalId) != null
     }
 
     /**
@@ -128,7 +132,7 @@ class VaultKeyringAccountStore(
      * [vaultUserUuid] without a complete, valid kind record.
      */
     fun isKeyringRecordCorrupted(vaultUserUuid: String): Boolean = synchronized(stateLock) {
-        isKeyringRecordCorruptedLocked(vaultUserUuid)
+        isKeyringRecordCorruptedLocked(VaultKeyringUuid.canonicalize(vaultUserUuid))
     }
 
     /**
@@ -136,7 +140,7 @@ class VaultKeyringAccountStore(
      * [vaultUserUuid] and cleanup is still pending.
      */
     fun isWipePending(vaultUserUuid: String): Boolean = synchronized(stateLock) {
-        isWipePendingLocked(vaultUserUuid)
+        isWipePendingLocked(VaultKeyringUuid.canonicalize(vaultUserUuid))
     }
 
     /**
@@ -151,8 +155,9 @@ class VaultKeyringAccountStore(
      * or pending wipe.
      */
     fun getAccountKind(vaultUserUuid: String): KeyringAccountIdentity? = synchronized(stateLock) {
-        if (isWipePendingLocked(vaultUserUuid)) return@synchronized null
-        getAccountKindLocked(vaultUserUuid)
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        if (isWipePendingLocked(canonicalId)) return@synchronized null
+        getAccountKindLocked(canonicalId)
     }
 
     /**
@@ -160,8 +165,9 @@ class VaultKeyringAccountStore(
      * absent, incomplete, or pending wipe.
      */
     fun getMetadata(vaultUserUuid: String): KeyringAccountMetadata? = synchronized(stateLock) {
-        if (isWipePendingLocked(vaultUserUuid)) return@synchronized null
-        getMetadataLocked(vaultUserUuid)
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        if (isWipePendingLocked(canonicalId)) return@synchronized null
+        getMetadataLocked(canonicalId)
     }
 
     /**
@@ -181,8 +187,11 @@ class VaultKeyringAccountStore(
     @Suppress("ThrowsCount")
     fun registerOrVerifyAccount(metadata: KeyringAccountMetadata) {
         validateMetadataInput(metadata)
+        val canonicalMetadata = metadata.copy(
+            vaultUserUuid = VaultKeyringUuid.canonicalize(metadata.vaultUserUuid),
+        )
         synchronized(stateLock) {
-            val userId = metadata.vaultUserUuid
+            val userId = canonicalMetadata.vaultUserUuid
             if (isWipePendingLocked(userId)) {
                 throw VaultKeyringException(
                     VaultKeyringErrorCode.UNAVAILABLE,
@@ -197,9 +206,9 @@ class VaultKeyringAccountStore(
             }
             val existingKind = getAccountKindLocked(userId)
             if (existingKind == null) {
-                persistNewKindAndVersionLocked(metadata)
+                persistNewKindAndVersionLocked(canonicalMetadata)
             } else {
-                verifyIdentityAndAdvanceVersionLocked(existingKind, metadata)
+                verifyIdentityAndAdvanceVersionLocked(existingKind, canonicalMetadata)
             }
             _changesFlow.update { it + 1L }
         }
@@ -225,13 +234,14 @@ class VaultKeyringAccountStore(
             )
         }
         synchronized(stateLock) {
-            if (isWipePendingLocked(vaultUserUuid)) {
+            val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+            if (isWipePendingLocked(canonicalId)) {
                 throw VaultKeyringException(
                     VaultKeyringErrorCode.UNAVAILABLE,
                     "Cannot update keyVersion while account wipe is pending.",
                 )
             }
-            val existingKind = getAccountKindLocked(vaultUserUuid)
+            val existingKind = getAccountKindLocked(canonicalId)
                 ?: throw VaultKeyringException(
                     VaultKeyringErrorCode.INVALID_TRANSCRIPT,
                     "Cannot update keyVersion without a valid keyring account record.",
@@ -245,7 +255,7 @@ class VaultKeyringAccountStore(
             }
             if (newKeyVersion == currentVersion) return
             val committed = prefs.edit()
-                .putInt(key(vaultUserUuid, FIELD_KEY_VERSION), newKeyVersion)
+                .putInt(key(canonicalId, FIELD_KEY_VERSION), newKeyVersion)
                 .commit()
             if (!committed) {
                 throw VaultKeyringException(
@@ -265,18 +275,84 @@ class VaultKeyringAccountStore(
         accountCreationMutex.withLock { block() }
 
     /**
+     * Marks an ordinary (non-keyring) login as actively in progress for [vaultUserUuid].
+     *
+     * Must be paired with [endOrdinaryLogin] in a `finally` block so leftover tokens from a
+     * failed or crashed ordinary login without a persisted account do not permanently block
+     * subsequent Krotri sign-in.
+     */
+    fun beginOrdinaryLogin(vaultUserUuid: String) {
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        synchronized(stateLock) {
+            inFlightOrdinaryLogins[canonicalId] = (inFlightOrdinaryLogins[canonicalId] ?: 0) + 1
+        }
+    }
+
+    /**
+     * Marks a previously started ordinary login as finished for [vaultUserUuid].
+     */
+    fun endOrdinaryLogin(vaultUserUuid: String) {
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        synchronized(stateLock) {
+            val remaining = (inFlightOrdinaryLogins[canonicalId] ?: 0) - 1
+            if (remaining <= 0) {
+                inFlightOrdinaryLogins.remove(canonicalId)
+            } else {
+                inFlightOrdinaryLogins[canonicalId] = remaining
+            }
+        }
+    }
+
+    /**
+     * Returns `true` when an ordinary login for [vaultUserUuid] is currently in progress.
+     */
+    fun isOrdinaryLoginInProgress(vaultUserUuid: String): Boolean {
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        return synchronized(stateLock) {
+            (inFlightOrdinaryLogins[canonicalId] ?: 0) > 0
+        }
+    }
+
+    /**
+     * Returns the current per-account registration epoch for [vaultUserUuid].
+     *
+     * Asynchronous logout cleanup snapshots this value before launching and skips deleting local
+     * vault data if [advanceRegistrationEpoch] has since been called for the same UUID.
+     */
+    fun currentRegistrationEpoch(vaultUserUuid: String): Long {
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        return synchronized(stateLock) {
+            accountRegistrationEpochs[canonicalId] ?: 0L
+        }
+    }
+
+    /**
+     * Advances the per-account registration epoch for [vaultUserUuid], invalidating any queued
+     * asynchronous deletion job launched by an earlier logout for the same UUID.
+     */
+    fun advanceRegistrationEpoch(vaultUserUuid: String): Long {
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        return synchronized(stateLock) {
+            val next = (accountRegistrationEpochs[canonicalId] ?: 0L) + 1L
+            accountRegistrationEpochs[canonicalId] = next
+            next
+        }
+    }
+
+    /**
      * Marks [vaultUserUuid] as having an account registration in progress while [block] executes
      * so concurrent startup orphan reconciliation will not delete its newly written kind record.
      */
     fun <T> withAccountRegistrationLock(vaultUserUuid: String, block: () -> T): T {
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
         synchronized(stateLock) {
-            inProgressRegistrations.add(vaultUserUuid)
+            inProgressRegistrations.add(canonicalId)
         }
         return try {
             block()
         } finally {
             synchronized(stateLock) {
-                inProgressRegistrations.remove(vaultUserUuid)
+                inProgressRegistrations.remove(canonicalId)
             }
         }
     }
@@ -332,11 +408,15 @@ class VaultKeyringAccountStore(
         onAllWiped: (() -> Unit)? = null,
     ): Set<String> = synchronized(stateLock) {
         processPendingWipes(onUserWiped = onUserWiped, onAllWiped = onAllWiped)
+        val canonicalActiveIds = activeAccountIds.mapTo(mutableSetOf()) {
+            VaultKeyringUuid.canonicalize(it)
+        }
         val orphans = listStoredAccountIdsLocked()
-            .filter {
-                it !in activeAccountIds &&
-                    it !in inProgressRegistrations &&
-                    !isWipePendingLocked(it)
+            .filter { storedId ->
+                val canonicalStored = VaultKeyringUuid.canonicalize(storedId)
+                canonicalStored !in canonicalActiveIds &&
+                    canonicalStored !in inProgressRegistrations &&
+                    !isWipePendingLocked(canonicalStored)
             }
             .toSet()
         if (orphans.isEmpty()) return@synchronized emptySet()
@@ -359,18 +439,22 @@ class VaultKeyringAccountStore(
      * `false` without emitting a cleared change event.
      */
     fun clearAccount(vaultUserUuid: String): Boolean = synchronized(stateLock) {
-        if (!hasAnyKeyForUserLocked(vaultUserUuid) && !isWipePendingLocked(vaultUserUuid)) {
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        if (!hasAnyKeyForUserLocked(canonicalId) && !isWipePendingLocked(canonicalId)) {
             return@synchronized true
         }
         val editor = prefs.edit()
-        removeAllKeysForUser(editor, vaultUserUuid)
+        removeAllKeysForUser(editor, canonicalId)
+        if (vaultUserUuid != canonicalId) {
+            removeAllKeysForUser(editor, vaultUserUuid)
+        }
         val committed = editor.commit()
         if (committed) {
-            clearUserWipeMarkerLocked(vaultUserUuid)
+            clearUserWipeMarkerLocked(canonicalId)
             _changesFlow.update { it + 1L }
             true
         } else {
-            markUserWipePendingLocked(vaultUserUuid)
+            markUserWipePendingLocked(canonicalId)
             false
         }
     }
@@ -530,7 +614,7 @@ class VaultKeyringAccountStore(
             val encoded = file.name.removePrefix(WIPE_USER_MARKER_PREFIX)
             val decoded = decodeMarkerName(encoded)
             if (!decoded.isNullOrBlank()) {
-                pendingWipeUserIds.add(decoded)
+                pendingWipeUserIds.add(VaultKeyringUuid.canonicalize(decoded))
             }
         }
     }

@@ -29,9 +29,16 @@ import com.x8bit.bitwarden.data.platform.manager.util.toGetCredentialsRequestOrN
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
+import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflightClient
+import com.x8bit.bitwarden.ky.keyring.VaultBrowserSelection
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringBrowserChoice
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringBrowserInstallChoice
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringSignInDialog
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.model.UnlockType
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.emptyInputDialogMessage
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.unlockScreenErrorMessage
@@ -45,6 +52,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -70,6 +78,8 @@ class VaultUnlockViewModel @AssistedInject constructor(
     private val vaultLockManager: VaultLockManager,
     private val vaultUserKeyStore: VaultUserKeyStore,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore,
+    private val vaultKeyringSignInCoordinator: VaultKeyringSignInCoordinator,
+    private val vaultAppLinksPreflightClient: VaultAppLinksPreflightClient,
     savedStateHandle: SavedStateHandle,
 ) : BaseViewModel<VaultUnlockState, VaultUnlockEvent, VaultUnlockAction>(
     // We load the state from the savedStateHandle for testing purposes.
@@ -94,11 +104,16 @@ class VaultUnlockViewModel @AssistedInject constructor(
         }
 
         val isKeyringAccount = vaultKeyringAccountStore.isKeyringAccount(activeAccount.userId)
-        val keyringIssuer = if (isKeyringAccount) {
+        val hasKeyringAnomaly = vaultKeyringSignInCoordinator.isKeyringAnomaly(activeAccount.userId)
+        val keyringIssuer = if (isKeyringAccount && !hasKeyringAnomaly) {
             vaultKeyringAccountStore.getAccountKind(activeAccount.userId)?.issuer
         } else {
             null
         }
+        val isHostedKeyring = vaultAppLinksPreflightClient.isHostedBrand &&
+            (isKeyringAccount || hasKeyringAnomaly) &&
+            (hasKeyringAnomaly ||
+                vaultAppLinksPreflightClient.isHostedKrotriEnvironment(activeAccount.environment))
         val specialCircumstance = specialCircumstanceManager.specialCircumstance
         val showAccountMenu =
             route.unlockType == UnlockType.STANDARD &&
@@ -107,15 +122,19 @@ class VaultUnlockViewModel @AssistedInject constructor(
         VaultUnlockState(
             accountSummaries = accountSummaries,
             avatarColorString = activeAccountSummary.avatarColorHex,
-            hideInput = hasNoMasterPassword && vaultUnlockType == VaultUnlockType.MASTER_PASSWORD,
+            hideInput = (hasNoMasterPassword &&
+                vaultUnlockType == VaultUnlockType.MASTER_PASSWORD) ||
+                isKeyringAccount ||
+                hasKeyringAnomaly,
             initials = activeAccountSummary.initials,
             email = activeAccountSummary.email,
             dialog = null,
             environmentUrl = activeAccount.environment.label,
             input = "",
             isBiometricEnabled = activeAccount.isBiometricsEnabled,
-            isBiometricsValid = if (isKeyringAccount) {
-                keyringIssuer != null &&
+            isBiometricsValid = if (isKeyringAccount || hasKeyringAnomaly) {
+                !hasKeyringAnomaly &&
+                    keyringIssuer != null &&
                     vaultUserKeyStore.hasCachedKeyFor(
                         vaultUserUuid = activeAccount.userId,
                         issuer = keyringIssuer,
@@ -132,6 +151,8 @@ class VaultUnlockViewModel @AssistedInject constructor(
             createCredentialRequest = specialCircumstance?.toCreateCredentialRequestOrNull(),
             hasMasterPassword = activeAccount.hasMasterPassword,
             isFromLockFlow = vaultLockManager.isFromLockFlow,
+            isKrotriUnlockAvailable = isHostedKeyring,
+            hasKeyringAnomaly = hasKeyringAnomaly,
         )
     },
 ) {
@@ -175,6 +196,12 @@ class VaultUnlockViewModel @AssistedInject constructor(
             }
             .launchIn(viewModelScope)
 
+        vaultKeyringSignInCoordinator
+            .stateFlow
+            .map { VaultUnlockAction.Internal.KrotriSignInStateReceived(it) }
+            .onEach(::sendAction)
+            .launchIn(viewModelScope)
+
         promptForBiometricsIfAvailable()
 
         // only when navigating from vault to lock we should not display biometrics
@@ -203,6 +230,17 @@ class VaultUnlockViewModel @AssistedInject constructor(
             VaultUnlockAction.BiometricsUnlockClick -> handleBiometricsUnlockClick()
             is VaultUnlockAction.BiometricsUnlockSuccess -> handleBiometricsUnlockSuccess(action)
             VaultUnlockAction.UnlockClick -> handleUnlockClick()
+            VaultUnlockAction.KrotriUnlockClick -> {
+                handleKrotriUnlockClick(isAnomalyRecovery = false)
+            }
+            VaultUnlockAction.RecoverKeyringAnomalyClick -> {
+                handleKrotriUnlockClick(isAnomalyRecovery = true)
+            }
+
+            VaultUnlockAction.OpenAppLinksSettingsClick -> handleOpenAppLinksSettingsClick()
+            is VaultUnlockAction.KrotriBrowserSelected -> handleKrotriBrowserSelected(action)
+            is VaultUnlockAction.InstallBrowserClick -> handleInstallBrowserClick(action)
+            VaultUnlockAction.CancelKrotriSignInClick -> handleCancelKrotriSignInClick()
             is VaultUnlockAction.Internal -> handleInternalAction(action)
             VaultUnlockAction.BiometricsNoLongerSupported -> {
                 handleBiometricsNoLongerSupported()
@@ -235,7 +273,8 @@ class VaultUnlockViewModel @AssistedInject constructor(
     }
 
     private fun handleDismissDialog() {
-        mutableStateFlow.update { it.copy(dialog = null) }
+        vaultKeyringSignInCoordinator.dismissError()
+        mutableStateFlow.update { it.copy(dialog = null, keyringDialog = null) }
         when {
             state.getCredentialsRequest != null -> {
                 sendEvent(
@@ -475,6 +514,178 @@ class VaultUnlockViewModel @AssistedInject constructor(
         }
     }
 
+    private fun handleKrotriUnlockClick(isAnomalyRecovery: Boolean) {
+        if (!state.isKrotriUnlockAvailable && !isAnomalyRecovery) return
+        when (val status = vaultAppLinksPreflightClient.checkAppLinks()) {
+            VaultAppLinksPreflight.AppLinkStatus.Verified -> {
+                resolveBrowserAndStartKrotriUnlock(isAnomalyRecovery = isAnomalyRecovery)
+            }
+
+            VaultAppLinksPreflight.AppLinkStatus.LinkHandlingDisabled -> {
+                mutableStateFlow.update {
+                    it.copy(keyringDialog = KeyringSignInDialog.AppLinksDisabled)
+                }
+            }
+
+            is VaultAppLinksPreflight.AppLinkStatus.DomainUnverified -> {
+                mutableStateFlow.update {
+                    it.copy(keyringDialog = KeyringSignInDialog.DomainUnverified(status.host))
+                }
+            }
+
+            VaultAppLinksPreflight.AppLinkStatus.Unavailable -> {
+                mutableStateFlow.update {
+                    it.copy(
+                        dialog = VaultUnlockState.VaultUnlockDialog.Error(
+                            title = BitwardenString.an_error_has_occurred.asText(),
+                            message = "Krotri sign-in is unavailable in this build.".asText(),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun resolveBrowserAndStartKrotriUnlock(isAnomalyRecovery: Boolean) {
+        when (val selection = vaultAppLinksPreflightClient.resolvePinnedBrowserSelection()) {
+            is VaultBrowserSelection.Direct -> {
+                startKrotriUnlock(
+                    browserPackage = selection.browser.packageName,
+                    isAnomalyRecovery = isAnomalyRecovery,
+                )
+            }
+
+            is VaultBrowserSelection.Picker -> {
+                mutableStateFlow.update {
+                    it.copy(
+                        keyringDialog = KeyringSignInDialog.BrowserPicker(
+                            choices = selection.browsers.map { browser ->
+                                KeyringBrowserChoice(
+                                    packageName = browser.packageName,
+                                    displayName = browser.displayName,
+                                )
+                            }.toImmutableList(),
+                            isAnomalyRecovery = isAnomalyRecovery,
+                        ),
+                    )
+                }
+            }
+
+            is VaultBrowserSelection.InstallRequired -> {
+                mutableStateFlow.update {
+                    it.copy(
+                        keyringDialog = KeyringSignInDialog.BrowserInstallRequired(
+                            candidates = selection.candidates.map { candidate ->
+                                KeyringBrowserInstallChoice(
+                                    packageName = candidate.packageName,
+                                    displayName = candidate.displayName,
+                                    installUrl = candidate.installUrl,
+                                )
+                            }.toImmutableList(),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleOpenAppLinksSettingsClick() {
+        mutableStateFlow.update { it.copy(keyringDialog = null) }
+        sendEvent(VaultUnlockEvent.OpenAppLinksSettings)
+    }
+
+    private fun handleKrotriBrowserSelected(action: VaultUnlockAction.KrotriBrowserSelected) {
+        startKrotriUnlock(
+            browserPackage = action.packageName,
+            isAnomalyRecovery = action.isAnomalyRecovery,
+        )
+    }
+
+    private fun handleInstallBrowserClick(action: VaultUnlockAction.InstallBrowserClick) {
+        mutableStateFlow.update { it.copy(keyringDialog = null) }
+        sendEvent(VaultUnlockEvent.LaunchBrowserInstall(installUrl = action.installUrl))
+    }
+
+    private fun handleCancelKrotriSignInClick() {
+        vaultKeyringSignInCoordinator.cancelSignIn()
+        mutableStateFlow.update { it.copy(keyringDialog = null) }
+    }
+
+    private fun startKrotriUnlock(
+        browserPackage: String,
+        isAnomalyRecovery: Boolean,
+    ) {
+        val targetUserId = state.userId
+        mutableStateFlow.update {
+            it.copy(dialog = null, keyringDialog = KeyringSignInDialog.InProgress)
+        }
+        viewModelScope.launch {
+            val result = if (isAnomalyRecovery) {
+                vaultKeyringSignInCoordinator.recoverAnomalyAndStartSignIn(userId = targetUserId)
+            } else {
+                vaultKeyringSignInCoordinator.startSignIn()
+            }
+            when (result) {
+                is VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl -> {
+                    sendEvent(
+                        VaultUnlockEvent.LaunchKrotriCustomTab(
+                            browserPackage = browserPackage,
+                            authorizeUrl = result.url,
+                        ),
+                    )
+                }
+
+                is VaultKeyringSignInCoordinator.StartSignInResult.Failed -> {
+                    mutableStateFlow.update {
+                        it.copy(
+                            keyringDialog = null,
+                            dialog = VaultUnlockState.VaultUnlockDialog.Error(
+                                title = BitwardenString.an_error_has_occurred.asText(),
+                                message = result.message.asText(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleKrotriSignInStateReceived(
+        action: VaultUnlockAction.Internal.KrotriSignInStateReceived,
+    ) {
+        when (val signInState = action.signInState) {
+            VaultKeyringSignInCoordinator.SignInState.Idle,
+            is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave,
+                -> {
+                mutableStateFlow.update { current ->
+                    if (current.keyringDialog is KeyringSignInDialog.InProgress) {
+                        current.copy(keyringDialog = null)
+                    } else {
+                        current
+                    }
+                }
+            }
+
+            VaultKeyringSignInCoordinator.SignInState.InProgress -> {
+                mutableStateFlow.update {
+                    it.copy(keyringDialog = KeyringSignInDialog.InProgress)
+                }
+            }
+
+            is VaultKeyringSignInCoordinator.SignInState.Error -> {
+                mutableStateFlow.update {
+                    it.copy(
+                        keyringDialog = null,
+                        dialog = VaultUnlockState.VaultUnlockDialog.Error(
+                            title = BitwardenString.an_error_has_occurred.asText(),
+                            message = signInState.message.asText(),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     private fun handleInternalAction(action: VaultUnlockAction.Internal) {
         when (action) {
             is VaultUnlockAction.Internal.ReceiveVaultUnlockResult -> {
@@ -483,6 +694,10 @@ class VaultUnlockViewModel @AssistedInject constructor(
 
             is VaultUnlockAction.Internal.UserStateUpdateReceive -> {
                 handleUserStateUpdateReceive(action)
+            }
+
+            is VaultUnlockAction.Internal.KrotriSignInStateReceived -> {
+                handleKrotriSignInStateReceived(action)
             }
         }
     }
@@ -637,20 +852,34 @@ class VaultUnlockViewModel @AssistedInject constructor(
             val accountSummaries = userState.toAccountSummaries()
             val activeAccountSummary = userState.toActiveAccountSummary()
             val isKeyring = vaultKeyringAccountStore.isKeyringAccount(userState.activeUserId)
-            val keyringIssuer = if (isKeyring) {
+            val hasAnomaly = vaultKeyringSignInCoordinator.isKeyringAnomaly(userState.activeUserId)
+            val keyringIssuer = if (isKeyring && !hasAnomaly) {
                 vaultKeyringAccountStore.getAccountKind(userState.activeUserId)?.issuer
             } else {
                 null
             }
+            val isHostedKeyring = vaultAppLinksPreflightClient.isHostedBrand &&
+                (isKeyring || hasAnomaly) &&
+                (hasAnomaly ||
+                    vaultAppLinksPreflightClient.isHostedKrotriEnvironment(
+                        userState.activeAccount.environment,
+                    ))
+            val hasNoMasterPassword = !userState.activeAccount.hasMasterPassword
             it.copy(
                 userId = userState.activeUserId,
                 initials = activeAccountSummary.initials,
                 avatarColorString = activeAccountSummary.avatarColorHex,
                 accountSummaries = accountSummaries,
                 email = activeAccountSummary.email,
+                environmentUrl = userState.activeAccount.environment.label,
+                hideInput = (hasNoMasterPassword &&
+                    userState.activeAccount.vaultUnlockType == VaultUnlockType.MASTER_PASSWORD) ||
+                    isKeyring ||
+                    hasAnomaly,
                 isBiometricEnabled = userState.activeAccount.isBiometricsEnabled,
-                isBiometricsValid = if (isKeyring) {
-                    keyringIssuer != null &&
+                isBiometricsValid = if (isKeyring || hasAnomaly) {
+                    !hasAnomaly &&
+                        keyringIssuer != null &&
                         vaultUserKeyStore.hasCachedKeyFor(
                             vaultUserUuid = userState.activeUserId,
                             issuer = keyringIssuer,
@@ -661,6 +890,8 @@ class VaultUnlockViewModel @AssistedInject constructor(
                 vaultUnlockType = userState.activeAccount.vaultUnlockType,
                 input = "",
                 hasMasterPassword = userState.activeAccount.hasMasterPassword,
+                isKrotriUnlockAvailable = isHostedKeyring,
+                hasKeyringAnomaly = hasAnomaly,
                 keystoreAuthorizationFailureCount = if (it.userId != userState.activeUserId) {
                     0
                 } else {
@@ -764,6 +995,9 @@ data class VaultUnlockState(
     private val hasMasterPassword: Boolean,
     val isFromLockFlow: Boolean,
     val keystoreAuthorizationFailureCount: Int = 0,
+    val isKrotriUnlockAvailable: Boolean = false,
+    val hasKeyringAnomaly: Boolean = false,
+    val keyringDialog: KeyringSignInDialog? = null,
 ) : Parcelable {
 
     /**
@@ -851,6 +1085,24 @@ sealed class VaultUnlockEvent {
      * Completes the FIDO2 credential assertion request with an error response.
      */
     data class Fido2CredentialAssertionError(val message: Text) : VaultUnlockEvent()
+
+    /**
+     * Opens Android App Links settings for Krotri Vault.
+     */
+    data object OpenAppLinksSettings : VaultUnlockEvent()
+
+    /**
+     * Launches the validated Krotri authorize URL inside the selected cert-pinned Custom Tab.
+     */
+    data class LaunchKrotriCustomTab(
+        val browserPackage: String,
+        val authorizeUrl: String,
+    ) : VaultUnlockEvent()
+
+    /**
+     * Opens the store/download URL for a supported browser.
+     */
+    data class LaunchBrowserInstall(val installUrl: String) : VaultUnlockEvent()
 }
 
 /**
@@ -935,6 +1187,41 @@ sealed class VaultUnlockAction {
     data object UnlockClick : VaultUnlockAction()
 
     /**
+     * The user has clicked "Unlock with Krotri" on a keyring account.
+     */
+    data object KrotriUnlockClick : VaultUnlockAction()
+
+    /**
+     * The user has clicked "Recover with Krotri" when a keyring metadata or cache anomaly exists.
+     */
+    data object RecoverKeyringAnomalyClick : VaultUnlockAction()
+
+    /**
+     * The user clicked "Open settings" on the App Links preflight dialog.
+     */
+    data object OpenAppLinksSettingsClick : VaultUnlockAction()
+
+    /**
+     * The user selected a verified Custom Tabs browser from the picker.
+     */
+    data class KrotriBrowserSelected(
+        val packageName: String,
+        val isAnomalyRecovery: Boolean,
+    ) : VaultUnlockAction()
+
+    /**
+     * The user selected a supported browser install link.
+     */
+    data class InstallBrowserClick(
+        val installUrl: String,
+    ) : VaultUnlockAction()
+
+    /**
+     * The user cancelled the active Krotri unlock flow.
+     */
+    data object CancelKrotriSignInClick : VaultUnlockAction()
+
+    /**
      * Models actions that the [VaultUnlockViewModel] itself might send.
      */
     sealed class Internal : VaultUnlockAction() {
@@ -952,6 +1239,13 @@ sealed class VaultUnlockAction {
          */
         data class UserStateUpdateReceive(
             val userState: UserState?,
+        ) : Internal()
+
+        /**
+         * Indicates a state transition from [VaultKeyringSignInCoordinator].
+         */
+        data class KrotriSignInStateReceived(
+            val signInState: VaultKeyringSignInCoordinator.SignInState,
         ) : Internal()
     }
 }

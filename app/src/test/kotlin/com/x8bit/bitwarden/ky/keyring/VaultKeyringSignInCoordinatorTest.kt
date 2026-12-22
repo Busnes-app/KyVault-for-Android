@@ -1,0 +1,735 @@
+package com.x8bit.bitwarden.ky.keyring
+
+import com.bitwarden.core.KeyConnectorResponse
+import com.bitwarden.core.WrappedAccountCryptographicState
+import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
+import com.bitwarden.core.data.util.asSuccess
+import com.bitwarden.crypto.RsaKeyPair
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.data.repository.model.Environment
+import com.sun.net.httpserver.HttpServer
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
+import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.sdk.AuthSdkSource
+import com.x8bit.bitwarden.data.auth.manager.UserStateManager
+import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
+import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
+import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.data.vault.datasource.sdk.model.InitializeCryptoResult
+import com.x8bit.bitwarden.data.vault.manager.model.VaultStateEvent
+import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.runs
+import io.mockk.verify
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.security.SecureRandom
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * End-to-end integration tests for [VaultKeyringSignInCoordinator] against a local HTTP server
+ * implementing KyVault-backend's native start/exchange, `/identity/connect/token`,
+ * `/api/tenancy/keyring/binding`, `/api/tenancy/keyring`, `/api/tenancy/keyring/initialize`, and
+ * `/api/accounts/profile` endpoints.
+ */
+class VaultKeyringSignInCoordinatorTest {
+
+    private lateinit var tempDir: File
+    private lateinit var server: HttpServer
+    private lateinit var origin: String
+    private lateinit var issuerOrigin: String
+    private val clockMs = AtomicLong(1_000_000L)
+    private val random = SecureRandom()
+
+    private val testUserUuid = "33333333-3333-4333-8333-333333333333"
+    private val testOrgId = "11111111-1111-4111-8111-111111111111"
+    private val testKyUserId = "22222222-2222-4222-8222-222222222222"
+    private val testEmail = "alice@krotri.app"
+
+    private var lastKeyringPk: String = ""
+    private var lastState: String = ""
+    private var lastIdpCode: String = "idp-code-1"
+    private var lastVaultCode: String = "vault-code-1"
+    private var lastTokenFormParams: Map<String, String> = emptyMap()
+    private var serverUserKey: ByteArray? = null
+    private var serverPrivateKey: String? = "2.existing-web-private-key"
+    private var serverSubkey: ByteArray = ByteArray(32).also { random.nextBytes(it) }
+    private var tokenReturnDuplicateKey: Boolean = false
+    private var initializeReturns409: Boolean = false
+    private var profilePrivateKey: String? = null
+    private val initializeCalls = AtomicInteger(0)
+
+    @BeforeEach
+    fun setUp() {
+        tempDir = Files.createTempDirectory("keyring-coordinator-test").toFile()
+        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        origin = "http://127.0.0.1:$port"
+        issuerOrigin = "http://127.0.0.1:$port"
+
+        server.createContext("/identity/connect/native/start") { ex ->
+            val body = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            lastKeyringPk = extractJsonString(body, "keyring_pk")
+            lastState = extractJsonString(body, "state")
+            val cc = extractJsonString(body, "code_challenge")
+            val redirectUri = "$origin${VaultKeyringProtocol.CALLBACK_PATH}"
+            val authUrl = "$issuerOrigin/oauth/authorize" +
+                "?client_id=kyvault" +
+                "&redirect_uri=${encodeUrl(redirectUri)}" +
+                "&code_challenge=${encodeUrl(cc)}" +
+                "&code_challenge_method=S256" +
+                "&keyring_pk=${encodeUrl(lastKeyringPk)}" +
+                "&state=${encodeUrl(lastState)}"
+            sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
+        }
+
+        server.createContext("/identity/connect/native/exchange") { ex ->
+            val body = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            val state = extractJsonString(body, "state")
+            sendJson(ex, 200, """{"code":"$lastVaultCode","state":"$state"}""")
+        }
+
+        server.createContext("/identity/connect/token") { ex ->
+            val rawForm = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            lastTokenFormParams = parseForm(rawForm)
+            val jwt = buildTestJwt(sub = testUserUuid, email = testEmail)
+            if (tokenReturnDuplicateKey) {
+                sendJson(
+                    ex,
+                    200,
+                    """{"access_token":"$jwt","access_token":"other",""" +
+                        """"token_type":"Bearer","expires_in":3600}""",
+                )
+            } else {
+                val privField = serverPrivateKey?.let { """"PrivateKey":"$it",""" }.orEmpty()
+                sendJson(
+                    ex,
+                    200,
+                    """{
+                        "access_token":"$jwt",
+                        "refresh_token":"refresh-tok-1",
+                        "token_type":"Bearer",
+                        "expires_in":3600,
+                        "scope":"api offline_access",
+                        $privField
+                        "Kdf":0,
+                        "KdfIterations":600000,
+                        "ForcePasswordReset":false,
+                        "UserDecryptionOptions":{"HasMasterPassword":false}
+                    }""",
+                )
+            }
+        }
+
+        server.createContext("/api/tenancy/keyring/binding") { ex ->
+            val redirectUri = "$origin${VaultKeyringProtocol.CALLBACK_PATH}"
+            sendJson(
+                ex,
+                200,
+                """{
+                    "handoff_expected":true,
+                    "issuer":"$issuerOrigin",
+                    "org_id":"$testOrgId",
+                    "user_id":"$testKyUserId",
+                    "client_id":"kyvault",
+                    "redirect_uri":"$redirectUri",
+                    "code":"$lastIdpCode",
+                    "nonce":"nonce-1",
+                    "keyring_pk":"$lastKeyringPk",
+                    "delivered":true,
+                    "allowance":true
+                }""",
+            )
+        }
+
+        server.createContext("/api/tenancy/keyring") { ex ->
+            val existingKey = serverUserKey
+            if (existingKey == null) {
+                sendJson(ex, 404, """{"error":"not_initialized"}""")
+            } else {
+                val sealed = KeyringUserKeyEnvelope.seal(
+                    subkey = serverSubkey.clone(),
+                    userKey = existingKey,
+                    orgId = testOrgId,
+                    userId = testKyUserId,
+                    keyVersion = 1,
+                )
+                val b64 = Base64.getEncoder().encodeToString(sealed)
+                sendJson(
+                    ex,
+                    200,
+                    """{"keyVersion":1,"keyringUserKey":"$b64","hasMasterPassword":false}""",
+                )
+            }
+        }
+
+        server.createContext("/api/tenancy/keyring/initialize") { ex ->
+            initializeCalls.incrementAndGet()
+            val body = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            if (initializeReturns409) {
+                // Concurrent device won first-open race.
+                serverUserKey = ByteArray(64) { (0x70 + it).toByte() }
+                sendJson(ex, 409, """{"error":"already_initialized"}""")
+            } else {
+                val b64 = extractJsonString(body, "keyringUserKey")
+                val opened = KeyringUserKeyEnvelope.open(
+                    subkey = serverSubkey.clone(),
+                    envelope = Base64.getDecoder().decode(b64),
+                    orgId = testOrgId,
+                    userId = testKyUserId,
+                    keyVersion = 1,
+                )
+                serverUserKey = opened
+                serverPrivateKey = extractJsonString(body, "encryptedPrivateKey")
+                sendJson(ex, 200, """{"ok":true}""")
+            }
+        }
+
+        server.createContext("/api/accounts/profile") { ex ->
+            val pk = profilePrivateKey ?: serverPrivateKey ?: "2.profile-private-key"
+            sendJson(ex, 200, """{"PrivateKey":"$pk"}""")
+        }
+
+        server.start()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        server.stop(0)
+        tempDir.deleteRecursively()
+    }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `web-created Krotri vault exchanges token, unwraps key, unlocks, syncs, and saves biometric cache`() =
+        runBlocking {
+            val expectedKey = ByteArray(64) { (0x20 + it).toByte() }
+            serverUserKey = expectedKey.clone()
+            serverPrivateKey = "2.web-created-encrypted-private-key"
+
+            val h = createHarness()
+            val startResult = h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(startResult is VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl)
+
+            val callbackUri = buildCallbackUriWithHandoff()
+            assertTrue(
+                h.flowManager.deliverCallback(callbackUri, allowLoopbackHttp = true).await(),
+            )
+
+            val offer = withTimeout(5_000L) {
+                h.coordinator.stateFlow.first {
+                    it is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                } as VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+            }
+
+            // Verify exact KyVault-backend /identity/connect/token form contract.
+            assertEquals("authorization_code", lastTokenFormParams["grant_type"])
+            assertEquals("api offline_access", lastTokenFormParams["scope"])
+            assertEquals("mobile", lastTokenFormParams["client_id"])
+            assertEquals(lastVaultCode, lastTokenFormParams["code"])
+            assertTrue(!lastTokenFormParams["code_verifier"].isNullOrBlank())
+            assertEquals(
+                "$origin${VaultKeyringProtocol.CALLBACK_PATH}",
+                lastTokenFormParams["redirect_uri"],
+            )
+            assertEquals(h.authDiskSource.uniqueAppId, lastTokenFormParams["device_identifier"])
+            assertEquals("Pixel-Test", lastTokenFormParams["device_name"])
+            assertEquals("0", lastTokenFormParams["device_type"])
+
+            // Verify fresh keyring account, tokens, provenance, crypto state, unlock, and sync.
+            assertEquals(testUserUuid, h.authDiskSource.userState?.activeUserId)
+            assertTrue(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
+            assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
+            assertEquals(
+                WrappedAccountCryptographicState.V1("2.web-created-encrypted-private-key"),
+                h.authDiskSource.getAccountCryptographicState(testUserUuid),
+            )
+            assertEquals(0, initializeCalls.get())
+            assertArrayEquals(expectedKey, h.unlockedKeyBytes)
+            coVerify(exactly = 1) { h.vaultRepository.syncIfNecessary() }
+
+            // Accepting optional biometric cache saves into VaultUserKeyStore and returns Idle.
+            assertTrue(h.coordinator.commitBiometricCacheSave(offer.cipher))
+            assertEquals(
+                VaultKeyringSignInCoordinator.SignInState.Idle,
+                h.coordinator.stateFlow.value,
+            )
+            assertTrue(h.userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
+            assertEquals(
+                Environment.SelfHosted(EnvironmentUrlDataJson(base = origin)),
+                h.environmentRepository.environment,
+            )
+        }
+
+    @Test
+    fun `skipping optional biometric cache keeps vault unlocked and leaves no cached key`() =
+        runBlocking {
+            val expectedKey = ByteArray(64) { (0x30 + it).toByte() }
+            serverUserKey = expectedKey.clone()
+
+            val h = createHarness()
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager
+                    .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            withTimeout(5_000L) {
+                h.coordinator.stateFlow.first {
+                    it is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                }
+            }
+
+            h.coordinator.skipBiometricCacheSave()
+            assertEquals(
+                VaultKeyringSignInCoordinator.SignInState.Idle,
+                h.coordinator.stateFlow.value,
+            )
+            assertFalse(h.userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
+            coVerify(exactly = 1) { h.vaultRepository.unlockVaultWithKeyringKey(any()) }
+            verify(exactly = 0) { h.vaultRepository.lockVault(any(), any()) }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `uninitialized account runs SDK first-open key generation, initializes server, and unlocks`() =
+        runBlocking {
+            serverUserKey = null
+            serverPrivateKey = null
+            val generatedRawKey = ByteArray(64) { (0x55 + it).toByte() }
+            val generatedB64 = Base64.getEncoder().encodeToString(generatedRawKey)
+
+            val h = createHarness(generatedSdkUserKeyB64 = generatedB64)
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager
+                    .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            withTimeout(5_000L) {
+                h.coordinator.stateFlow.first {
+                    it is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                }
+            }
+
+            assertEquals(1, initializeCalls.get())
+            assertArrayEquals(generatedRawKey, serverUserKey)
+            assertArrayEquals(generatedRawKey, h.unlockedKeyBytes)
+            assertEquals(
+                WrappedAccountCryptographicState.V1("2.sdk-generated-private-key"),
+                h.authDiskSource.getAccountCryptographicState(testUserUuid),
+            )
+            coVerify(exactly = 1) { h.vaultRepository.syncIfNecessary() }
+            h.coordinator.skipBiometricCacheSave()
+        }
+
+    @Test
+    fun `first-open 409 race recovers winning envelope and fetches profile private key`() =
+        runBlocking {
+            serverUserKey = null
+            serverPrivateKey = null
+            initializeReturns409 = true
+            profilePrivateKey = "2.winning-device-private-key"
+            val generatedB64 = Base64.getEncoder().encodeToString(ByteArray(64) { 0x11 })
+
+            val h = createHarness(generatedSdkUserKeyB64 = generatedB64)
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager
+                    .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            withTimeout(5_000L) {
+                h.coordinator.stateFlow.first {
+                    it is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+                }
+            }
+
+            assertEquals(
+                WrappedAccountCryptographicState.V1("2.winning-device-private-key"),
+                h.authDiskSource.getAccountCryptographicState(testUserUuid),
+            )
+            assertArrayEquals(ByteArray(64) { (0x70 + it).toByte() }, h.unlockedKeyBytes)
+            h.coordinator.skipBiometricCacheSave()
+        }
+
+    @Test
+    fun `existing ordinary account is refused with exact message and left untouched`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { (0x44 + it).toByte() }
+            val h = createHarness()
+            // Pre-populate an ordinary local account for the same UUID.
+            val ordinaryAccount = AccountJson(
+                profile = AccountJson.Profile(
+                    userId = testUserUuid,
+                    email = testEmail,
+                    isEmailVerified = true,
+                    isTwoFactorEnabled = false,
+                    name = "Alice",
+                    stamp = null,
+                    organizationId = null,
+                    avatarColorHex = null,
+                    hasPremiumPersonally = false,
+                    hasPremiumFromOrganization = false,
+                    forcePasswordResetReason = null,
+                    kdfType = com.bitwarden.network.model.KdfTypeJson.PBKDF2_SHA256,
+                    kdfIterations = 600_000,
+                    kdfMemory = null,
+                    kdfParallelism = null,
+                    userDecryptionOptions = null,
+                    creationDate = null,
+                ),
+                settings = AccountJson.Settings(
+                    environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,
+                ),
+            )
+            h.authDiskSource.userState = UserStateJson(
+                activeUserId = testUserUuid,
+                accounts = mapOf(testUserUuid to ordinaryAccount),
+            )
+
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager
+                    .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            val err = withTimeout(5_000L) {
+                h.coordinator.stateFlow.first {
+                    it is VaultKeyringSignInCoordinator.SignInState.Error
+                } as VaultKeyringSignInCoordinator.SignInState.Error
+            }
+
+            assertEquals(VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT, err.code)
+            assertEquals(VaultKeyringFlowManager.EXISTING_ORDINARY_ACCOUNT_MESSAGE, err.message)
+            assertFalse(h.accountStore.isKeyringAccount(testUserUuid))
+            assertFalse(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
+            assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
+            coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any()) }
+        }
+
+    @Test
+    fun `anomaly detection and recovery wipes corrupt cache and starts fresh Krotri sign-in`() =
+        runBlocking {
+            val h = createHarness()
+            // Simulate durable keyring provenance with missing kind record -> anomaly detected.
+            h.authDiskSource.storeKeyringAccountProvenance(testUserUuid, true)
+            assertTrue(h.coordinator.isKeyringAnomaly(testUserUuid))
+
+            val startResult = h.coordinator.recoverAnomalyAndStartSignIn(
+                userId = testUserUuid,
+                allowLoopbackHttp = true,
+            )
+            assertTrue(startResult is VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl)
+            assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
+        }
+
+    @Test
+    fun `isKeyringAnomaly deletes unowned corrupt cache without flagging ordinary account`() =
+        runBlocking {
+            val h = createHarness()
+            val ordinaryUserId = "ordinary-user-uuid"
+            val pointerFile = File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME)
+            pointerFile.writeText("corrupted-pointer-no-owner", Charsets.UTF_8)
+
+            assertFalse(h.coordinator.isKeyringAnomaly(ordinaryUserId))
+            assertFalse(pointerFile.exists())
+        }
+
+    @Test
+    fun `duplicate key in token exchange response is rejected before completion`() = runBlocking {
+        tokenReturnDuplicateKey = true
+        serverUserKey = ByteArray(64) { 0x09 }
+        val h = createHarness()
+        h.coordinator.startSignIn(allowLoopbackHttp = true)
+        assertTrue(
+            h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                .await(),
+        )
+        val err = withTimeout(5_000L) {
+            h.coordinator.stateFlow.first {
+                it is VaultKeyringSignInCoordinator.SignInState.Error
+            } as VaultKeyringSignInCoordinator.SignInState.Error
+        }
+        assertEquals(VaultKeyringErrorCode.INVALID_TRANSCRIPT, err.code)
+        assertFalse(h.accountStore.isKeyringAccount(testUserUuid))
+    }
+
+    private data class Harness(
+        val coordinator: VaultKeyringSignInCoordinator,
+        val flowManager: VaultKeyringFlowManager,
+        val accountStore: VaultKeyringAccountStore,
+        val userKeyStore: VaultUserKeyStore,
+        val authDiskSource: FakeAuthDiskSource,
+        val environmentRepository: FakeEnvironmentRepository,
+        val vaultRepository: VaultRepository,
+        var unlockedKeyBytes: ByteArray? = null,
+    )
+
+    private fun createHarness(
+        generatedSdkUserKeyB64: String = Base64.getEncoder().encodeToString(ByteArray(64) { 0x01 }),
+    ): Harness {
+        val prefs = InMemoryPrefs()
+        val accountStore = VaultKeyringAccountStore(
+            prefs = prefs,
+            packageName = "org.kysecurity.vault",
+        )
+        val userKeyStore = VaultUserKeyStore(
+            recordDir = tempDir,
+            isDeviceSecure = { true },
+            keyStoreBackend = FakeKeyStoreBackend(),
+        )
+        val authDiskSource = FakeAuthDiskSource()
+        val environmentRepository = FakeEnvironmentRepository()
+        val settingsRepository = mockk<SettingsRepository>(relaxed = true)
+        val userStateManager = mockk<UserStateManager>(relaxed = true)
+        val authSdkSource = mockk<AuthSdkSource> {
+            coEvery { makeKeyConnectorKeys() } returns KeyConnectorResponse(
+                masterKey = Base64.getEncoder().encodeToString(ByteArray(32) { 0x77 }),
+                encryptedUserKey = "2.kc-wrapped-user-key",
+                keys = RsaKeyPair(
+                    public = "cHVibGljLWtleS1iNjQ=",
+                    private = "2.sdk-generated-private-key",
+                ),
+            ).asSuccess()
+        }
+        val vaultSdkSource = mockk<VaultSdkSource>(relaxed = true) {
+            coEvery { initializeCrypto(any(), any()) } returns
+                InitializeCryptoResult.Success.asSuccess()
+            coEvery { getUserEncryptionKey(any()) } returns generatedSdkUserKeyB64.asSuccess()
+            every { clearCrypto(any()) } just runs
+        }
+        val vaultEvents = MutableSharedFlow<VaultStateEvent>(extraBufferCapacity = 4)
+        lateinit var harness: Harness
+        val vaultRepository = mockk<VaultRepository>(relaxed = true) {
+            every { vaultStateEventFlow } returns vaultEvents
+            coEvery { unlockVaultWithKeyringKey(any()) } coAnswers {
+                val key = firstArg<KeyringVerifiedUserKey>()
+                harness.unlockedKeyBytes = key.copyRawKeyBytes()
+                VaultUnlockResult.Success
+            }
+            coEvery { syncIfNecessary() } just runs
+        }
+        val apiClient = VaultKeyringApiClient()
+        val flowManager = VaultKeyringFlowManager(
+            apiClient = apiClient,
+            accountStore = accountStore,
+            userKeyStore = userKeyStore,
+            elapsedRealtimeMs = { clockMs.get() },
+            isHostedBrand = true,
+            hostedVaultOrigin = origin,
+            hostedVaultHost = "127.0.0.1",
+            hostedIssuerOrigin = issuerOrigin,
+            authDiskSource = authDiskSource,
+        )
+        val dispatchers = object : DispatcherManager {
+            override val main: MainCoroutineDispatcher = Dispatchers.Main
+            override val default: CoroutineDispatcher = Dispatchers.IO
+            override val io: CoroutineDispatcher = Dispatchers.IO
+            override val unconfined: CoroutineDispatcher = Dispatchers.Unconfined
+        }
+        val coordinator = VaultKeyringSignInCoordinator(
+            flowManager = flowManager,
+            apiClient = apiClient,
+            accountStore = accountStore,
+            userKeyStore = userKeyStore,
+            authDiskSource = authDiskSource,
+            authSdkSource = authSdkSource,
+            vaultSdkSource = vaultSdkSource,
+            environmentRepository = environmentRepository,
+            settingsRepository = settingsRepository,
+            userStateManager = userStateManager,
+            vaultRepository = vaultRepository,
+            dispatcherManager = dispatchers,
+            clock = Clock.fixed(Instant.ofEpochSecond(1_700_000_000L), ZoneOffset.UTC),
+            hostedVaultOrigin = origin,
+            deviceNameProvider = { "Pixel-Test" },
+        )
+        harness = Harness(
+            coordinator = coordinator,
+            flowManager = flowManager,
+            accountStore = accountStore,
+            userKeyStore = userKeyStore,
+            authDiskSource = authDiskSource,
+            environmentRepository = environmentRepository,
+            vaultRepository = vaultRepository,
+        )
+        return harness
+    }
+
+    private fun buildCallbackUriWithHandoff(): String {
+        val redirectUri = "$origin${VaultKeyringProtocol.CALLBACK_PATH}"
+        val binding = VaultKeyringBinding(
+            handoffExpected = true,
+            issuer = issuerOrigin,
+            orgId = testOrgId,
+            userId = testKyUserId,
+            clientId = "kyvault",
+            redirectUri = redirectUri,
+            code = lastIdpCode,
+            nonce = "nonce-1",
+            keyringPk = lastKeyringPk,
+            delivered = true,
+            allowance = true,
+        )
+        val keyringVersion = "44444444-4444-4444-8444-444444444444"
+        val (info, aad) = VaultCanonicalTranscript.handoffTranscript(
+            binding = binding,
+            keyVersion = 1,
+            keyringVersion = keyringVersion,
+        )
+        val pkBytes = VaultKeyringProtocol.decodeStrictBase64UrlNoPad(lastKeyringPk)!!
+        val khPacket = VaultXWing.seal(
+            publicKey = VaultXWing.PublicKey(pkBytes),
+            info = info,
+            aad = aad,
+            plaintext = serverSubkey,
+        )
+        val khB64 = VaultKeyringProtocol.encodeBase64UrlNoPad(khPacket)
+        return "$origin${VaultKeyringProtocol.CALLBACK_PATH}" +
+            "?code=$lastIdpCode&state=$lastState" +
+            "#kh=$khB64&kh_pk=${VaultKeyringProtocol.XWING_MARKER}&kh_kv=1&kh_rv=$keyringVersion"
+    }
+
+    private fun buildTestJwt(sub: String, email: String): String {
+        val header = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"alg":"none","typ":"JWT"}""".toByteArray(StandardCharsets.UTF_8))
+        val payloadJson = """{"sub":"$sub","email":"$email","email_verified":true,""" +
+            """"name":"Alice","premium":false,"exp":2000000000}"""
+        val payload = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(payloadJson.toByteArray(StandardCharsets.UTF_8))
+        return "$header.$payload.sig"
+    }
+
+    private fun sendJson(ex: com.sun.net.httpserver.HttpExchange, code: Int, body: String) {
+        val bytes = body.toByteArray(StandardCharsets.UTF_8)
+        ex.responseHeaders.add("Content-Type", "application/json")
+        ex.sendResponseHeaders(code, bytes.size.toLong())
+        ex.responseBody.use { it.write(bytes) }
+    }
+
+    private fun extractJsonString(json: String, key: String): String =
+        Regex(""""$key"\s*:\s*"([^"]*)"""").find(json)?.groupValues?.get(1) ?: ""
+
+    private fun encodeUrl(raw: String): String =
+        URLEncoder.encode(raw, StandardCharsets.UTF_8.name())
+
+    private fun parseForm(raw: String): Map<String, String> = raw
+        .split('&')
+        .filter { it.isNotBlank() }
+        .associate { pair ->
+            val idx = pair.indexOf('=')
+            val k = URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8.name())
+            val v = URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8.name())
+            k to v
+        }
+
+    private class FakeKeyStoreBackend : VaultUserKeyStore.KeyStoreBackend {
+        private val keys = mutableMapOf<String, SecretKey>()
+        private val rnd = SecureRandom()
+        override fun getKey(alias: String): SecretKey? = keys[alias]
+        override fun generateKey(alias: String): SecretKey {
+            val raw = ByteArray(32).also { rnd.nextBytes(it) }
+            return SecretKeySpec(raw, "AES").also { keys[alias] = it }
+        }
+        override fun deleteKey(alias: String) {
+            keys.remove(alias)
+        }
+        override fun createEncryptCipher(key: SecretKey): Cipher {
+            val iv = ByteArray(12).also { rnd.nextBytes(it) }
+            return Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+            }
+        }
+        override fun createDecryptCipher(key: SecretKey, iv: ByteArray): Cipher =
+            Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            }
+    }
+
+    private class InMemoryPrefs : android.content.SharedPreferences {
+        private val map = linkedMapOf<String, Any?>()
+        override fun getAll(): MutableMap<String, *> = map.toMutableMap()
+        override fun getString(key: String?, defValue: String?): String? =
+            map[key] as? String ?: defValue
+        override fun getStringSet(
+            key: String?,
+            defValues: MutableSet<String>?,
+        ): MutableSet<String>? = defValues
+        override fun getInt(key: String?, defValue: Int): Int = map[key] as? Int ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = map[key] as? Long ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float = map[key] as? Float ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+            map[key] as? Boolean ?: defValue
+        override fun contains(key: String?): Boolean = map.containsKey(key)
+        override fun edit(): android.content.SharedPreferences.Editor =
+            object : android.content.SharedPreferences.Editor {
+                private val staged = linkedMapOf<String, Any?>()
+                private val removed = mutableSetOf<String>()
+                private var cleared = false
+                override fun putString(k: String?, v: String?) = apply {
+                    if (k != null) staged[k] = v
+                }
+                override fun putStringSet(k: String?, v: MutableSet<String>?) = this
+                override fun putInt(k: String?, v: Int) = apply { if (k != null) staged[k] = v }
+                override fun putLong(k: String?, v: Long) = apply { if (k != null) staged[k] = v }
+                override fun putFloat(k: String?, v: Float) = apply {
+                    if (k != null) staged[k] = v
+                }
+                override fun putBoolean(k: String?, v: Boolean) = apply {
+                    if (k != null) staged[k] = v
+                }
+                override fun remove(k: String?) = apply { if (k != null) removed.add(k) }
+                override fun clear() = apply { cleared = true }
+                override fun commit(): Boolean {
+                    if (cleared) map.clear()
+                    removed.forEach { map.remove(it) }
+                    staged.forEach { (k, v) -> if (v == null) map.remove(k) else map[k] = v }
+                    return true
+                }
+                override fun apply() {
+                    commit()
+                }
+            }
+        override fun registerOnSharedPreferenceChangeListener(
+            listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?,
+        ) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(
+            listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?,
+        ) = Unit
+    }
+}

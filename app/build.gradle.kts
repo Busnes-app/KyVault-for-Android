@@ -1,4 +1,5 @@
 import com.android.build.api.dsl.ApplicationExtension
+import com.android.build.api.variant.BuildConfigField
 import com.android.build.api.variant.impl.VariantOutputImpl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.FileInputStream
@@ -27,11 +28,6 @@ val ciProperties = Properties().apply {
         FileInputStream(ciPropsFile).use { load(it) }
     }
 }
-
-val isStagingBuild: Boolean =
-    (findProperty("kyStaging") as String?)?.toBoolean()
-        ?: System.getenv("KY_STAGING")?.toBoolean()
-        ?: false
 
 base {
     archivesName.set("org.kysecurity.vault")
@@ -71,11 +67,6 @@ configure<ApplicationExtension> {
             name = "SDK_VERSION",
             value = "\"${libs.versions.bitwardenSdk.get()}\"",
         )
-        buildConfigField(
-            type = "boolean",
-            name = "IS_STAGING",
-            value = isStagingBuild.toString(),
-        )
     }
 
     androidResources {
@@ -105,6 +96,14 @@ configure<ApplicationExtension> {
             buildConfigField(type = "boolean", name = "HAS_LOGS_ENABLED", value = "true")
         }
 
+        create("staging") {
+            initWith(getByName("debug"))
+            matchingFallbacks += listOf("debug")
+            isDebuggable = true
+            applicationIdSuffix = ".staging"
+            manifestPlaceholders["hostedVaultHost"] = "vault.staging.krotri.app"
+        }
+
         release {
             isDebuggable = false
             isMinifyEnabled = true
@@ -128,32 +127,15 @@ configure<ApplicationExtension> {
             dimension = "brand"
             isDefault = true
             applicationId = "org.kysecurity.vault"
-            val hostedHost = if (isStagingBuild) {
-                "vault.staging.krotri.app"
-            } else {
-                "vault.krotri.app"
-            }
-            val hostedOrigin = "https://$hostedHost"
-            val hostedIssuer = if (isStagingBuild) {
-                "https://id.staging.krotri.app"
-            } else {
-                "https://id.krotri.app"
-            }
-            manifestPlaceholders["hostedVaultHost"] = hostedHost
+            manifestPlaceholders["hostedVaultHost"] = "vault.krotri.app"
             buildConfigField(type = "boolean", name = "IS_HOSTED_BRAND", value = "true")
             buildConfigField(type = "String", name = "APP_DISPLAY_NAME", value = "\"Krotri Vault\"")
-            buildConfigField(type = "String", name = "HOSTED_VAULT_HOST", value = "\"$hostedHost\"")
-            buildConfigField(type = "String", name = "HOSTED_VAULT_ORIGIN", value = "\"$hostedOrigin\"")
-            buildConfigField(type = "String", name = "HOSTED_ISSUER_ORIGIN", value = "\"$hostedIssuer\"")
         }
         create("ky") {
             dimension = "brand"
             applicationId = "org.kysecurity.kyvault"
             buildConfigField(type = "boolean", name = "IS_HOSTED_BRAND", value = "false")
             buildConfigField(type = "String", name = "APP_DISPLAY_NAME", value = "\"Ky Vault\"")
-            buildConfigField(type = "String", name = "HOSTED_VAULT_HOST", value = "\"\"")
-            buildConfigField(type = "String", name = "HOSTED_VAULT_ORIGIN", value = "\"\"")
-            buildConfigField(type = "String", name = "HOSTED_ISSUER_ORIGIN", value = "\"\"")
         }
 
         create("play") {
@@ -163,9 +145,6 @@ configure<ApplicationExtension> {
         }
         create("github") {
             dimension = "channel"
-            if (isStagingBuild) {
-                applicationIdSuffix = ".github.staging"
-            }
             buildConfigField(type = "String", name = "DISTRIBUTION_CHANNEL", value = "\"github\"")
         }
         create("fdroid") {
@@ -175,7 +154,14 @@ configure<ApplicationExtension> {
     }
 
     sourceSets {
-        listOf("krotriPlayDebug", "krotriGithubDebug", "krotriFdroidDebug").forEach { variant ->
+        listOf(
+            "krotriPlayDebug",
+            "krotriGithubDebug",
+            "krotriFdroidDebug",
+            "krotriPlayStaging",
+            "krotriGithubStaging",
+            "krotriFdroidStaging",
+        ).forEach { variant ->
             maybeCreate(variant).res.directories.add("src/krotriDebug/res")
         }
     }
@@ -212,11 +198,48 @@ androidComponents {
         val brand = flavors["brand"]
         val channel = flavors["channel"]
         // Krotri ships on Play, GitHub, and our own F-Droid repo; Ky self-hosted ships on F-Droid.
-        if (brand == "ky" && channel != "fdroid") {
+        // Staging buildType is restricted to hosted Krotri debug builds.
+        if (brand == "ky" && (channel != "fdroid" || variantBuilder.buildType == "staging")) {
             variantBuilder.enable = false
         }
     }
     onVariants { appVariant ->
+        val flavors = appVariant.productFlavors.toMap()
+        val brand = flavors["brand"]
+        val isStagingVariant = brand == "krotri" && appVariant.buildType == "staging"
+        val hostedHost = when {
+            brand != "krotri" -> ""
+            isStagingVariant -> "vault.staging.krotri.app"
+            else -> "vault.krotri.app"
+        }
+        val hostedOrigin = if (hostedHost.isNotEmpty()) "https://$hostedHost" else ""
+        val hostedIssuer = when {
+            brand != "krotri" -> ""
+            isStagingVariant -> "https://id.staging.krotri.app"
+            else -> "https://id.krotri.app"
+        }
+        appVariant.buildConfigFields?.put(
+            "IS_STAGING",
+            BuildConfigField("boolean", isStagingVariant.toString(), null),
+        )
+        appVariant.buildConfigFields?.put(
+            "HOSTED_VAULT_HOST",
+            BuildConfigField("String", "\"$hostedHost\"", null),
+        )
+        appVariant.buildConfigFields?.put(
+            "HOSTED_VAULT_ORIGIN",
+            BuildConfigField("String", "\"$hostedOrigin\"", null),
+        )
+        appVariant.buildConfigFields?.put(
+            "HOSTED_ISSUER_ORIGIN",
+            BuildConfigField("String", "\"$hostedIssuer\"", null),
+        )
+        if (brand == "krotri") {
+            appVariant.manifestPlaceholders.put("hostedVaultHost", hostedHost)
+            appVariant.hostTests.values.forEach { hostTest ->
+                hostTest.manifestPlaceholders.put("hostedVaultHost", hostedHost)
+            }
+        }
         val applicationId = appVariant.applicationId.get()
         val flavorName = appVariant.flavorName
         appVariant
@@ -236,12 +259,14 @@ kotlin {
 
 tasks.matching { it.name.startsWith("testKrotri") && it.name.endsWith("UnitTest") }.configureEach {
     dependsOn(
-        "packageKrotriPlayDebugResources",
-        "packageKrotriPlayReleaseResources",
-        "packageKrotriGithubDebugResources",
-        "packageKrotriGithubReleaseResources",
-        "packageKrotriFdroidDebugResources",
-        "packageKrotriFdroidReleaseResources",
+        "generateKrotriPlayStagingBuildConfig",
+        "processKrotriPlayStagingMainManifest",
+        "generateKrotriPlayReleaseBuildConfig",
+        "generateKrotriGithubReleaseBuildConfig",
+        "generateKrotriFdroidReleaseBuildConfig",
+        "processKrotriPlayReleaseMainManifest",
+        "processKrotriGithubReleaseMainManifest",
+        "processKrotriFdroidReleaseMainManifest",
     )
 }
 

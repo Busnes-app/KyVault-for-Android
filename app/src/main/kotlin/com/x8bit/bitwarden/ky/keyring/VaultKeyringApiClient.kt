@@ -1,8 +1,16 @@
 package com.x8bit.bitwarden.ky.keyring
 
+import com.bitwarden.core.WrappedAccountCryptographicState
+import com.bitwarden.network.model.AccountKeysJson
+import com.bitwarden.network.model.KdfTypeJson
+import com.bitwarden.network.model.MasterPasswordPolicyOptionsJson
+import com.bitwarden.network.model.UserDecryptionOptionsJson
+import com.x8bit.bitwarden.data.auth.repository.util.toAccountCryptographicState
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -86,6 +94,63 @@ class VaultKeyringApiClient(
         @SerialName("keyVersion") val keyVersion: Int,
         @SerialName("publicKey") val publicKey: String,
         @SerialName("encryptedPrivateKey") val encryptedPrivateKey: String,
+    )
+
+    /** Form parameters for `POST /identity/connect/token` authorization-code exchange. */
+    data class VaultTokenExchangeRequest(
+        val vaultCode: String,
+        val vaultCodeVerifier: String,
+        val redirectUri: String,
+        val deviceIdentifier: String,
+        val deviceName: String,
+        val deviceType: String = ANDROID_DEVICE_TYPE,
+    )
+
+    /** Decoded response from `POST /identity/connect/token`. */
+    @Serializable
+    data class VaultTokenExchangeResponse(
+        @SerialName("access_token") val accessToken: String = "",
+        @SerialName("refresh_token") val refreshToken: String? = null,
+        @SerialName("token_type") val tokenType: String = "Bearer",
+        @SerialName("expires_in") val expiresInSeconds: Int = 3600,
+        @SerialName("scope") val scope: String? = null,
+        @SerialName("Key") val key: String? = null,
+        @SerialName("PrivateKey") val privateKey: String? = null,
+        @SerialName("AccountKeys") val accountKeys: AccountKeysJson? = null,
+        @SerialName("Kdf") val kdfType: KdfTypeJson = KdfTypeJson.PBKDF2_SHA256,
+        @SerialName("KdfIterations") val kdfIterations: Int? = null,
+        @SerialName("KdfMemory") val kdfMemory: Int? = null,
+        @SerialName("KdfParallelism") val kdfParallelism: Int? = null,
+        @SerialName("ForcePasswordReset") val shouldForcePasswordReset: Boolean = false,
+        @SerialName("MasterPasswordPolicy")
+        val masterPasswordPolicyOptions: MasterPasswordPolicyOptionsJson? = null,
+        @SerialName("UserDecryptionOptions")
+        val userDecryptionOptions: UserDecryptionOptionsJson? = null,
+    ) {
+        /**
+         * Resolves the account cryptographic state from `AccountKeys` / `PrivateKey`, falling back
+         * to [fallbackEncryptedPrivateKey] (e.g. freshly generated during first-open initialize).
+         */
+        fun resolveCryptographicStateOrNull(
+            fallbackEncryptedPrivateKey: String? = null,
+        ): WrappedAccountCryptographicState? {
+            val wrappedPrivateKey = accountKeys
+                ?.publicKeyEncryptionKeyPair
+                ?.wrappedPrivateKey
+                ?.takeIf { it.isNotBlank() }
+                ?: privateKey?.takeIf { it.isNotBlank() }
+                ?: fallbackEncryptedPrivateKey?.takeIf { it.isNotBlank() }
+                ?: return null
+            return accountKeys.toAccountCryptographicState(privateKey = wrappedPrivateKey)
+        }
+    }
+
+    @Serializable
+    private data class AccountProfileKeysResponse(
+        @SerialName("PrivateKey") val privateKey: String? = null,
+        @SerialName("privateKey") val privateKeyCamel: String? = null,
+        @SerialName("AccountKeys") val accountKeys: AccountKeysJson? = null,
+        @SerialName("accountKeys") val accountKeysCamel: AccountKeysJson? = null,
     )
 
     sealed class InitializeOutcome {
@@ -265,6 +330,109 @@ class VaultKeyringApiClient(
         }
     }
 
+    /**
+     * Exchanges the one-time `vault_code` and `vault_code_verifier` for a Vault OAuth token
+     * against `POST /identity/connect/token` (`application/x-www-form-urlencoded`, redirects
+     * disabled).
+     */
+    @Suppress("ThrowsCount")
+    fun exchangeVaultCode(
+        origin: String,
+        request: VaultTokenExchangeRequest,
+    ): VaultTokenExchangeResponse {
+        val url = "${origin.trimEnd('/')}/identity/connect/token"
+        val formBody = FormBody.Builder()
+            .add("grant_type", "authorization_code")
+            .add("scope", "api offline_access")
+            .add("client_id", "mobile")
+            .add("code", request.vaultCode)
+            .add("code_verifier", request.vaultCodeVerifier)
+            .add("redirect_uri", request.redirectUri)
+            .add("device_identifier", request.deviceIdentifier)
+            .add("device_name", request.deviceName)
+            .add("device_type", request.deviceType)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Cache-Control", "no-store")
+            .header("Accept", "application/json")
+            .post(formBody)
+            .build()
+        return try {
+            httpClient.newCall(req).execute().use { resp ->
+                parseTokenExchangeResponse(resp)
+            }
+        } catch (e: IOException) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.UNAVAILABLE,
+                "Vault token exchange failed due to network error.",
+                e,
+            )
+        }
+    }
+
+    private fun parseTokenExchangeResponse(resp: Response): VaultTokenExchangeResponse {
+        val raw = readBoundedBody(resp)
+        if (!resp.isSuccessful) {
+            val code = if (resp.code == HTTP_BAD_REQUEST || resp.code == HTTP_UNAUTHORIZED) {
+                VaultKeyringErrorCode.CODE_EXPIRED
+            } else {
+                VaultKeyringErrorCode.UNAVAILABLE
+            }
+            throw VaultKeyringException(
+                code,
+                "Vault token exchange failed with HTTP ${resp.code}.",
+            )
+        }
+        VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
+        val parsed = json.decodeFromString(VaultTokenExchangeResponse.serializer(), raw)
+        if (parsed.accessToken.isBlank()) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.INVALID_TRANSCRIPT,
+                "Vault token exchange response missing access_token.",
+            )
+        }
+        return parsed
+    }
+
+    /**
+     * Fetches the authenticated account's cryptographic state from `GET /api/accounts/profile`
+     * when a concurrent first-open initialization populated keys after the initial token response.
+     */
+    fun fetchAccountProfileCryptographicState(
+        origin: String,
+        accessToken: String,
+    ): WrappedAccountCryptographicState? {
+        val url = "${origin.trimEnd('/')}/api/accounts/profile"
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $accessToken")
+            .header("Cache-Control", "no-store")
+            .get()
+            .build()
+        return try {
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val raw = readBoundedBody(resp)
+                VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
+                val parsed = json.decodeFromString(AccountProfileKeysResponse.serializer(), raw)
+                val keys = parsed.accountKeys ?: parsed.accountKeysCamel
+                val wrappedPrivate = keys
+                    ?.publicKeyEncryptionKeyPair
+                    ?.wrappedPrivateKey
+                    ?.takeIf { it.isNotBlank() }
+                    ?: parsed.privateKey?.takeIf { it.isNotBlank() }
+                    ?: parsed.privateKeyCamel?.takeIf { it.isNotBlank() }
+                    ?: return null
+                keys.toAccountCryptographicState(privateKey = wrappedPrivate)
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: VaultKeyringException) {
+            null
+        }
+    }
+
     fun initialize(
         origin: String,
         accessToken: String,
@@ -305,6 +473,9 @@ class VaultKeyringApiClient(
     }
 
     companion object {
+        private const val ANDROID_DEVICE_TYPE = "0"
+        private const val HTTP_BAD_REQUEST = 400
+        private const val HTTP_UNAUTHORIZED = 401
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
@@ -315,9 +486,11 @@ class VaultKeyringApiClient(
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
 
+        @OptIn(ExperimentalSerializationApi::class)
         fun defaultJson(): Json = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
+            explicitNulls = false
         }
     }
 }
