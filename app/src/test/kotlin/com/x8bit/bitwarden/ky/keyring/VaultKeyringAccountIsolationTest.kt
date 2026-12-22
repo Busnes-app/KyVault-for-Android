@@ -1261,6 +1261,93 @@ class VaultKeyringAccountIsolationTest {
         assertFalse(accountStore.isKeyringAccount(lowerUuid))
     }
 
+    @Test
+    @Suppress("MaxLineLength")
+    fun `legacy uppercase keyring metadata and provenance migrate on upgrade and keep ordinary unlock blocked without cached key`() {
+        val upperUuid = "550E8400-E29B-41D4-A716-446655440077"
+        val lowerUuid = "550e8400-e29b-41d4-a716-446655440077"
+
+        // 1. Seed pre-canonicalization uppercase keyring metadata directly in SharedPreferences
+        // with hasMasterPassword = true and NO biometric cache on disk.
+        val legacyPrefs = ControllableSharedPreferences()
+        legacyPrefs.edit()
+            .putString("vault_kr_${upperUuid}_kind", "keyring/1")
+            .putString("vault_kr_${upperUuid}_issuer", testIssuer)
+            .putString("vault_kr_${upperUuid}_org_id", testOrgId)
+            .putString("vault_kr_${upperUuid}_ky_user_id", testKyUserId)
+            .putInt("vault_kr_${upperUuid}_key_version", 2)
+            .putBoolean("vault_kr_${upperUuid}_has_mp", true)
+            .commit()
+
+        val upgradedStore = VaultKeyringAccountStore(legacyPrefs, "org.kysecurity.vault")
+        val emptyUserKeyStore = VaultUserKeyStore(
+            File(tempDir, "legacy-upgrade-ks").apply { mkdirs() },
+            { true },
+            FakeKeyStoreBackend(),
+        )
+        assertFalse(emptyUserKeyStore.hasCachedRecord())
+        assertTrue(upgradedStore.isKeyringAccount(lowerUuid))
+        assertTrue(upgradedStore.isKeyringAccount(upperUuid))
+        assertTrue(upgradedStore.hasValidKindRecord(lowerUuid))
+        assertEquals(2, upgradedStore.getMetadata(lowerUuid)?.keyVersion)
+        assertEquals(true, upgradedStore.getMetadata(lowerUuid)?.hasMasterPassword)
+        // Legacy uppercase keys were migrated to lowercase keys.
+        assertFalse(legacyPrefs.contains("vault_kr_${upperUuid}_kind"))
+        assertTrue(legacyPrefs.contains("vault_kr_${lowerUuid}_kind"))
+
+        // 2. Even if migration commit fails on startup, fallback lookup still classifies the
+        // legacy uppercase account as keyring (fail closed).
+        val failingPrefs = ControllableSharedPreferences()
+        failingPrefs.edit()
+            .putString("vault_kr_${upperUuid}_kind", "keyring/1")
+            .putString("vault_kr_${upperUuid}_issuer", testIssuer)
+            .putString("vault_kr_${upperUuid}_org_id", testOrgId)
+            .putString("vault_kr_${upperUuid}_ky_user_id", testKyUserId)
+            .putInt("vault_kr_${upperUuid}_key_version", 1)
+            .putBoolean("vault_kr_${upperUuid}_has_mp", true)
+            .commit()
+        failingPrefs.failNextCommit.set(true)
+        val fallbackStore = VaultKeyringAccountStore(failingPrefs, "org.kysecurity.vault")
+        assertTrue(fallbackStore.isKeyringAccount(lowerUuid))
+        assertTrue(fallbackStore.hasValidKindRecord(lowerUuid))
+        assertTrue(
+            VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+                userId = lowerUuid,
+                authDiskSource = null,
+                vaultKeyringAccountStore = fallbackStore,
+                vaultUserKeyStore = emptyUserKeyStore,
+            ),
+        )
+
+        // 3. Legacy uppercase provenance in AuthDiskSourceImpl also resolves under lowercase UUID
+        // without any cached key.
+        val authPrefs = ControllableSharedPreferences()
+        authPrefs.edit()
+            .putBoolean("bwPreferencesStorage:keyringAccountProvenance_$upperUuid", true)
+            .commit()
+        val authDiskSource = com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSourceImpl(
+            encryptedSharedPreferences = ControllableSharedPreferences(),
+            keystoreEncryptedPreferences = ControllableSharedPreferences(),
+            sharedPreferences = authPrefs,
+            json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true },
+            legacySecureStorageMigrator = mockk(relaxed = true),
+            vaultKeyringAccountStore = null,
+        )
+        assertTrue(authDiskSource.hasKeyringAccountProvenance(lowerUuid))
+        assertTrue(authDiskSource.hasKeyringAccountProvenance(upperUuid))
+        assertTrue(
+            VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+                userId = lowerUuid,
+                authDiskSource = authDiskSource,
+                vaultKeyringAccountStore = VaultKeyringAccountStore(
+                    ControllableSharedPreferences(),
+                    "org.kysecurity.vault",
+                ),
+                vaultUserKeyStore = emptyUserKeyStore,
+            ),
+        )
+    }
+
     private inner class KeyringTestServer(
         private val orgId: String,
         private val kyUserId: String,

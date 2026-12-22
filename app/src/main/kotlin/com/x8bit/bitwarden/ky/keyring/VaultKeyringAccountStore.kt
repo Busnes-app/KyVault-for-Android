@@ -97,6 +97,7 @@ class VaultKeyringAccountStore(
 
     init {
         loadPendingWipeMarkersLocked()
+        migrateLegacyMixedCaseKeysLocked()
     }
 
     /**
@@ -246,16 +247,17 @@ class VaultKeyringAccountStore(
                     VaultKeyringErrorCode.INVALID_TRANSCRIPT,
                     "Cannot update keyVersion without a valid keyring account record.",
                 )
-            val currentVersion = prefs.getInt(key(existingKind.vaultUserUuid, FIELD_KEY_VERSION), 0)
+            val storageId = resolveStoredIdLocked(canonicalId)
+            val currentVersion = prefs.getInt(key(storageId, FIELD_KEY_VERSION), 0)
             if (newKeyVersion < currentVersion) {
                 throw VaultKeyringException(
                     VaultKeyringErrorCode.DOWNGRADE_REFUSED,
                     "Refusing keyring keyVersion downgrade from $currentVersion to $newKeyVersion.",
                 )
             }
-            if (newKeyVersion == currentVersion) return
+            if (newKeyVersion == currentVersion && storageId == canonicalId) return
             val committed = prefs.edit()
-                .putInt(key(canonicalId, FIELD_KEY_VERSION), newKeyVersion)
+                .putInt(key(storageId, FIELD_KEY_VERSION), newKeyVersion)
                 .commit()
             if (!committed) {
                 throw VaultKeyringException(
@@ -535,7 +537,8 @@ class VaultKeyringAccountStore(
                 "Existing keyring account identity does not match.",
             )
         }
-        val existingVersion = prefs.getInt(key(userId, FIELD_KEY_VERSION), 0)
+        val storageId = resolveStoredIdLocked(userId)
+        val existingVersion = prefs.getInt(key(storageId, FIELD_KEY_VERSION), 0)
         if (metadata.keyVersion < existingVersion) {
             val message = "Refusing keyring keyVersion downgrade from " +
                 "$existingVersion to ${metadata.keyVersion}."
@@ -544,11 +547,14 @@ class VaultKeyringAccountStore(
                 message,
             )
         }
-        val existingHasMp = prefs.getBoolean(key(userId, FIELD_HAS_MP), false)
-        if (metadata.keyVersion > existingVersion || metadata.hasMasterPassword != existingHasMp) {
+        val existingHasMp = prefs.getBoolean(key(storageId, FIELD_HAS_MP), false)
+        if (metadata.keyVersion > existingVersion ||
+            metadata.hasMasterPassword != existingHasMp ||
+            storageId != userId
+        ) {
             val committed = prefs.edit()
-                .putInt(key(userId, FIELD_KEY_VERSION), metadata.keyVersion)
-                .putBoolean(key(userId, FIELD_HAS_MP), metadata.hasMasterPassword)
+                .putInt(key(storageId, FIELD_KEY_VERSION), metadata.keyVersion)
+                .putBoolean(key(storageId, FIELD_HAS_MP), metadata.hasMasterPassword)
                 .commit()
             if (!committed) {
                 throw VaultKeyringException(
@@ -560,16 +566,18 @@ class VaultKeyringAccountStore(
     }
 
     private fun getAccountKindLocked(vaultUserUuid: String): KeyringAccountIdentity? = runCatching {
-        val kindMarker = prefs.getString(key(vaultUserUuid, FIELD_KIND), null)
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        val storageId = resolveStoredIdLocked(canonicalId)
+        val kindMarker = prefs.getString(key(storageId, FIELD_KIND), null)
         if (kindMarker != KIND_KEYRING_V1) return@runCatching null
-        val issuer = prefs.getString(key(vaultUserUuid, FIELD_ISSUER), null)
+        val issuer = prefs.getString(key(storageId, FIELD_ISSUER), null)
             ?.takeIf { it.isNotBlank() } ?: return@runCatching null
-        val orgId = prefs.getString(key(vaultUserUuid, FIELD_ORG_ID), null)
+        val orgId = prefs.getString(key(storageId, FIELD_ORG_ID), null)
             ?.takeIf { it.isNotBlank() } ?: return@runCatching null
-        val kyUserId = prefs.getString(key(vaultUserUuid, FIELD_KY_USER_ID), null)
+        val kyUserId = prefs.getString(key(storageId, FIELD_KY_USER_ID), null)
             ?.takeIf { it.isNotBlank() } ?: return@runCatching null
         KeyringAccountIdentity(
-            vaultUserUuid = vaultUserUuid,
+            vaultUserUuid = canonicalId,
             issuer = issuer,
             orgId = orgId,
             kyUserId = kyUserId,
@@ -577,8 +585,10 @@ class VaultKeyringAccountStore(
     }.getOrNull()
 
     private fun getMetadataLocked(vaultUserUuid: String): KeyringAccountMetadata? = runCatching {
-        val identity = getAccountKindLocked(vaultUserUuid) ?: return@runCatching null
-        val keyVersion = prefs.getInt(key(vaultUserUuid, FIELD_KEY_VERSION), 0)
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        val storageId = resolveStoredIdLocked(canonicalId)
+        val identity = getAccountKindLocked(canonicalId) ?: return@runCatching null
+        val keyVersion = prefs.getInt(key(storageId, FIELD_KEY_VERSION), 0)
         if (keyVersion < 1) return@runCatching null
         KeyringAccountMetadata(
             vaultUserUuid = identity.vaultUserUuid,
@@ -586,12 +596,16 @@ class VaultKeyringAccountStore(
             orgId = identity.orgId,
             kyUserId = identity.kyUserId,
             keyVersion = keyVersion,
-            hasMasterPassword = prefs.getBoolean(key(vaultUserUuid, FIELD_HAS_MP), false),
+            hasMasterPassword = prefs.getBoolean(key(storageId, FIELD_HAS_MP), false),
         )
     }.getOrNull()
 
     private fun hasAnyKeyForUserLocked(vaultUserUuid: String): Boolean = runCatching {
-        ALL_FIELDS.any { field -> prefs.contains(key(vaultUserUuid, field)) }
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        if (ALL_FIELDS.any { field -> prefs.contains(key(canonicalId, field)) }) {
+            return@runCatching true
+        }
+        findLegacyStoredIdsLocked(canonicalId).isNotEmpty()
     }.getOrDefault(false)
 
     private fun isKeyringRecordCorruptedLocked(vaultUserUuid: String): Boolean {
@@ -693,19 +707,75 @@ class VaultKeyringAccountStore(
         String(Base64.getUrlDecoder().decode(encoded), StandardCharsets.UTF_8)
     }.getOrNull()
 
-    private fun listStoredAccountIdsLocked(): Set<String> = prefs.all.keys
-        .asSequence()
-        .filter { it.startsWith(KEY_PREFIX) }
-        .map { it.removePrefix(KEY_PREFIX) }
-        .mapNotNull { remainder ->
-            val matchedField = ALL_FIELDS.firstOrNull { remainder.endsWith("_$it") }
-            matchedField?.let { remainder.removeSuffix("_$it") }?.takeIf { it.isNotBlank() }
+    private fun listStoredAccountIdsLocked(): Set<String> = runCatching {
+        prefs.all.keys
+            .asSequence()
+            .filter { it.startsWith(KEY_PREFIX) }
+            .map { it.removePrefix(KEY_PREFIX) }
+            .mapNotNull { remainder ->
+                val matchedField = ALL_FIELDS.firstOrNull { remainder.endsWith("_$it") }
+                matchedField?.let { remainder.removeSuffix("_$it") }?.takeIf { it.isNotBlank() }
+            }
+            .toSet()
+    }.getOrDefault(emptySet())
+
+    private fun findLegacyStoredIdsLocked(canonicalId: String): List<String> =
+        listStoredAccountIdsLocked()
+            .filter { storedId ->
+                storedId != canonicalId &&
+                    VaultKeyringUuid.equalsCanonical(storedId, canonicalId)
+            }
+
+    private fun resolveStoredIdLocked(canonicalId: String): String {
+        if (ALL_FIELDS.any { field -> prefs.contains(key(canonicalId, field)) }) {
+            return canonicalId
         }
-        .toSet()
+        return findLegacyStoredIdsLocked(canonicalId).firstOrNull() ?: canonicalId
+    }
+
+    private fun migrateLegacyMixedCaseKeysLocked() {
+        runCatching {
+            val allEntries = prefs.all
+            val legacyEntries = allEntries.entries.mapNotNull { (prefKey, value) ->
+                if (!prefKey.startsWith(KEY_PREFIX)) return@mapNotNull null
+                val remainder = prefKey.removePrefix(KEY_PREFIX)
+                val matchedField = ALL_FIELDS.firstOrNull { remainder.endsWith("_$it") }
+                    ?: return@mapNotNull null
+                val rawUserId = remainder.removeSuffix("_$matchedField")
+                if (rawUserId.isBlank()) return@mapNotNull null
+                val canonicalId = VaultKeyringUuid.canonicalize(rawUserId)
+                if (rawUserId == canonicalId) return@mapNotNull null
+                Triple(prefKey, key(canonicalId, matchedField), value)
+            }
+            if (legacyEntries.isEmpty()) return
+            val editor = prefs.edit()
+            for ((legacyKey, canonicalKey, value) in legacyEntries) {
+                if (!allEntries.containsKey(canonicalKey)) {
+                    when (value) {
+                        is String -> editor.putString(canonicalKey, value)
+                        is Int -> editor.putInt(canonicalKey, value)
+                        is Boolean -> editor.putBoolean(canonicalKey, value)
+                        is Long -> editor.putLong(canonicalKey, value)
+                        is Float -> editor.putFloat(canonicalKey, value)
+                    }
+                }
+                editor.remove(legacyKey)
+            }
+            editor.commit()
+        }
+    }
 
     private fun removeAllKeysForUser(editor: SharedPreferences.Editor, vaultUserUuid: String) {
-        for (field in ALL_FIELDS) {
-            editor.remove(key(vaultUserUuid, field))
+        val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
+        val idsToRemove = buildSet {
+            add(canonicalId)
+            add(vaultUserUuid)
+            addAll(findLegacyStoredIdsLocked(canonicalId))
+        }
+        for (id in idsToRemove) {
+            for (field in ALL_FIELDS) {
+                editor.remove(key(id, field))
+            }
         }
     }
 

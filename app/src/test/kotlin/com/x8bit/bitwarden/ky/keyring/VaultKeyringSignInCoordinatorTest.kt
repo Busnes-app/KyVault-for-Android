@@ -325,7 +325,7 @@ class VaultKeyringSignInCoordinatorTest {
                 h.coordinator.stateFlow.value,
             )
             assertFalse(h.userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
-            coVerify(exactly = 1) { h.vaultRepository.unlockVaultWithKeyringKey(any()) }
+            coVerify(exactly = 1) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
             verify(exactly = 0) { h.vaultRepository.lockVault(any(), any()) }
         }
 
@@ -444,7 +444,7 @@ class VaultKeyringSignInCoordinatorTest {
             assertFalse(h.accountStore.isKeyringAccount(testUserUuid))
             assertFalse(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
             assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
-            coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any()) }
+            coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
         }
 
     @Test
@@ -533,7 +533,7 @@ class VaultKeyringSignInCoordinatorTest {
             assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
             assertFalse(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
             assertNull(h.unlockedKeyBytes)
-            coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any()) }
+            coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
         }
 
     @Test
@@ -544,7 +544,7 @@ class VaultKeyringSignInCoordinatorTest {
             val h = createHarness()
             val enteredUnlock = kotlinx.coroutines.CompletableDeferred<Unit>()
             val holdUnlock = kotlinx.coroutines.CompletableDeferred<Unit>()
-            coEvery { h.vaultRepository.unlockVaultWithKeyringKey(any()) } coAnswers {
+            coEvery { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) } coAnswers {
                 enteredUnlock.complete(Unit)
                 holdUnlock.await()
                 VaultUnlockResult.Success
@@ -583,6 +583,53 @@ class VaultKeyringSignInCoordinatorTest {
             releaseStart.countDown()
             startJob.join()
             assertTrue(startJob.isCancelled)
+            assertEquals(
+                VaultKeyringSignInCoordinator.SignInState.Idle,
+                h.coordinator.stateFlow.value,
+            )
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `cancelSignIn during SDK initialization invalidates isStillCurrent and emits no Unlocked event`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { 0x66 }
+            val h = createHarness()
+            val enteredInit = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val finishInit = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var capturedIsStillCurrent: (() -> Boolean)? = null
+            val emittedUnlockedEvents = mutableListOf<VaultStateEvent.Unlocked>()
+            coEvery { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) } coAnswers {
+                val verified = firstArg<KeyringVerifiedUserKey>()
+                capturedIsStillCurrent = secondArg()
+                assertTrue(capturedIsStillCurrent!!.invoke())
+                enteredInit.complete(Unit)
+                finishInit.await()
+                if (!capturedIsStillCurrent!!.invoke()) {
+                    VaultUnlockResult.InvalidStateError(
+                        IllegalStateException("Stale sign-in unlock"),
+                    )
+                } else {
+                    emittedUnlockedEvents.add(VaultStateEvent.Unlocked(verified.vaultUserUuid))
+                    VaultUnlockResult.Success
+                }
+            }
+
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+            assertTrue(
+                h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                    .await(),
+            )
+            withTimeout(5_000L) { enteredInit.await() }
+
+            // Cancel sign-in while SDK initialization is running -> isStillCurrent must flip false
+            // immediately and no Unlocked event may be emitted when SDK init completes.
+            h.coordinator.cancelSignIn()
+            assertFalse(capturedIsStillCurrent!!.invoke())
+
+            finishInit.complete(Unit)
+            h.coordinator.awaitActiveExchangeForTest()
+            assertTrue(emittedUnlockedEvents.isEmpty())
             assertEquals(
                 VaultKeyringSignInCoordinator.SignInState.Idle,
                 h.coordinator.stateFlow.value,
@@ -637,7 +684,7 @@ class VaultKeyringSignInCoordinatorTest {
         lateinit var harness: Harness
         val vaultRepository = mockk<VaultRepository>(relaxed = true) {
             every { vaultStateEventFlow } returns vaultEvents
-            coEvery { unlockVaultWithKeyringKey(any()) } coAnswers {
+            coEvery { unlockVaultWithKeyringKey(any(), any()) } coAnswers {
                 val key = firstArg<KeyringVerifiedUserKey>()
                 harness.unlockedKeyBytes = key.copyRawKeyBytes()
                 VaultUnlockResult.Success

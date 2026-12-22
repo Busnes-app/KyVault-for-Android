@@ -2963,6 +2963,62 @@ class VaultLockManagerTest {
                 localKeyRotationManager.rotateAuthenticatorSyncKey(any())
             }
         }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `upgraded legacy uppercase keyring account without cached key blocks ordinary master password unlock`() =
+        runTest {
+            val upperUuid = USER_ID.uppercase()
+            val lowerUuid = USER_ID.lowercase()
+            val legacyPrefs = FakeSharedPreferences().apply {
+                edit()
+                    .putString("vault_kr_${upperUuid}_kind", "keyring/1")
+                    .putString("vault_kr_${upperUuid}_issuer", "https://id.krotri.app")
+                    .putString("vault_kr_${upperUuid}_org_id", "org-1")
+                    .putString("vault_kr_${upperUuid}_ky_user_id", "ky-1")
+                    .putInt("vault_kr_${upperUuid}_key_version", 1)
+                    .putBoolean("vault_kr_${upperUuid}_has_mp", true)
+                    .commit()
+            }
+            val upgradedStore = VaultKeyringAccountStore(legacyPrefs, "org.kysecurity.vault")
+            val emptyUserKeyStore = VaultUserKeyStore(tempDir, { true }, mockk(relaxed = true))
+            val localVaultSdkSource: VaultSdkSource = mockk(relaxed = true)
+            val guardedManager = VaultLockManagerImpl(
+                context = context,
+                clock = FIXED_CLOCK,
+                realtimeManager = realtimeManager,
+                authDiskSource = fakeAuthDiskSource,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = localVaultSdkSource,
+                settingsRepository = settingsRepository,
+                appStateManager = FakeAppStateManager(),
+                userLogoutManager = userLogoutManager,
+                trustedDeviceManager = mockk(relaxed = true),
+                dispatcherManager = fakeDispatcherManager,
+                kdfManager = kdfManager,
+                pinProtectedUserKeyManager = pinProtectedUserKeyManager,
+                passwordPolicyManager = passwordPolicyManager,
+                keyRotationManager = mockk(relaxed = true),
+                vaultKeyringAccountStore = upgradedStore,
+                vaultUserKeyStore = emptyUserKeyStore,
+            )
+
+            val result = guardedManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = lowerUuid,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.MasterPasswordUnlock(
+                    password = "master-password",
+                    masterPasswordUnlock = MOCK_MASTER_PASSWORD_UNLOCK_DATA,
+                ),
+                organizationKeys = null,
+            )
+
+            assertTrue(result is VaultUnlockResult.InvalidStateError)
+            assertFalse(guardedManager.isVaultUnlocked(lowerUuid))
+            coVerify(exactly = 0) { localVaultSdkSource.initializeCrypto(any(), any()) }
+        }
 }
 
 private val FIXED_CLOCK: Clock = Clock.fixed(

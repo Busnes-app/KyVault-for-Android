@@ -121,6 +121,8 @@ class VaultKeyringSignInCoordinator(
     private val scope = CoroutineScope(SupervisorJob() + dispatcherManager.io)
     private val stateLock = Any()
     private val sessionCounter = AtomicLong(0L)
+    private val exchangeGeneration = AtomicLong(0L)
+    private var activeExchangeUserId: String? = null
     private var pendingBiometricSave: PendingBiometricSave? = null
     private var activeExchangeJob: Job? = null
     private var lastExchangeJob: Job? = null
@@ -155,6 +157,7 @@ class VaultKeyringSignInCoordinator(
             .vaultStateEventFlow
             .onEach { vaultEvent ->
                 if (vaultEvent is VaultStateEvent.Locked) {
+                    invalidateExchangeGenerationIfUserMatches(vaultEvent.userId)
                     clearPendingBiometricSaveIfUserMatches(vaultEvent.userId)
                 }
             }
@@ -188,6 +191,7 @@ class VaultKeyringSignInCoordinator(
         fresh: Boolean = false,
         allowLoopbackHttp: Boolean = false,
     ): StartSignInResult {
+        exchangeGeneration.incrementAndGet()
         clearPendingBiometricSaveLocked(cancelStore = true)
         _stateFlow.value = SignInState.InProgress
         return withContext(dispatcherManager.io) {
@@ -246,7 +250,9 @@ class VaultKeyringSignInCoordinator(
      * cache save, wiping all held sensitive key material immediately.
      */
     fun cancelSignIn() {
+        exchangeGeneration.incrementAndGet()
         synchronized(stateLock) {
+            activeExchangeUserId = null
             activeExchangeJob?.cancel()
             activeExchangeJob = null
         }
@@ -313,9 +319,11 @@ class VaultKeyringSignInCoordinator(
         event: VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange,
     ) {
         synchronized(stateLock) {
+            val generation = exchangeGeneration.incrementAndGet()
+            activeExchangeUserId = null
             activeExchangeJob?.cancel()
             val job = scope.launch {
-                completeFromReadyEvent(event)
+                completeFromReadyEvent(event = event, generation = generation)
             }
             activeExchangeJob = job
             lastExchangeJob = job
@@ -325,6 +333,7 @@ class VaultKeyringSignInCoordinator(
     @Suppress("LongMethod", "ReturnCount", "TooGenericExceptionCaught")
     private suspend fun completeFromReadyEvent(
         event: VaultKeyringFlowManager.FlowEvent.ReadyForTokenExchange,
+        generation: Long,
     ) {
         clearPendingBiometricSaveLocked(cancelStore = true)
         _stateFlow.value = SignInState.InProgress
@@ -386,6 +395,7 @@ class VaultKeyringSignInCoordinator(
                         outcome = outcome,
                         accessToken = tokenResp.accessToken,
                         firstOpenEncryptedPrivateKey = firstOpenEncryptedPrivateKey,
+                        generation = generation,
                     )
                 }
             }
@@ -411,11 +421,15 @@ class VaultKeyringSignInCoordinator(
         outcome: VaultKeyringFlowManager.UnlockWithKeyringOutcome.Unlocked,
         accessToken: String,
         firstOpenEncryptedPrivateKey: String?,
+        generation: Long,
     ) {
         val verifiedKey = outcome.verifiedKey
         var transferredToBiometricOffer = false
         try {
             val userId = outcome.metadata.vaultUserUuid
+            synchronized(stateLock) {
+                activeExchangeUserId = userId
+            }
             if (outcome.wasFirstOpenInitialized && !firstOpenEncryptedPrivateKey.isNullOrBlank()) {
                 authDiskSource.storeAccountCryptographicState(
                     userId = userId,
@@ -438,13 +452,27 @@ class VaultKeyringSignInCoordinator(
             }
 
             currentCoroutineContext().ensureActive()
-            val unlockResult = vaultRepository.unlockVaultWithKeyringKey(verifiedKey = verifiedKey)
+            val unlockJob = currentCoroutineContext()[Job]
+            val unlockResult = vaultRepository.unlockVaultWithKeyringKey(
+                verifiedKey = verifiedKey,
+                isStillCurrent = {
+                    unlockJob?.isActive != false &&
+                        exchangeGeneration.get() == generation &&
+                        accountStore.hasValidKindRecord(userId) &&
+                        VaultKeyringUuid.equalsCanonical(
+                            authDiskSource.userState?.activeUserId,
+                            userId,
+                        )
+                },
+            )
             currentCoroutineContext().ensureActive()
             if (unlockResult !is VaultUnlockResult.Success) {
-                _stateFlow.value = SignInState.Error(
-                    code = VaultKeyringErrorCode.DECRYPT_FAILED,
-                    message = "Could not initialize vault encryption keys.",
-                )
+                if (exchangeGeneration.get() == generation) {
+                    _stateFlow.value = SignInState.Error(
+                        code = VaultKeyringErrorCode.DECRYPT_FAILED,
+                        message = "Could not initialize vault encryption keys.",
+                    )
+                }
                 return
             }
 
@@ -491,8 +519,25 @@ class VaultKeyringSignInCoordinator(
                 _stateFlow.value = SignInState.Idle
             }
         } finally {
+            synchronized(stateLock) {
+                if (VaultKeyringUuid.equalsCanonical(
+                        activeExchangeUserId,
+                        outcome.metadata.vaultUserUuid,
+                    )
+                ) {
+                    activeExchangeUserId = null
+                }
+            }
             if (!transferredToBiometricOffer) {
                 verifiedKey.wipe()
+            }
+        }
+    }
+
+    private fun invalidateExchangeGenerationIfUserMatches(userId: String) {
+        synchronized(stateLock) {
+            if (VaultKeyringUuid.equalsCanonical(activeExchangeUserId, userId)) {
+                exchangeGeneration.incrementAndGet()
             }
         }
     }
