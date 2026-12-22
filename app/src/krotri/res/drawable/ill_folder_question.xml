@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: empty folder -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,18 A82,82 0 1,1 99.99,18 Z" />
+
+    <!-- Folder silhouette -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M34,54 H80 L94,68 H166 A10,10 0 0,1 176,78 V146 A10,10 0 0,1 166,156 H34 A10,10 0 0,1 24,146 V64 A10,10 0 0,1 34,54 Z" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,82 H166 A10,10 0 0,1 176,92 V146 A10,10 0 0,1 166,156 H34 A10,10 0 0,1 24,146 V92 A10,10 0 0,1 34,82 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M34,54 H80 L94,68 H166 A10,10 0 0,1 176,78 V146 A10,10 0 0,1 166,156 H34 A10,10 0 0,1 24,146 V64 A10,10 0 0,1 34,54 Z M24,82 H176"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Centered question emblem -->
+    <path
+        android:name="strokeLine"
+        android:pathData="M91,109 C91,103 95,100 100,100 C105,100 109,103 109,108 C109,113 100,115 100,122"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6" />
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M100,130 A2.6,2.6 0 1,1 100,135.2 A2.6,2.6 0 1,1 100,130 Z" />
+</vector>

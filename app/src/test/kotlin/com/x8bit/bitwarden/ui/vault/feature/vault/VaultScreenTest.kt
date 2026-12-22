@@ -78,6 +78,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 @Suppress("LargeClass")
 class VaultScreenTest : BitwardenComposeTest() {
@@ -739,9 +740,14 @@ class VaultScreenTest : BitwardenComposeTest() {
     @Suppress("MaxLineLength")
     @Test
     fun `vault load cipher decryption error dialog should be shown or hidden according to the state`() {
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault"
+        } else {
+            "Bitwarden"
+        }
         val errorTitle = "Decryption error"
-        val errorMessage =
-            "Bitwarden could not decrypt 1 vault item. Copy and share this error report with customer success to avoid additional data loss."
+        val errorMessage = "$brandName could not decrypt 1 vault item. Copy and share this " +
+            "error report with customer success to avoid additional data loss."
         composeTestRule.assertNoDialogExists()
         composeTestRule
             .onNodeWithText(errorTitle)
@@ -772,9 +778,14 @@ class VaultScreenTest : BitwardenComposeTest() {
     @Suppress("MaxLineLength")
     @Test
     fun `vault load cipher decryption error dialog should show plural when error is more than one`() {
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault"
+        } else {
+            "Bitwarden"
+        }
         val errorTitle = "Decryption error"
-        val errorMessage =
-            "Bitwarden could not decrypt 3 vault items. Copy and share this error report with customer success to avoid additional data loss."
+        val errorMessage = "$brandName could not decrypt 3 vault items. Copy and share this " +
+            "error report with customer success to avoid additional data loss."
         composeTestRule.assertNoDialogExists()
         composeTestRule
             .onNodeWithText(errorTitle)

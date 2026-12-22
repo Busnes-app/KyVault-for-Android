@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Krotri Vault</string>
+    <string name="bitwarden" translatable="false">Krotri Vault</string>
+    <string name="bitwarden_authenticator" translatable="false">Authenticator</string>
+    <string name="bitwarden_authentication_enabled" translatable="false">Krotri Vault authentication enabled</string>
+    <string name="authenticator_bridge_permission_label" translatable="false">Krotri Vault Bridge</string>
 </resources>

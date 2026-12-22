@@ -5,6 +5,7 @@ import com.x8bit.bitwarden.data.autofill.manager.AutofillEnabledManager
 import com.x8bit.bitwarden.data.autofill.manager.browser.BrowserThirdPartyAutofillEnabledManager
 import com.x8bit.bitwarden.data.platform.manager.LogsManager
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.feature.settings.autofill.browser.util.toBrowserAutoFillSettingsOptions
 
 /**
@@ -19,7 +20,7 @@ internal class SettingsLogManagerImpl(
 ) : SettingsLogManager {
     override val data: String
         get() = StringBuilder()
-            .appendLine("=== Bitwarden Settings ===")
+            .appendLine(KyBrandConfig.settingsLogHeader())
             .appendLine("Account Security:")
             .appendLine("  $biometricsString")
             .appendLine("  $pinString")

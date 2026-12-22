@@ -39,6 +39,7 @@ import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 import java.time.Clock
 import javax.inject.Inject
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 private const val KEY_STATE = "state"
 
@@ -350,7 +351,7 @@ class ExportVaultViewModel @Inject constructor(
                     clock = clock,
                 )
                 val extension = state.exportFormat.fileExtension
-                val fileName = "bitwarden_export_$date.$extension"
+                val fileName = "${KyBrandConfig.exportFilePrefix()}_$date.$extension"
 
                 mutableStateFlow.update {
                     it.copy(

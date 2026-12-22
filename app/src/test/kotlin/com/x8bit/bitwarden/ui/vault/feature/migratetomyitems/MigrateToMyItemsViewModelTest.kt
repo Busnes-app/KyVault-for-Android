@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.net.SocketTimeoutException
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class MigrateToMyItemsViewModelTest : BaseViewModelTest() {
 
@@ -251,7 +252,9 @@ class MigrateToMyItemsViewModelTest : BaseViewModelTest() {
         viewModel.eventFlow.test {
             viewModel.trySendAction(MigrateToMyItemsAction.HelpLinkClicked)
             assertEquals(
-                MigrateToMyItemsEvent.LaunchUri("https://bitwarden.com/help/transfer-ownership/"),
+                MigrateToMyItemsEvent.LaunchUri(
+                    KyBrandConfig.helpUrl("https://bitwarden.com/help/transfer-ownership/"),
+                ),
                 awaitItem(),
             )
         }

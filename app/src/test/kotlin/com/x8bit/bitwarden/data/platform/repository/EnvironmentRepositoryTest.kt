@@ -10,6 +10,7 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -48,7 +49,7 @@ class EnvironmentRepositoryTest {
     @Test
     fun `after initialize changes to the active user should update the environment if necessary`() {
         assertEquals(
-            Environment.Prod.Us,
+            KyBrandConfig.defaultEnvironment(),
             repository.environment,
         )
         assertEquals(
@@ -98,7 +99,7 @@ class EnvironmentRepositoryTest {
         // The repository exposes a non-null default value when the disk source is empty
         assertNull(fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
         assertEquals(
-            Environment.Prod.Us,
+            KyBrandConfig.defaultEnvironment(),
             repository.environment,
         )
 
@@ -112,7 +113,7 @@ class EnvironmentRepositoryTest {
         // Updating the disk source updates the repository
         fakeEnvironmentDiskSource.preAuthEnvironmentUrlData = null
         assertEquals(
-            Environment.Prod.Us,
+            KyBrandConfig.defaultEnvironment(),
             repository.environment,
         )
         fakeEnvironmentDiskSource.preAuthEnvironmentUrlData = environmentUrlDataJson
@@ -134,11 +135,11 @@ class EnvironmentRepositoryTest {
         repository.environmentStateFlow.test {
             // The initial values of the Flow and the property are in sync
             assertEquals(
-                Environment.Prod.Us,
+                KyBrandConfig.defaultEnvironment(),
                 repository.environment,
             )
             assertEquals(
-                Environment.Prod.Us,
+                KyBrandConfig.defaultEnvironment(),
                 awaitItem(),
             )
 
@@ -198,6 +199,61 @@ class EnvironmentRepositoryTest {
                     userEmail = EMAIL,
                 ),
         )
+    }
+
+    @Test
+    fun `switching to a stored account with null environmentUrlData preserves legacy US server`() {
+        repository.initialize()
+        val krotriEnv = EnvironmentUrlDataJson(base = "https://vault.krotri.app")
+        fakeAuthDiskSource.userState = UserStateJson(
+            activeUserId = "krotriUser",
+            accounts = mapOf(
+                "krotriUser" to AccountJson(
+                    profile = mockk(),
+                    tokens = mockk(),
+                    settings = AccountJson.Settings(environmentUrlData = krotriEnv),
+                ),
+                "legacyUser" to AccountJson(
+                    profile = mockk(),
+                    tokens = mockk(),
+                    settings = AccountJson.Settings(environmentUrlData = null),
+                ),
+            ),
+        )
+        assertEquals(krotriEnv, fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+
+        fakeAuthDiskSource.userState =
+            fakeAuthDiskSource.userState!!.copy(activeUserId = "legacyUser")
+        assertEquals(Environment.Prod.Us, repository.environment)
+        assertEquals(
+            EnvironmentUrlDataJson.DEFAULT_US,
+            fakeEnvironmentDiskSource.preAuthEnvironmentUrlData,
+        )
+
+        // Logging out the last account resets the legacy US fallback in Krotri flavor without
+        // altering upstream behavior in Ky flavor.
+        fakeAuthDiskSource.userState = null
+        if (KyBrandConfig.isKrotriBrand) {
+            assertNull(fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+        } else {
+            assertEquals(
+                EnvironmentUrlDataJson.DEFAULT_US,
+                fakeEnvironmentDiskSource.preAuthEnvironmentUrlData,
+            )
+        }
+        assertEquals(KyBrandConfig.defaultEnvironment(), repository.environment)
+    }
+
+    @Test
+    fun `logging out a custom self-hosted account preserves the custom server URL`() {
+        repository.initialize()
+        val customEnv = EnvironmentUrlDataJson(base = "https://vault.example.com")
+        fakeAuthDiskSource.userState = getMockUserState(environmentForActiveUser = customEnv)
+        assertEquals(customEnv, fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+
+        fakeAuthDiskSource.userState = null
+        assertEquals(customEnv, fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+        assertEquals(Environment.SelfHosted(customEnv), repository.environment)
     }
 
     private fun getMockUserState(

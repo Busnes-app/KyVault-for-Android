@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: completion / celebration crest -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M50,8 A42,42 0 1,1 49.99,8 Z" />
+
+    <!-- Outer geometric laurel ring -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M50,22 A28,28 0 1,1 49.99,22 Z" />
+
+    <!-- Central Krotri rounded badge with checkmark -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M38,32 H62 A8,8 0 0,1 70,40 V60 A8,8 0 0,1 62,68 H38 A8,8 0 0,1 30,60 V40 A8,8 0 0,1 38,32 Z" />
+    <path
+        android:name="strokeOnAccent"
+        android:pathData="M41,50 L47.5,56.5 L60,43.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.6" />
+
+    <!-- Minimal geometric sparkle accents -->
+    <path
+        android:name="strokeLine"
+        android:pathData="M22,26 H28 M25,23 V29 M74,24 H80 M77,21 V27 M76,72 H82 M79,69 V75 M18,68 H24 M21,65 V71"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.4" />
+</vector>

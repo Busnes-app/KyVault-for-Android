@@ -21,15 +21,33 @@ import com.bitwarden.ui.platform.feature.settings.appearance.model.AppTheme
 import com.bitwarden.ui.platform.theme.color.BitwardenColorScheme
 import com.bitwarden.ui.platform.theme.color.darkBitwardenColorScheme
 import com.bitwarden.ui.platform.theme.color.dynamicBitwardenColorScheme
+import com.bitwarden.ui.platform.theme.color.krotriDarkColorScheme
+import com.bitwarden.ui.platform.theme.color.krotriLightColorScheme
 import com.bitwarden.ui.platform.theme.color.lightBitwardenColorScheme
+import com.bitwarden.ui.platform.theme.color.toKrotriMaterialColorScheme
 import com.bitwarden.ui.platform.theme.color.toMaterialColorScheme
 import com.bitwarden.ui.platform.theme.ripple.toRippleConfig
 import com.bitwarden.ui.platform.theme.shape.BitwardenShapes
 import com.bitwarden.ui.platform.theme.shape.bitwardenShapes
+import com.bitwarden.ui.platform.theme.shape.krotriShapes
 import com.bitwarden.ui.platform.theme.type.BitwardenTypography
 import com.bitwarden.ui.platform.theme.type.bitwardenTypography
+import com.bitwarden.ui.platform.theme.type.krotriTypography
 import com.bitwarden.ui.platform.theme.type.toMaterialTypography
 import com.bitwarden.ui.platform.util.isDarkMode
+
+/**
+ * Selects the visual brand theme applied by [BitwardenTheme].
+ */
+enum class BrandTheme {
+    /** Default Ky/upstream visual theme. */
+    DEFAULT,
+
+    /**
+     * Hosted Krotri Heather visual theme (colors, Space Grotesk/IBM Plex Mono, 8dp/10dp shapes).
+     */
+    KROTRI,
+}
 
 /**
  * Static wrapper to make accessing the theme components easier.
@@ -68,10 +86,12 @@ fun BitwardenTheme(
     context: Context = LocalContext.current,
     theme: AppTheme = AppTheme.DEFAULT,
     dynamicColor: Boolean = false,
+    brand: BrandTheme = LocalBitwardenBrand.current,
     content: @Composable () -> Unit,
 ) {
     val isDarkTheme = theme.isDarkMode(isSystemDarkMode = isSystemInDarkTheme())
     val isDynamicEnabled = dynamicColor && isBuildVersionAtLeast(version = Build.VERSION_CODES.S)
+    val isKrotri = brand == BrandTheme.KROTRI
     // Get the material color schemes from the OS.
     val darkMaterialColorScheme = if (isDynamicEnabled) {
         dynamicDarkColorScheme(context = context)
@@ -95,26 +115,40 @@ fun BitwardenTheme(
     )
     val bitwardenColorScheme = when {
         isDynamicEnabled -> if (isDarkTheme) darkDynamicColorScheme else lightDynamicColorScheme
+        isKrotri && isDarkTheme -> krotriDarkColorScheme
+        isKrotri -> krotriLightColorScheme
         isDarkTheme -> darkBitwardenColorScheme
         else -> lightBitwardenColorScheme
     }
+    val activeShapes = if (isKrotri) krotriShapes else bitwardenShapes
+    val activeTypography = if (isKrotri) krotriTypography else bitwardenTypography
+    val resolvedMaterialColorScheme = if (isKrotri && !isDynamicEnabled) {
+        bitwardenColorScheme.toKrotriMaterialColorScheme(defaultColorScheme = materialColorScheme)
+    } else {
+        bitwardenColorScheme.toMaterialColorScheme(defaultColorScheme = materialColorScheme)
+    }
     // Provide the selected color scheme as well as the dynamic ones for override support.
     CompositionLocalProvider(
+        LocalBitwardenBrand provides brand,
         LocalBitwardenColorScheme provides bitwardenColorScheme,
         LocalBitwardenDynamicLightColorScheme provides lightDynamicColorScheme,
         LocalBitwardenDynamicDarkColorScheme provides darkDynamicColorScheme,
-        LocalBitwardenShapes provides bitwardenShapes,
-        LocalBitwardenTypography provides bitwardenTypography,
+        LocalBitwardenShapes provides activeShapes,
+        LocalBitwardenTypography provides activeTypography,
         LocalRippleConfiguration provides bitwardenColorScheme.toRippleConfig(),
     ) {
         MaterialTheme(
-            colorScheme = bitwardenColorScheme.toMaterialColorScheme(
-                defaultColorScheme = materialColorScheme,
-            ),
-            typography = bitwardenTypography.toMaterialTypography(),
+            colorScheme = resolvedMaterialColorScheme,
+            typography = activeTypography.toMaterialTypography(),
         ) { IncognitoInput(content = content) }
     }
 }
+
+/**
+ * Provides the active [BrandTheme] so nested [BitwardenTheme] blocks preserve brand styling.
+ */
+val LocalBitwardenBrand: ProvidableCompositionLocal<BrandTheme> =
+    compositionLocalOf { BrandTheme.DEFAULT }
 
 /**
  * Provides access to the Bitwarden colors throughout the app.

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Krotri crow-in-a-tree splash mark (krotri-still.svg) in Heather Light -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="28"
+        android:translateY="28"
+        android:scaleX="0.8125"
+        android:scaleY="0.8125">
+        <clip-path android:pathData="M14,0 H50 A14,14 0 0,1 64,14 V50 A14,14 0 0,1 50,64 H14 A14,14 0 0,1 0,50 V14 A14,14 0 0,1 14,0 Z" />
+        <path
+            android:fillColor="#FF5B4482"
+            android:pathData="M14,0 H50 A14,14 0 0,1 64,14 V50 A14,14 0 0,1 50,64 H14 A14,14 0 0,1 0,50 V14 A14,14 0 0,1 14,0 Z" />
+        <path
+            android:fillAlpha="0.52"
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M15.36,64 C17.92,51.2 19.84,44.8 21.76,39.68 L8.32,29.44 L10.56,26.75 L24,35.46 L53.44,34.94 L53.12,38.66 L28.48,39.04 C26.56,40.45 25.28,43.2 24.45,47.36 L22.08,64 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M33.6,13.95 C36.35,13.63 38.91,14.59 40.19,16.06 C43.39,16.19 46.59,17.28 48.96,19.33 L40.58,20.61 C40.9,24.19 38.72,28.42 34.82,31.1 C32.64,32.64 30.08,33.41 27.39,33.79 L23.81,34.24 L14.85,41.6 L11.52,38.53 L21.63,28.29 C25.22,24.58 28.54,21.12 30.59,18.56 C31.68,16.51 32.13,14.21 33.6,13.95 Z" />
+        <path
+            android:pathData="M29.7,32 L28.86,37.25 M33.92,30.98 L34.5,37.25"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="1.8" />
+        <path
+            android:fillColor="#FF5B4482"
+            android:pathData="M37,16.2 A1.2,1.2 0 1,1 37,18.6 A1.2,1.2 0 1,1 37,16.2 Z" />
+    </group>
+</vector>

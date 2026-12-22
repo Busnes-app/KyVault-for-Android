@@ -49,6 +49,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.milliseconds
+import com.x8bit.bitwarden.data.billing.manager.UPGRADED_TO_PREMIUM_LEARN_MORE_URL
 
 @Suppress("LargeClass")
 class SendViewModelTest : BaseViewModelTest() {
@@ -894,7 +895,7 @@ class SendViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(SendAction.UpgradedToPremiumCardClick)
             assertEquals(
                 SendEvent.NavigateToUrl(
-                    url = "https://bitwarden.com/help/password-manager-plans/",
+                    url = UPGRADED_TO_PREMIUM_LEARN_MORE_URL,
                 ),
                 awaitItem(),
             )

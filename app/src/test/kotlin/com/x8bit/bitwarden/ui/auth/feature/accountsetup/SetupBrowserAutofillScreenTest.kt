@@ -31,6 +31,7 @@ import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class SetupBrowserAutofillScreenTest : BitwardenComposeTest() {
     private var onNavigateBackCalled = false
@@ -75,7 +76,9 @@ class SetupBrowserAutofillScreenTest : BitwardenComposeTest() {
         mutableEventFlow.tryEmit(SetupBrowserAutofillEvent.NavigateToBrowserIntegrationsInfo)
         verify(exactly = 1) {
             intentManager.launchUri(
-                uri = "https://bitwarden.com/help/auto-fill-android/#browser-integrations/".toUri(),
+                uri = KyBrandConfig
+                    .helpUrl("https://bitwarden.com/help/auto-fill-android/#browser-integrations/")
+                    .toUri(),
             )
         }
     }

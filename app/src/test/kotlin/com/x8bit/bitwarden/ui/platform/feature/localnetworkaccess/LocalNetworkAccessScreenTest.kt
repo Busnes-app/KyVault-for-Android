@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 class LocalNetworkAccessScreenTest : BitwardenComposeTest() {
 
@@ -55,9 +56,14 @@ class LocalNetworkAccessScreenTest : BitwardenComposeTest() {
         composeTestRule
             .onNodeWithText(text = "Access your local network")
             .assertIsDisplayed()
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault"
+        } else {
+            "Bitwarden"
+        }
         composeTestRule
             .onNodeWithText(
-                text = "Bitwarden needs local network access to sync with your server. Without " +
+                text = "$brandName needs local network access to sync with your server. Without " +
                     "this permission, the app won’t be able to connect.",
             )
             .assertIsDisplayed()
@@ -99,9 +105,14 @@ class LocalNetworkAccessScreenTest : BitwardenComposeTest() {
         composeTestRule
             .onNodeWithText(text = "Enable local network access")
             .performClick()
+        val brandName = if (KyBrandConfig.isKrotriBrand) {
+            "Krotri Vault"
+        } else {
+            "Bitwarden"
+        }
         composeTestRule
             .onNodeWithText(
-                text = "Without this permission, Bitwarden won’t be able to connect and sync " +
+                text = "Without this permission, $brandName won’t be able to connect and sync " +
                     "with your server. You can enable this in your device settings.",
             )
             .assertIsDisplayed()

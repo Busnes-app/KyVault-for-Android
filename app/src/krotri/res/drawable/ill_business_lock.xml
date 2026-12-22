@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: organization vault protection -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M50,8 A42,42 0 1,1 49.99,8 Z" />
+
+    <!-- Organization building -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,22 H60 A6,6 0 0,1 66,28 V78 H18 V28 A6,6 0 0,1 24,22 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M24,22 H60 A6,6 0 0,1 66,28 V78 H18 V28 A6,6 0 0,1 24,22 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="2.6" />
+
+    <!-- Windows -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M28,32 H38 V40 H28 Z M46,32 H56 V40 H46 Z M28,48 H38 V56 H28 Z M46,48 H56 V56 H46 Z" />
+
+    <!-- Lock badge -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M62,54 H78 A6,6 0 0,1 84,60 V76 A6,6 0 0,1 78,82 H62 A6,6 0 0,1 56,76 V60 A6,6 0 0,1 62,54 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M63,54 V48 A7,7 0 0,1 77,48 V54"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.8" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M70,63 A2.6,2.6 0 1,1 70,68.2 A2.6,2.6 0 1,1 70,63 Z M68.6,67.8 H71.4 L72.2,74 H67.8 Z" />
+</vector>

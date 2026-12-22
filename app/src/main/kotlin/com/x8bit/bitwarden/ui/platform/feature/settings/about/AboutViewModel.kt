@@ -17,6 +17,7 @@ import com.x8bit.bitwarden.data.platform.manager.LogsManager
 import com.x8bit.bitwarden.data.platform.manager.clipboard.BitwardenClipboardManager
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.feature.settings.about.util.getStopsLoggingStringForActiveLog
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.launchIn
@@ -69,7 +70,7 @@ class AboutViewModel @Inject constructor(
             flightRecorderSubtext = settingsRepository
                 .flightRecorderData
                 .getStopsLoggingStringForActiveLog(clock = clock),
-            copyrightInfo = "© Bitwarden Inc. 2015-${Year.now(clock).value}".asText(),
+            copyrightInfo = KyBrandConfig.copyrightInfo(year = Year.now(clock).value).asText(),
         )
     },
 ) {
@@ -89,6 +90,7 @@ class AboutViewModel @Inject constructor(
         AboutAction.HelpCenterClick -> handleHelpCenterClick()
         AboutAction.PrivacyPolicyClick -> handlePrivacyPolicyClick()
         AboutAction.LearnAboutOrganizationsClick -> handleLearnAboutOrganizationsClick()
+        AboutAction.SourceCodeClick -> handleSourceCodeClick()
         is AboutAction.SubmitCrashLogsClick -> handleSubmitCrashLogsClick(action)
         AboutAction.VersionClick -> handleVersionClick()
         AboutAction.WebVaultClick -> handleWebVaultClick()
@@ -133,6 +135,10 @@ class AboutViewModel @Inject constructor(
 
     private fun handleLearnAboutOrganizationsClick() {
         sendEvent(AboutEvent.NavigateToLearnAboutOrganizations)
+    }
+
+    private fun handleSourceCodeClick() {
+        sendEvent(AboutEvent.NavigateToSourceCode)
     }
 
     private fun handleSubmitCrashLogsClick(action: AboutAction.SubmitCrashLogsClick) {
@@ -239,6 +245,11 @@ sealed class AboutEvent {
     data object NavigateToLearnAboutOrganizations : AboutEvent()
 
     /**
+     * Navigates to the open-source repository and licenses.
+     */
+    data object NavigateToSourceCode : AboutEvent()
+
+    /**
      * Navigates to the web vault.
      */
     data class NavigateToWebVault(val vaultUrl: String) : AboutEvent()
@@ -267,6 +278,11 @@ sealed class AboutAction {
      * User clicked the learn about organizations row.
      */
     data object LearnAboutOrganizationsClick : AboutAction()
+
+    /**
+     * User clicked the open-source licenses & source code row.
+     */
+    data object SourceCodeClick : AboutAction()
 
     /**
      * User clicked the submit crash logs toggle.

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: fingerprint biometric unlock -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M100,18 A82,82 0 1,1 99.99,18 Z" />
+
+    <!-- Elevated rounded Krotri tile -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M56,42 H144 A16,16 0 0,1 160,58 V142 A16,16 0 0,1 144,158 H56 A16,16 0 0,1 40,142 V58 A16,16 0 0,1 56,42 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M56,42 H144 A16,16 0 0,1 160,58 V142 A16,16 0 0,1 144,158 H56 A16,16 0 0,1 40,142 V58 A16,16 0 0,1 56,42 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3.2" />
+
+    <!-- Soft inner disc -->
+    <path
+        android:name="fillSecondary"
+        android:fillColor="#FFD5CBEB"
+        android:pathData="M100,62 A38,38 0 1,1 99.99,62 Z" />
+
+    <!-- Concentric biometric lines -->
+    <path
+        android:name="strokeLine"
+        android:pathData="M74,102 A26,26 0 0,1 126,102 M79,116 C82,126 90,130 100,130 C112,130 120,122 120,108 M84,102 A16,16 0 0,1 116,102 V108 C116,116 109,122 100,122 C92,122 86,118 86,111 M93,102 A7,7 0 0,1 107,102 V109 C107,112 104,114 100,114"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.4" />
+</vector>

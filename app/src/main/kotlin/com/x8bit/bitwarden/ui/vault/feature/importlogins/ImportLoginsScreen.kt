@@ -59,12 +59,14 @@ import com.bitwarden.ui.platform.manager.IntentManager
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.vault.feature.importlogins.components.ImportLoginsInstructionStep
 import com.x8bit.bitwarden.ui.vault.feature.importlogins.handlers.ImportLoginHandler
 import com.x8bit.bitwarden.ui.vault.feature.importlogins.handlers.rememberImportLoginHandler
 import kotlinx.collections.immutable.persistentListOf
 
-private const val IMPORT_HELP_URL = "https://bitwarden.com/help/import-data/"
+private val IMPORT_HELP_URL: String
+    get() = KyBrandConfig.helpUrl("https://bitwarden.com/help/import-data/")
 
 /**
  * Top level component for the import logins screen.

@@ -63,6 +63,7 @@ import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.bitwarden.ui.util.Text
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.bitwarden.ui.util.asText
 import com.x8bit.bitwarden.data.auth.repository.model.PolicyInformation
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
@@ -107,7 +108,9 @@ fun AccountSecurityScreen(
             AccountSecurityEvent.NavigateToDeleteAccount -> onNavigateToDeleteAccount()
 
             AccountSecurityEvent.NavigateToFingerprintPhrase -> {
-                intentManager.launchUri("http://bitwarden.com/help/fingerprint-phrase".toUri())
+                intentManager.launchUri(
+                    KyBrandConfig.helpUrl("http://bitwarden.com/help/fingerprint-phrase").toUri(),
+                )
             }
 
             AccountSecurityEvent.NavigateToPendingRequests -> onNavigateToPendingRequests()

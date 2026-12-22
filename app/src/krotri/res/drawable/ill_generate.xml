@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Krotri Heather illustration: strong password & passphrase generator -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="188dp"
+    android:height="188dp"
+    android:viewportWidth="188"
+    android:viewportHeight="188">
+
+    <!-- Soft circular Heather halo backdrop -->
+    <path
+        android:name="fillPrimary"
+        android:fillColor="#FFECE8F5"
+        android:pathData="M94,20 A74,74 0 1,1 93.99,20 Z" />
+
+    <!-- Outer circular refresh orbit arcs -->
+    <path
+        android:name="strokeSecondary"
+        android:pathData="M30,66 A70,70 0 0,1 154,56 M158,122 A70,70 0 0,1 34,132"
+        android:strokeColor="#FFD5CBEB"
+        android:strokeLineCap="round"
+        android:strokeWidth="4" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M144,56 L156,58 L153,46 M44,132 L32,130 L35,142"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.5" />
+
+    <!-- Central rounded Krotri password bar card -->
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M20,66 H168 A12,12 0 0,1 180,78 V110 A12,12 0 0,1 168,122 H20 A12,12 0 0,1 8,110 V78 A12,12 0 0,1 20,66 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M20,66 H168 A12,12 0 0,1 180,78 V110 A12,12 0 0,1 168,122 H20 A12,12 0 0,1 8,110 V78 A12,12 0 0,1 20,66 Z"
+        android:strokeColor="#FF5B4482"
+        android:strokeWidth="3.2" />
+
+    <!-- Heather accent key badge on left of card -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M24,78 H48 A6,6 0 0,1 54,84 V104 A6,6 0 0,1 48,110 H24 A6,6 0 0,1 18,104 V84 A6,6 0 0,1 24,78 Z" />
+    <path
+        android:name="fillTertiary"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,87 A4,4 0 1,1 36,95 A4,4 0 1,1 36,87 Z M33.8,94 H38.2 L39.2,102 H32.8 Z" />
+
+    <!-- Crisp geometric masked password glyphs + strength bars -->
+    <path
+        android:name="stroke"
+        android:fillColor="#FF5B4482"
+        android:pathData="M70,84 A4.5,4.5 0 1,1 70,93 A4.5,4.5 0 1,1 70,84 Z M88,84 A4.5,4.5 0 1,1 88,93 A4.5,4.5 0 1,1 88,84 Z M106,84 A4.5,4.5 0 1,1 106,93 A4.5,4.5 0 1,1 106,84 Z M124,84 A4.5,4.5 0 1,1 124,93 A4.5,4.5 0 1,1 124,84 Z" />
+    <path
+        android:name="strokeLine"
+        android:pathData="M140,88.5 H162"
+        android:strokeColor="#FF5B4482"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.5" />
+
+    <!-- Strength indicator segments -->
+    <path
+        android:name="fillAccent"
+        android:fillColor="#FF8E75BF"
+        android:pathData="M66,102 H92 A3,3 0 0,1 95,105 V105 A3,3 0 0,1 92,108 H66 A3,3 0 0,1 63,105 V105 A3,3 0 0,1 66,102 Z M102,102 H128 A3,3 0 0,1 131,105 V105 A3,3 0 0,1 128,108 H102 A3,3 0 0,1 99,105 V105 A3,3 0 0,1 102,102 Z M138,102 H164 A3,3 0 0,1 167,105 V105 A3,3 0 0,1 164,108 H138 A3,3 0 0,1 135,105 V105 A3,3 0 0,1 138,102 Z" />
+</vector>
