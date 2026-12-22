@@ -721,6 +721,29 @@ class KyVaultSupplyChainGuardTest(unittest.TestCase):
         self.assertIn('cargo install cargo-ndk --version 4.1.2 --locked', wf)
         self.assertNotIn('cargo install cargo-ndk --locked', wf)
         self.assertNotIn('dtolnay/rust-toolchain@stable', wf)
+        self.assertIn("NDK_VERSION: '27.3.13750724'", wf)
+        self.assertIn('Pkg.Revision = ${NDK_VERSION}', wf)
+        self.assertNotIn('ANDROID_NDK_LATEST_HOME', wf)
+
+    def test_sdk_verification_metadata_is_strict_with_zero_trust_rules(self):
+        import xml.etree.ElementTree as ET
+
+        sdk_meta = REPO_ROOT / 'gradle' / 'sdk-verification-metadata.xml'
+        self.assertTrue(sdk_meta.is_file(), 'gradle/sdk-verification-metadata.xml must exist')
+        root = ET.fromstring(sdk_meta.read_text(encoding='utf-8'))
+        ns = {'v': 'https://schema.gradle.org/dependency-verification'}
+        verify_meta = root.find('v:configuration/v:verify-metadata', ns)
+        self.assertIsNotNone(verify_meta)
+        self.assertEqual(verify_meta.text.strip(), 'true')
+        trusts = root.findall('v:configuration/v:trusted-artifacts/v:trust', ns)
+        self.assertEqual(len(trusts), 0, f'SDK verification metadata must have zero trust rules, got {len(trusts)}')
+        sha_nodes = root.findall('.//v:sha256', ns)
+        self.assertGreater(len(sha_nodes), 500)
+
+        script = (REPO_ROOT / 'scripts' / 'build-sdk.sh').read_text(encoding='utf-8')
+        self.assertIn('gradle/sdk-verification-metadata.xml', script)
+        self.assertIn('cmp -s "$SDK_VERIFICATION_METADATA" "$KOTLIN_DIR/gradle/verification-metadata.xml"', script)
+        self.assertIn('PINNED_NDK_VERSION="27.3.13750724"', script)
 
 
 if __name__ == '__main__':

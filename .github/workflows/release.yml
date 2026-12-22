@@ -301,9 +301,30 @@ jobs:
             echo "Unexpected cargo-ndk version: ${ndk_ver}" >&2
             exit 1
           fi
+      - name: Install and verify pinned Android NDK
+        env:
+          NDK_VERSION: '27.3.13750724'
+        run: |
+          set -euo pipefail
+          ndk_dir="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          if [ ! -f "${ndk_dir}/source.properties" ]; then
+            sdk_status=0
+            "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" < <(yes) >/dev/null || sdk_status=$?
+            if [ "${sdk_status}" -ne 0 ]; then
+              echo "sdkmanager failed to install ndk;${NDK_VERSION} (exit ${sdk_status})." >&2
+              exit "${sdk_status}"
+            fi
+          fi
+          test -f "${ndk_dir}/source.properties"
+          if ! grep -qx "Pkg.Revision = ${NDK_VERSION}" "${ndk_dir}/source.properties"; then
+            echo "Unexpected NDK revision in ${ndk_dir}/source.properties (expected ${NDK_VERSION})." >&2
+            cat "${ndk_dir}/source.properties" >&2
+            exit 1
+          fi
+          echo "Verified pinned Android NDK ${NDK_VERSION} at ${ndk_dir}."
       - name: Build GPL-3.0-only non-commercial bitwarden-uniffi SDK (all ABIs)
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.3.13750724
           KY_REQUIRE_PINNED_TOOLCHAIN: '1'
         run: ./scripts/build-sdk.sh --all-abis
       - name: Setup Gradle

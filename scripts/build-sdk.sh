@@ -12,6 +12,7 @@ SDK_VERSION="4.0.0-10849-569e7756-ky"
 SDK_REPO_URL="https://github.com/bitwarden/sdk-internal.git"
 PINNED_RUST_VERSION="1.99.0"
 PINNED_CARGO_NDK_VERSION="4.1.2"
+PINNED_NDK_VERSION="27.3.13750724"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SDK_DIR="${KY_SDK_SRC_DIR:-$ROOT_DIR/.sdk-build/sdk-internal}"
@@ -69,6 +70,15 @@ else
       echo "Expected cargo-ndk ${PINNED_CARGO_NDK_VERSION}, got: ${ACTUAL_NDK_TOOL}" >&2
       exit 1
     fi
+    if [[ -z "${ANDROID_NDK_HOME:-}" || ! -f "${ANDROID_NDK_HOME}/source.properties" ]]; then
+      echo "ANDROID_NDK_HOME must point to an NDK with source.properties" >&2
+      exit 1
+    fi
+    if ! grep -qx "Pkg.Revision = ${PINNED_NDK_VERSION}" "${ANDROID_NDK_HOME}/source.properties"; then
+      echo "Unexpected NDK revision in ${ANDROID_NDK_HOME}/source.properties (expected ${PINNED_NDK_VERSION})" >&2
+      cat "${ANDROID_NDK_HOME}/source.properties" >&2
+      exit 1
+    fi
   fi
   (
     cd "$SDK_DIR"
@@ -93,10 +103,22 @@ fi
     --out-dir "$KOTLIN_DIR/sdk/src/main/java"
 )
 
+SDK_VERIFICATION_METADATA="$ROOT_DIR/gradle/sdk-verification-metadata.xml"
+if [[ ! -f "$SDK_VERIFICATION_METADATA" ]]; then
+  echo "Missing committed SDK dependency verification metadata: $SDK_VERIFICATION_METADATA" >&2
+  exit 1
+fi
+cp "$SDK_VERIFICATION_METADATA" "$KOTLIN_DIR/gradle/verification-metadata.xml"
+if ! cmp -s "$SDK_VERIFICATION_METADATA" "$KOTLIN_DIR/gradle/verification-metadata.xml"; then
+  echo "SDK verification-metadata.xml copy check failed" >&2
+  exit 1
+fi
+
 (
   cd "$KOTLIN_DIR"
   ./gradlew :sdk:publishToMavenLocal \
     -Pversion="$SDK_VERSION" \
+    --dependency-verification=strict \
     --no-daemon
 )
 
