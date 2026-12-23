@@ -6,6 +6,8 @@ import com.bitwarden.network.model.KdfTypeJson
 import com.bitwarden.network.model.MasterPasswordPolicyOptionsJson
 import com.bitwarden.network.model.UserDecryptionOptionsJson
 import com.x8bit.bitwarden.data.auth.repository.util.toAccountCryptographicState
+import com.x8bit.bitwarden.data.platform.datasource.network.util.HEADER_VALUE_CLIENT_NAME
+import com.x8bit.bitwarden.data.platform.datasource.network.util.HEADER_VALUE_CLIENT_VERSION
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -376,7 +378,7 @@ class VaultKeyringApiClient(
     /**
      * Exchanges the one-time `vault_code` and `vault_code_verifier` for a Vault OAuth token
      * against `POST /identity/connect/token` (`application/x-www-form-urlencoded`, redirects
-     * disabled).
+     * disabled). Names the client and its version, as every other sign-in does.
      */
     @Suppress("ThrowsCount")
     fun exchangeVaultCode(
@@ -399,6 +401,8 @@ class VaultKeyringApiClient(
             .url(url)
             .header("Cache-Control", "no-store")
             .header("Accept", "application/json")
+            .header("Bitwarden-Client-Name", HEADER_VALUE_CLIENT_NAME)
+            .header("Bitwarden-Client-Version", HEADER_VALUE_CLIENT_VERSION)
             .post(formBody)
             .build()
         return try {
