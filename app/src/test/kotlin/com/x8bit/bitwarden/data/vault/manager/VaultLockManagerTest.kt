@@ -335,7 +335,7 @@ class VaultLockManagerTest {
             packageName = "org.kysecurity.vault",
             accessClock = VaultAccessClock(
                 dir = tempDir,
-                now = { VaultAccessClock.PhoneTime(wallMs = 0L, elapsedMs = nowMs(), boot = 1) },
+                now = { VaultAccessClock.PhoneTime(elapsedMs = nowMs(), boot = 1) },
             ),
         ).apply {
             registerOrVerifyAccount(

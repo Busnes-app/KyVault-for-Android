@@ -2,6 +2,7 @@ package com.x8bit.bitwarden.ui.auth.feature.vaultunlock
 
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.NativeKeyEvent
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -43,6 +44,8 @@ import com.x8bit.bitwarden.ui.credentials.manager.CredentialProviderCompletionMa
 import com.x8bit.bitwarden.ui.credentials.manager.model.AssertFido2CredentialResult
 import com.x8bit.bitwarden.ui.credentials.manager.model.GetCredentialsResult
 import com.x8bit.bitwarden.ui.platform.base.BitwardenComposeTest
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -217,6 +220,32 @@ class VaultUnlockScreenTest : BitwardenComposeTest() {
         composeTestRule.assertLockOrLogoutDialogIsDisplayed(
             accountSummary = ACTIVE_ACCOUNT_SUMMARY,
         )
+    }
+
+    @Test
+    fun `access that waits for the server says why and asks again while it is on screen`() {
+        val restartText = "Connect to the internet once after restarting your phone"
+        val asksPerMinute = listOf(
+            null to 0,
+            VaultKeyringAccountStore.AccessPause.REFUSED to 0,
+            VaultKeyringAccountStore.AccessPause.OUTAGE to 2,
+            VaultKeyringAccountStore.AccessPause.RESTART to 2,
+            null to 0,
+        )
+        for ((accessPause, count) in asksPerMinute) {
+            mutableStateFlow.update { it.copy(accessPause = accessPause) }
+            composeTestRule.waitForIdle()
+            clearMocks(viewModel, answers = false)
+
+            composeTestRule.mainClock.advanceTimeBy(60_500L)
+
+            verify(exactly = count) { viewModel.trySendAction(VaultUnlockAction.Resumed) }
+            composeTestRule
+                .onAllNodesWithText(restartText, substring = true)
+                .assertCountEquals(
+                    if (accessPause == VaultKeyringAccountStore.AccessPause.RESTART) 1 else 0,
+                )
+        }
     }
 
     @Test

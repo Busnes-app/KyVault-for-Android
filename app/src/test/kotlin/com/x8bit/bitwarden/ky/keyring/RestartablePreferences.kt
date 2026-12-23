@@ -16,6 +16,9 @@ class RestartablePreferences private constructor(
     /** Whether nothing can be written to the disk. */
     var isDiskFull = false
 
+    /** Whether `apply()` has only changed the memory so far. The next commit writes it as well. */
+    var isApplyDelayed = false
+
     override fun edit(): SharedPreferences.Editor = Editor(memory.edit())
 
     fun restarted(): RestartablePreferences {
@@ -50,7 +53,7 @@ class RestartablePreferences private constructor(
         override fun remove(key: String) = apply { editor.remove(key) }
         override fun clear() = apply { editor.clear() }
         override fun apply() {
-            commit()
+            if (isApplyDelayed) editor.apply() else commit()
         }
 
         override fun commit(): Boolean {

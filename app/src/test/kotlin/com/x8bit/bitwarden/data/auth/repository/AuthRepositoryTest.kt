@@ -821,14 +821,17 @@ class AuthRepositoryTest {
     fun `refreshAccessTokenSynchronously pauses a keyring account on a refusal and gives no more time on every other failure`() =
         runTest {
             var nowMs = 1_000L
-            val keyringAccountStore = VaultKeyringAccountStore(
-                prefs = FakeSharedPreferences(),
+            var boot = 1
+            val prefs = FakeSharedPreferences()
+            fun createStore() = VaultKeyringAccountStore(
+                prefs = prefs,
                 packageName = "org.kysecurity.vault",
                 accessClock = VaultAccessClock(
                     dir = tempDir,
-                    now = { VaultAccessClock.PhoneTime(nowMs, nowMs, boot = 1) },
+                    now = { VaultAccessClock.PhoneTime(nowMs, boot) },
                 ),
             )
+            val keyringAccountStore = createStore()
             keyringAccountStore.registerOrVerifyAccount(
                 VaultKeyringAccountStore.KeyringAccountMetadata(
                     vaultUserUuid = USER_ID_1,
@@ -841,7 +844,7 @@ class AuthRepositoryTest {
             )
             fakeAuthDiskSource.storeKeyringAccountProvenance(userId = USER_ID_1, isKeyring = true)
             val lifecycleGate = VaultKeyringLifecycleGate()
-            val keyringRepository = AuthRepositoryImpl(
+            fun createRepository(store: VaultKeyringAccountStore) = AuthRepositoryImpl(
                 lifecycleGate = lifecycleGate,
                 clock = FIXED_CLOCK,
                 accountsService = accountsService,
@@ -873,13 +876,15 @@ class AuthRepositoryTest {
                 organizationManager = organizationManager,
                 onboardingManager = onboardingManager,
                 authStateManager = authStateManager,
-                vaultKeyringAccountStore = keyringAccountStore,
+                vaultKeyringAccountStore = store,
             )
             fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
             fakeAuthDiskSource.storeAccountTokens(
                 userId = USER_ID_1,
                 accountTokens = ACCOUNT_TOKENS_1,
             )
+
+            val keyringRepository = createRepository(keyringAccountStore)
 
             val outage = VaultKeyringAccountStore.AccessPause.OUTAGE
             val outageAnswers = listOf(
@@ -925,6 +930,23 @@ class AuthRepositoryTest {
                 verify(exactly = 1) {
                     vaultRepository.lockVault(userId = USER_ID_1, isUserInitiated = false)
                 }
+
+                // After a restart of the phone it ends no waiting and deletes nothing.
+                keyringAccountStore.completeSignIn(USER_ID_1)
+                boot++
+                val restarted = createStore()
+                assertTrue(
+                    createRepository(restarted)
+                        .refreshAccessTokenSynchronously(USER_ID_1)
+                        .isFailure,
+                )
+                assertEquals(
+                    VaultKeyringAccountStore.AccessPause.RESTART,
+                    restarted.accessPause(USER_ID_1),
+                    "$answer",
+                )
+                assertTrue(restarted.hasValidKindRecord(USER_ID_1))
+                fakeAuthDiskSource.assertAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
                 clearMocks(vaultRepository, answers = false)
             }
             verify(exactly = 0) { userLogoutManager.pauseKeyringAccount(any(), any()) }

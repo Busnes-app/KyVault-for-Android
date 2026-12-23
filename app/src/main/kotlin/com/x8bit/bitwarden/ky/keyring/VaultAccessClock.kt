@@ -19,8 +19,11 @@ import java.util.UUID
  *
  * Each account has one small file with that time. **No file means no access** until the next
  * success, so closing access is a deletion, which also works on a full disk and survives a
- * restart. Not thread safe: [VaultKeyringAccountStore] calls it under its own lock, except for
- * [prepare] and [Prepared.close], which wait for the disk and touch nothing that is shared.
+ * restart. A time from before the phone's last start gives no access either: only the clock that
+ * runs since then can't be set by anybody, and it says nothing about the time before.
+ *
+ * Not thread safe: [VaultKeyringAccountStore] calls it under its own lock, except for [prepare]
+ * and [Prepared.close], which wait for the disk and touch nothing that is shared.
  */
 class VaultAccessClock(
     private val dir: File,
@@ -30,7 +33,6 @@ class VaultAccessClock(
         dir = File(context.filesDir, DIR_NAME),
         now = {
             PhoneTime(
-                wallMs = System.currentTimeMillis(),
                 elapsedMs = SystemClock.elapsedRealtime(),
                 boot = Settings.Global.getInt(
                     context.contentResolver,
@@ -41,11 +43,8 @@ class VaultAccessClock(
         },
     )
 
-    /**
-     * A moment on the wall clock, which the user can set, and on the clock that runs since the
-     * phone's start number [boot], which nobody can set.
-     */
-    data class PhoneTime(val wallMs: Long, val elapsedMs: Long, val boot: Int)
+    /** A moment on the clock that runs since the phone's start number [boot]. */
+    data class PhoneTime(val elapsedMs: Long, val boot: Int)
 
     /** The last success. [isMeasuredHere] is false if an earlier process of the app stored it. */
     private data class Success(val time: PhoneTime, val isMeasuredHere: Boolean)
@@ -80,7 +79,7 @@ class VaultAccessClock(
         val file = runCatching {
             dir.mkdirs()
             FileOutputStream(temp).use { out ->
-                out.write("${at.wallMs} ${at.elapsedMs} ${at.boot}".toByteArray())
+                out.write("${at.elapsedMs} ${at.boot}".toByteArray())
                 out.fd.sync()
             }
             temp
@@ -119,20 +118,23 @@ class VaultAccessClock(
         }
         val success = lastSuccess[userId]
         val current = now()
-        val ageMs = when {
-            success == null -> LIMIT_MS
-            // This process can't be older than the phone's last start.
-            success.isMeasuredHere -> current.elapsedMs - success.time.elapsedMs
-            // Nobody can say whether the phone was restarted, so nothing is certain.
-            UNKNOWN_BOOT in listOf(current.boot, success.time.boot) -> LIMIT_MS
-            current.boot == success.time.boot -> current.elapsedMs - success.time.elapsedMs
-            else -> current.wallMs - success.time.wallMs
-        }
-        // A negative age means the clock was set back, which must not add time.
+        if (success?.isFromEarlierStart(current) == true) return 0L
+        val ageMs = success?.let { current.elapsedMs - it.time.elapsedMs } ?: LIMIT_MS
         if (ageMs in 0L until LIMIT_MS) return LIMIT_MS - ageMs
         close(userId)
         return 0L
     }
+
+    /** Whether access of [userId] waits for the next success because the phone was restarted. */
+    fun isWaitingAfterRestart(userId: String): Boolean =
+        timeLeftMs(userId) == 0L && lastSuccess[userId] != null
+
+    /**
+     * A process can't be older than the phone's last start, so what it measured itself counts. If
+     * the phone doesn't say which start it is, a stored time may be from an earlier one.
+     */
+    private fun Success.isFromEarlierStart(current: PhoneTime): Boolean =
+        !isMeasuredHere && (current.boot == UNKNOWN_BOOT || current.boot != time.boot)
 
     /** Ends access of [userId] until the next [confirm]. Returns `true` once that is on disk. */
     fun close(userId: String): Boolean {
@@ -155,8 +157,8 @@ class VaultAccessClock(
     )
 
     private fun read(file: File): PhoneTime? = runCatching {
-        val (wallMs, elapsedMs, boot) = file.readText().split(' ')
-        PhoneTime(wallMs = wallMs.toLong(), elapsedMs = elapsedMs.toLong(), boot = boot.toInt())
+        val (elapsedMs, boot) = file.readText().split(' ')
+        PhoneTime(elapsedMs = elapsedMs.toLong(), boot = boot.toInt())
     }.getOrNull()
 
     private fun syncDir() {

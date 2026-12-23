@@ -278,7 +278,7 @@ class VaultKeyringAccountIsolationTest {
                     packageName = "org.kysecurity.vault",
                     accessClock = VaultAccessClock(
                         dir = accessDir,
-                        now = { VaultAccessClock.PhoneTime(1L, 1L, boot = 1) },
+                        now = { VaultAccessClock.PhoneTime(1L, boot = 1) },
                     ),
                 )
                 val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)

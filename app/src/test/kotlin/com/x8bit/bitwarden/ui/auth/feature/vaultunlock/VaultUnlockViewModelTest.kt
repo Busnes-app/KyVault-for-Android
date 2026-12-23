@@ -2150,6 +2150,36 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
     }
 
     @Test
+    fun `keyring account waits after a restart of the phone and opens once the server answers`() {
+        var boot = 1
+        createKeyringStore(boot = { boot })
+        boot = 2
+        // The app was started again too: only what is on the disk is left.
+        val store = createKeyringStore(boot = { boot }, isSignedIn = false)
+        every { authRepository.refreshAccessTokenSynchronously(USER_ID) } returns
+            IOException("offline").asFailure()
+
+        val viewModel = createKeyringViewModel(store = store)
+        listOf(IOException("offline"), IllegalStateException("HTTP 503")).forEach { answer ->
+            every { authRepository.refreshAccessTokenSynchronously(USER_ID) } returns
+                answer.asFailure()
+            viewModel.trySendAction(VaultUnlockAction.Resumed)
+            val state = viewModel.stateFlow.value
+            assertEquals(VaultKeyringAccountStore.AccessPause.RESTART, state.accessPause)
+            assertEquals(false, state.isBiometricsValid)
+        }
+
+        every { authRepository.refreshAccessTokenSynchronously(USER_ID) } answers {
+            store.acceptNow(USER_ID)
+            "token".asSuccess()
+        }
+        viewModel.trySendAction(VaultUnlockAction.Resumed)
+        assertEquals(null, viewModel.stateFlow.value.accessPause)
+        assertEquals(true, viewModel.stateFlow.value.isBiometricsValid)
+        verify(exactly = 0) { authRepository.logout(userId = any(), reason = any()) }
+    }
+
+    @Test
     fun `access that ends while the screen is open is shown and asked for again on return`() {
         var nowMs = 0L
         val store = createKeyringStore { nowMs }
@@ -2197,13 +2227,17 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         )
     }
 
-    private fun createKeyringStore(nowMs: () -> Long = { 0L }): VaultKeyringAccountStore =
+    private fun createKeyringStore(
+        boot: () -> Int = { 1 },
+        isSignedIn: Boolean = true,
+        nowMs: () -> Long = { 0L },
+    ): VaultKeyringAccountStore =
         VaultKeyringAccountStore(
             prefs = FakeSharedPreferences(),
             packageName = "org.kysecurity.vault",
             accessClock = VaultAccessClock(
                 dir = tempDir,
-                now = { VaultAccessClock.PhoneTime(nowMs(), nowMs(), boot = 1) },
+                now = { VaultAccessClock.PhoneTime(nowMs(), boot()) },
             ),
         ).apply {
             registerOrVerifyAccount(
@@ -2216,7 +2250,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                     hasMasterPassword = false,
                 ),
             )
-            completeSignIn(USER_ID)
+            if (isSignedIn) completeSignIn(USER_ID)
         }
 
     private fun createKeyringViewModel(

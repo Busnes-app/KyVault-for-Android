@@ -88,7 +88,7 @@ class VaultKeyringAccountStore(
 
     /** Why access to an account is paused. A pause locks the account and deletes nothing. */
     enum class AccessPause {
-        /** The server refused the session. Only a new sign-in ends this. */
+        /** The server refused the session, or it is being signed out. A new sign-in ends this. */
         REFUSED,
 
         /**
@@ -96,6 +96,13 @@ class VaultKeyringAccountStore(
          * this, nothing else does.
          */
         OUTAGE,
+
+        /** The phone was restarted since the last success. This ends as [OUTAGE] does. */
+        RESTART,
+        ;
+
+        /** Whether the next success ends the pause, without a new sign-in. */
+        val endsWithSuccess: Boolean get() = this != REFUSED
     }
 
     private val stateLock = Any()
@@ -404,8 +411,16 @@ class VaultKeyringAccountStore(
     fun accessPause(vaultUserUuid: String): AccessPause? = synchronized(stateLock) {
         when {
             prefs.getBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), false) -> AccessPause.REFUSED
-            accessTimeLeftMs(vaultUserUuid) == 0L -> AccessPause.OUTAGE
-            else -> null
+            // Its data is about to be deleted, so nothing may use it any more.
+            isKeyringAccount(vaultUserUuid) && isSignOutPending(vaultUserUuid) -> {
+                AccessPause.REFUSED
+            }
+            accessTimeLeftMs(vaultUserUuid) != 0L -> null
+            accessClock?.isWaitingAfterRestart(
+                VaultKeyringUuid.canonicalize(vaultUserUuid),
+            ) == true -> AccessPause.RESTART
+
+            else -> AccessPause.OUTAGE
         }
     }
 

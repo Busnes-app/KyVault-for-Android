@@ -963,20 +963,19 @@ class VaultUnlockViewModel @AssistedInject constructor(
     }
 
     /**
-     * Asks the server for a new token while access is paused by an outage. A success ends the
+     * Asks the server for a new token while access waits for its next answer. A success ends the
      * pause, so the user does not have to sign in again.
      */
     private fun retryAccessAfterOutage() {
         val userId = state.userId
-        if (state.accessPause != VaultKeyringAccountStore.AccessPause.OUTAGE) return
+        val accessPause = state.accessPause
+        if (accessPause?.endsWithSuccess != true) return
         if (accessRetryJob?.isActive == true) return
         accessRetryJob = viewModelScope.launch {
             withContext(dispatcherManager.io) {
                 authRepository.refreshAccessTokenSynchronously(userId = userId)
             }
-            if (vaultKeyringAccountStore.accessPause(userId) !=
-                VaultKeyringAccountStore.AccessPause.OUTAGE
-            ) {
+            if (vaultKeyringAccountStore.accessPause(userId) != accessPause) {
                 showCurrentAccess()
             }
         }
