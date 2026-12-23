@@ -3,9 +3,12 @@ package com.x8bit.bitwarden.ky.keyring
 import android.content.Context
 import android.os.SystemClock
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
+import com.bitwarden.core.data.manager.toast.ToastManager
+import com.bitwarden.data.manager.appstate.AppStateManager
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.auth.datasource.sdk.AuthSdkSource
 import com.x8bit.bitwarden.data.auth.manager.UserStateManager
+import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
 import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
@@ -81,6 +84,27 @@ object VaultKeyringModule {
                     .isEmpty()
         },
         lifecycleGate = lifecycleGate,
+    )
+
+    @Provides
+    @Singleton
+    @Suppress("LongParameterList")
+    fun provideVaultAccessCheck(
+        @ApplicationContext context: Context,
+        authDiskSource: AuthDiskSource,
+        authRepository: AuthRepository,
+        accountStore: VaultKeyringAccountStore,
+        appStateManager: AppStateManager,
+        toastManager: ToastManager,
+        dispatcherManager: DispatcherManager,
+    ): VaultAccessCheck = VaultAccessCheck(
+        authDiskSource = authDiskSource,
+        authRepository = authRepository,
+        accountStore = accountStore,
+        appStateManager = appStateManager,
+        toastManager = toastManager,
+        schedule = WorkManagerAccessCheckSchedule(context = context),
+        dispatcherManager = dispatcherManager,
     )
 
     @Provides

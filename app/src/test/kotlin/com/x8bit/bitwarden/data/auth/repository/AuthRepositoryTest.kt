@@ -189,6 +189,9 @@ import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import javax.net.ssl.SSLHandshakeException
 import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
 import com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl
@@ -921,12 +924,17 @@ class AuthRepositoryTest {
                 }
                 clearMocks(vaultRepository, answers = false)
             }
-            verify(exactly = 0) { userLogoutManager.pauseKeyringAccount(any(), any()) }
+            verify(exactly = 0) {
+                userLogoutManager.pauseKeyringAccount(any(), any())
+                userLogoutManager.endKeyringAccount(any())
+            }
 
             // From here on only the provenance flag marks this account, as after a lost record.
             keyringAccountStore.clearAccount(USER_ID_1)
-            // Every refusal pauses, also a revoked device: nothing confirms that answer.
-            for (kyError in listOf(null, "device_revoked", "future_code")) {
+            // Only a confirmed end is passed on as one. Every other refusal pauses.
+            val kyErrors =
+                listOf(null, "device_revoked", "org_not_active", "signed_out", "future_code")
+            for (kyError in kyErrors) {
                 coEvery {
                     identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN)
                 } returns RefreshTokenResponseJson.Error(
@@ -939,6 +947,13 @@ class AuthRepositoryTest {
                 userLogoutManager.pauseKeyringAccount(
                     userId = USER_ID_1,
                     reason = LogoutReason.InvalidGrant,
+                )
+            }
+            verify(exactly = 1) {
+                userLogoutManager.endKeyringAccount(userId = USER_ID_1)
+                userLogoutManager.pauseKeyringAccount(
+                    userId = USER_ID_1,
+                    reason = LogoutReason.OrganizationSuspended,
                 )
             }
             verify(exactly = 0) {
@@ -971,6 +986,36 @@ class AuthRepositoryTest {
                 keyringAccountStore.accessTimeLeftMs(USER_ID_1),
             )
         }
+
+    @Test
+    fun `refreshAccessTokenSynchronously sends one refresh at a time, each with the newest token`() {
+        fakeAuthDiskSource.storeAccountTokens(userId = USER_ID_1, accountTokens = ACCOUNT_TOKENS_1)
+        fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+        val hasStarted = CountDownLatch(1)
+        val mayEnd = CountDownLatch(1)
+        every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } answers {
+            hasStarted.countDown()
+            mayEnd.await(10, TimeUnit.SECONDS)
+            REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+        }
+        every {
+            identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN_2)
+        } returns REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+
+        val first = thread { repository.refreshAccessTokenSynchronously(USER_ID_1) }
+        assertTrue(hasStarted.await(10, TimeUnit.SECONDS))
+        val second = thread { repository.refreshAccessTokenSynchronously(USER_ID_1) }
+        second.join(200L)
+        verify(exactly = 1) { identityService.refreshTokenSynchronously(any(), any()) }
+        mayEnd.countDown()
+        first.join()
+        second.join()
+
+        verify(exactly = 1) {
+            identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN)
+            identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN_2)
+        }
+    }
 
     @Test
     fun `refreshAccessTokenSynchronously returns success and sets account tokens`() = runTest {
@@ -1252,6 +1297,7 @@ class AuthRepositoryTest {
                 verify(exactly = 0) {
                     userLogoutManager.logout(userId = any(), reason = any())
                     userLogoutManager.pauseKeyringAccount(userId = any(), reason = any())
+                    userLogoutManager.endKeyringAccount(userId = any())
                     vaultRepository.lockVault(userId = any(), isUserInitiated = any())
                     userLogoutManager.softLogout(userId = any(), reason = any())
                 }
@@ -1298,12 +1344,7 @@ class AuthRepositoryTest {
                         kyError = "device_revoked",
                     ).asSuccess()
                 assertTrue(keyringRepo.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
-                verify(exactly = 1) {
-                    userLogoutManager.pauseKeyringAccount(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.InvalidGrant,
-                    )
-                }
+                verify(exactly = 1) { userLogoutManager.endKeyringAccount(userId = USER_ID_1) }
 
                 fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
                 every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns

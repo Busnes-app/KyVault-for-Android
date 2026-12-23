@@ -20,6 +20,7 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 - A cached key that the Android Keystore cannot read for a moment is kept, and signing in again replaces one it can no longer use.
 
 ### Fixed
+- Krotri accounts: the app asks the server once an hour, also in the background, whether the account still has access.
 - The app tells the server which Bitwarden client version it is built from, so the server also sends SSH key items. The Krotri sign-in names that version too.
 - Each sign-in uses one server from start to finish, and each account uses its own server settings for requests, device approval, push registration and the password hint.
 - "Remember me" for two-factor sign-in is kept per email address and server. A choice saved by an earlier build isn't used, so the code is asked for once more.

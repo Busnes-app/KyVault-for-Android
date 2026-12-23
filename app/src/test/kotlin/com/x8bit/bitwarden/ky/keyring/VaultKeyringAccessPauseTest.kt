@@ -109,6 +109,29 @@ class VaultKeyringAccessPauseTest {
     }
 
     @Test
+    fun `suspension ends with the next success and the latest refusal gives the reason`() {
+        val store = createSignedInStore()
+        assertTrue(store.recordSuspension(USER_A))
+        assertEquals(AccessPause.SUSPENDED, restart().accessPause(USER_A))
+        store.confirmAccess(USER_A, at = store.currentTime())
+        assertNull(restart().accessPause(USER_A))
+
+        store.recordSuspension(USER_A)
+        store.recordRefusal(USER_A)
+        assertEquals(AccessPause.REFUSED, restart().accessPause(USER_A))
+
+        // An earlier refusal is not forgotten when the organisation is active again.
+        store.recordSuspension(USER_A)
+        assertEquals(AccessPause.SUSPENDED, restart().accessPause(USER_A))
+        store.confirmAccess(USER_A, at = store.currentTime())
+        assertEquals(AccessPause.REFUSED, restart().accessPause(USER_A))
+
+        store.recordSuspension(USER_A)
+        store.commitSignIn(USER_A)
+        assertNull(restart().accessPause(USER_A))
+    }
+
+    @Test
     fun `refusal that cannot be written keeps the account closed after a restart`() {
         val store = createSignedInStore()
         prefs.isDiskFull = true

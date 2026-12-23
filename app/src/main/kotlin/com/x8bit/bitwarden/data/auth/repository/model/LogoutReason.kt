@@ -15,6 +15,12 @@ sealed class LogoutReason {
     data object AccountDelete : LogoutReason()
 
     /**
+     * Indicates that the logout is happening because the server confirmed that the account was
+     * disabled or removed.
+     */
+    data object AccountEnded : LogoutReason()
+
+    /**
      * Indicates that the logout is related to biometrics.
      */
     sealed class Biometrics : LogoutReason() {
@@ -86,6 +92,11 @@ sealed class LogoutReason {
      * unsuccessfully too many times.
      */
     data object TooManyUnlockAttempts : LogoutReason()
+
+    /**
+     * Indicates that the logout is happening because the server named a suspended organisation.
+     */
+    data object OrganizationSuspended : LogoutReason()
 
     /**
      * Indicates that the logout is happening because the left the organization.

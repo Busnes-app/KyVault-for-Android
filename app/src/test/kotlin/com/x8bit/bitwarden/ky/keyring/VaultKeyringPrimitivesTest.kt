@@ -17,11 +17,14 @@ import java.security.GeneralSecurityException
 class VaultKeyringPrimitivesTest {
 
     @Test
-    fun `A4 only an HTTP 400 invalid_grant is a refusal and every other answer is an outage`() {
+    fun `A4 only an HTTP 400 invalid_grant is a refusal or an end and every other answer an outage`() {
         val refused = listOf(
             """{"error":"invalid_grant"}""",
-            """{"error":"invalid_grant","ky_error":"device_revoked"}""",
             """{"error":"invalid_grant","ky_error":""}""",
+            """{"error":"invalid_grant","ky_error":"signed_out"}""",
+            """{"error":"invalid_grant","ky_error":"DEVICE_REVOKED"}""",
+            """{"error":"invalid_grant","ky_error":"device_revoked "}""",
+            """{"error":"invalid_grant","ky_error":["device_revoked"]}""",
             """{"error":"invalid_grant","ky_error":"SESSION_EXPIRED"}""",
             """{"error":"invalid_grant","ky_error":"session_expired "}""",
             """{"error":"invalid_grant","ky_error":"future_code"}""",
@@ -34,6 +37,20 @@ class VaultKeyringPrimitivesTest {
                 "Body $body must be a refusal",
             )
         }
+        assertEquals(
+            VaultRefreshTierClassifier.Tier.SUSPENDED,
+            VaultRefreshTierClassifier.classify(
+                400,
+                """{"error":"invalid_grant","ky_error":"org_not_active"}""",
+            ),
+        )
+        assertEquals(
+            VaultRefreshTierClassifier.Tier.ENDED,
+            VaultRefreshTierClassifier.classify(
+                400,
+                """{"error":"invalid_grant","ky_error":"device_revoked"}""",
+            ),
+        )
         assertEquals(
             VaultRefreshTierClassifier.Tier.EXPIRED,
             VaultRefreshTierClassifier.classify(

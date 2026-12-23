@@ -1,0 +1,184 @@
+package com.x8bit.bitwarden.ky.keyring
+
+import androidx.work.BackoffPolicy
+import androidx.work.NetworkType
+import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
+import com.bitwarden.core.data.manager.toast.ToastManager
+import com.bitwarden.core.data.util.asFailure
+import com.bitwarden.core.data.util.asSuccess
+import com.bitwarden.data.manager.appstate.AppStateManager
+import com.bitwarden.data.manager.appstate.model.AppForegroundState
+import com.bitwarden.network.model.BitwardenError
+import com.bitwarden.network.model.toBitwardenError
+import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
+import com.x8bit.bitwarden.data.auth.repository.AuthRepository
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.runs
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.util.concurrent.TimeUnit
+
+class VaultAccessCheckTest {
+    private val userStateFlow = MutableStateFlow<UserStateJson?>(null)
+    private val foregroundFlow = MutableStateFlow(AppForegroundState.BACKGROUNDED)
+    private val authDiskSource = mockk<AuthDiskSource> {
+        every { userState } answers { userStateFlow.value }
+        every { this@mockk.userStateFlow } returns this@VaultAccessCheckTest.userStateFlow
+        every { hasKeyringAccountProvenance(any()) } returns false
+    }
+    private val authRepository = mockk<AuthRepository> {
+        every { refreshAccessTokenSynchronously(any()) } returns "token".asSuccess()
+    }
+    private val accountStore = mockk<VaultKeyringAccountStore> {
+        every { isKeyringAccount(any()) } answers { firstArg<String>().startsWith("krotri") }
+        every { isSignOutPending(any()) } returns false
+        every { takeEndedNotice() } returns false
+    }
+    private val toastManager = mockk<ToastManager> {
+        every { show(message = any()) } just runs
+    }
+    private val schedule = mockk<VaultAccessCheck.Schedule>(relaxed = true)
+
+    @Test
+    fun `timetable exists for as long as a keyring account is on the phone`() {
+        createCheck().initialize()
+        verify(exactly = 1) { schedule.stop() }
+        verify(exactly = 0) { schedule.start() }
+
+        setAccounts("other")
+        verify(exactly = 0) { schedule.start() }
+
+        // A lock, a pause or another active account changes the state, not the timetable.
+        setAccounts("other", "krotri-1")
+        setAccounts("krotri-1")
+        verify(exactly = 1) { schedule.start() }
+        verify(exactly = 1) { schedule.stop() }
+
+        setAccounts("other")
+        verify(exactly = 2) { schedule.stop() }
+    }
+
+    @Test
+    fun `only keyring accounts are asked about, also one whose record is lost`() = runTest {
+        setAccounts("other", "krotri-1", "lost")
+        every { authDiskSource.hasKeyringAccountProvenance("lost") } returns true
+
+        assertEquals(VaultAccessCheck.Outcome.DONE, createCheck().run())
+
+        verify(exactly = 1) {
+            authRepository.refreshAccessTokenSynchronously("krotri-1")
+            authRepository.refreshAccessTokenSynchronously("lost")
+        }
+        verify(exactly = 0) { authRepository.refreshAccessTokenSynchronously("other") }
+    }
+
+    @Test
+    fun `only a busy server slows the check down, and every account is still asked about`() =
+        runTest {
+            setAccounts("krotri-1", "krotri-2")
+            val error = Throwable("HTTP")
+            mockkStatic(Throwable::toBitwardenError)
+            try {
+                every {
+                    authRepository.refreshAccessTokenSynchronously("krotri-1")
+                } returns error.asFailure()
+                for (code in listOf(400, 401, 403, 429, 500, 503)) {
+                    every { error.toBitwardenError() } returns mockk<BitwardenError.Http> {
+                        every { this@mockk.code } returns code
+                    }
+                    val expected = if (code == 429 || code == 503) {
+                        VaultAccessCheck.Outcome.BUSY
+                    } else {
+                        VaultAccessCheck.Outcome.DONE
+                    }
+                    assertEquals(expected, createCheck().run(), "HTTP $code")
+                }
+                verify(exactly = 6) { authRepository.refreshAccessTokenSynchronously("krotri-2") }
+            } finally {
+                unmockkStatic(Throwable::toBitwardenError)
+            }
+        }
+
+    @Test
+    fun `check ends only after a deletion has ended, but not later than a minute`() = runTest {
+        setAccounts("krotri-1")
+        every { accountStore.isSignOutPending("krotri-1") } returns true
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val check = createCheck(FakeDispatcherManager(io = dispatcher))
+
+        val first = async { check.run() }
+        advanceTimeBy(5_000L)
+        runCurrent()
+        assertFalse(first.isCompleted)
+        every { accountStore.isSignOutPending("krotri-1") } returns false
+        advanceTimeBy(1_000L)
+        assertTrue(first.isCompleted)
+
+        every { accountStore.isSignOutPending("krotri-1") } returns true
+        val second = async { check.run() }
+        delay(61_000L)
+        assertTrue(second.isCompleted)
+    }
+
+    @Test
+    fun `deleted account is mentioned once, when the app is opened`() {
+        var isRecorded = true
+        every { accountStore.takeEndedNotice() } answers { isRecorded.also { isRecorded = false } }
+        createCheck().initialize()
+        verify(exactly = 0) { toastManager.show(message = any()) }
+
+        foregroundFlow.value = AppForegroundState.FOREGROUNDED
+        foregroundFlow.value = AppForegroundState.BACKGROUNDED
+        foregroundFlow.value = AppForegroundState.FOREGROUNDED
+        verify(exactly = 1) { toastManager.show(message = any()) }
+    }
+
+    @Test
+    fun `request runs hourly with a network, starts at different times and backs off`() {
+        val specs = List(20) { accessCheckRequest().workSpec }
+        specs.forEach {
+            assertEquals(TimeUnit.HOURS.toMillis(1), it.intervalDuration)
+            assertEquals(NetworkType.CONNECTED, it.constraints.requiredNetworkType)
+            assertEquals(BackoffPolicy.EXPONENTIAL, it.backoffPolicy)
+            assertEquals(TimeUnit.HOURS.toMillis(1), it.backoffDelayDuration)
+            assertTrue(it.initialDelay in 0L until TimeUnit.HOURS.toMillis(1))
+        }
+        assertTrue(specs.map { it.initialDelay }.distinct().size > 1)
+    }
+
+    private fun setAccounts(vararg userIds: String) {
+        userStateFlow.value = UserStateJson(
+            activeUserId = userIds.first(),
+            accounts = userIds.associateWith { mockk() },
+        )
+    }
+
+    private fun createCheck(
+        dispatcherManager: FakeDispatcherManager = FakeDispatcherManager(),
+    ) = VaultAccessCheck(
+        authDiskSource = authDiskSource,
+        authRepository = authRepository,
+        accountStore = accountStore,
+        appStateManager = mockk<AppStateManager> {
+            every { appForegroundStateFlow } returns foregroundFlow
+        },
+        toastManager = toastManager,
+        schedule = schedule,
+        dispatcherManager = dispatcherManager,
+    )
+}

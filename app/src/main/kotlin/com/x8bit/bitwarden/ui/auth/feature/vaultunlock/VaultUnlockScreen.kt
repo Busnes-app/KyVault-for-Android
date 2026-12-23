@@ -390,6 +390,12 @@ fun VaultUnlockScreen(
                                 "open your vault. Your data on this phone is kept."
                         }
 
+                        VaultKeyringAccountStore.AccessPause.SUSPENDED -> {
+                            "Your organization is suspended or can't use Krotri Vault right now. " +
+                                "Your data on this phone is kept. Ask your administrator. Once " +
+                                "it is active again, open the app again."
+                        }
+
                         VaultKeyringAccountStore.AccessPause.OUTAGE -> {
                             "Krotri Vault has not confirmed your sign-in for 24 hours, so your " +
                                 "vault is locked. Your data on this phone is kept. Connect to " +

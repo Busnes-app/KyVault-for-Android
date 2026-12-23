@@ -92,6 +92,12 @@ class VaultKeyringAccountStore(
         REFUSED,
 
         /**
+         * The server said that the organisation is suspended. A successful refresh or a new sign-in
+         * ends this.
+         */
+        SUSPENDED,
+
+        /**
          * No success for [VaultAccessClock.LIMIT_MS]. A successful refresh or a new sign-in ends
          * this, nothing else does.
          */
@@ -370,9 +376,25 @@ class VaultKeyringAccountStore(
      * can't be written, the deleted time of the last success keeps the account closed after a
      * restart. Returns `false` if neither reached the disk; access is closed until then anyway.
      */
-    fun recordRefusal(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+    fun recordRefusal(vaultUserUuid: String): Boolean = recordPause(
+        vaultUserUuid = vaultUserUuid,
+        prefix = REFUSED_PREFIX,
+        // The latest refusal gives the reason, and this one names no organisation.
+        replacedPrefix = SUSPENDED_PREFIX,
+    )
+
+    /** As [recordRefusal], because the organisation is suspended. An earlier refusal stays. */
+    fun recordSuspension(vaultUserUuid: String): Boolean =
+        recordPause(vaultUserUuid = vaultUserUuid, prefix = SUSPENDED_PREFIX)
+
+    private fun recordPause(
+        vaultUserUuid: String,
+        prefix: String,
+        replacedPrefix: String? = null,
+    ): Boolean = synchronized(stateLock) {
         val isWritten = prefs.edit()
-            .putBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), true)
+            .putBoolean(accessKey(prefix, vaultUserUuid), true)
+            .apply { replacedPrefix?.let { remove(accessKey(it, vaultUserUuid)) } }
             .commit()
         val isClosed = accessClock?.close(VaultKeyringUuid.canonicalize(vaultUserUuid)) == true
         isWritten || isClosed
@@ -381,9 +403,14 @@ class VaultKeyringAccountStore(
     /** The current time, to be read before sending the request [confirmAccess] is about. */
     fun currentTime(): VaultAccessClock.PhoneTime? = accessClock?.currentTime()
 
-    /** Records that the server accepted [vaultUserUuid]. A recorded refusal stays. */
+    /**
+     * Records that the server accepted [vaultUserUuid]. This ends a suspension; a recorded refusal
+     * stays.
+     */
     fun confirmAccess(vaultUserUuid: String, at: VaultAccessClock.PhoneTime?) {
         synchronized(stateLock) {
+            val suspendedKey = accessKey(SUSPENDED_PREFIX, vaultUserUuid)
+            if (prefs.contains(suspendedKey)) prefs.edit().remove(suspendedKey).commit()
             if (at != null) {
                 accessClock?.confirm(
                     userId = VaultKeyringUuid.canonicalize(vaultUserUuid),
@@ -396,6 +423,9 @@ class VaultKeyringAccountStore(
     /** Returns why access to [vaultUserUuid] is paused, or `null` when it is not. */
     fun accessPause(vaultUserUuid: String): AccessPause? = synchronized(stateLock) {
         when {
+            prefs.getBoolean(accessKey(SUSPENDED_PREFIX, vaultUserUuid), false) ->
+                AccessPause.SUSPENDED
+
             prefs.getBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), false) -> AccessPause.REFUSED
             accessTimeLeftMs(vaultUserUuid) == 0L -> AccessPause.OUTAGE
             else -> null
@@ -458,6 +488,18 @@ class VaultKeyringAccountStore(
         }
     }
 
+    /** Remembers to tell the user that an ended account was deleted. Names no account. */
+    fun recordEndedNotice() {
+        synchronized(stateLock) { prefs.edit().putBoolean(ENDED_NOTICE_KEY, true).commit() }
+    }
+
+    /** Returns `true` once after [recordEndedNotice]. */
+    fun takeEndedNotice(): Boolean = synchronized(stateLock) {
+        prefs.getBoolean(ENDED_NOTICE_KEY, false).also { isRecorded ->
+            if (isRecorded) prefs.edit().remove(ENDED_NOTICE_KEY).commit()
+        }
+    }
+
     /**
      * The last step of a new sign-in: names it, and ends any access pause and any unfinished
      * sign-out of [vaultUserUuid]. Throws, with the earlier state in place, if it can't be
@@ -468,11 +510,14 @@ class VaultKeyringAccountStore(
             val refusedKey = accessKey(REFUSED_PREFIX, vaultUserUuid)
             val signOutKey = accessKey(SIGN_OUT_PREFIX, vaultUserUuid)
             val signInKey = accessKey(SIGN_IN_PREFIX, vaultUserUuid)
+            val suspendedKey = accessKey(SUSPENDED_PREFIX, vaultUserUuid)
             val wasRefused = prefs.getBoolean(refusedKey, false)
+            val wasSuspended = prefs.getBoolean(suspendedKey, false)
             val previousSignOut = prefs.getString(signOutKey, null)
             val previousSignIn = prefs.getString(signInKey, null)
             val isWritten = prefs.edit()
                 .remove(refusedKey)
+                .remove(suspendedKey)
                 .remove(signOutKey)
                 .putString(signInKey, UUID.randomUUID().toString())
                 .commit()
@@ -480,6 +525,7 @@ class VaultKeyringAccountStore(
                 // A failed commit has still changed the values in memory.
                 prefs.edit()
                     .apply { if (wasRefused) putBoolean(refusedKey, true) }
+                    .apply { if (wasSuspended) putBoolean(suspendedKey, true) }
                     .putString(signOutKey, previousSignOut)
                     .putString(signInKey, previousSignIn)
                     .commit()
@@ -948,6 +994,7 @@ class VaultKeyringAccountStore(
                 editor.remove(key(id, field))
             }
             editor.remove(accessKey(REFUSED_PREFIX, id))
+            editor.remove(accessKey(SUSPENDED_PREFIX, id))
             editor.remove(accessKey(SIGN_IN_PREFIX, id))
         }
         accessClock?.close(canonicalId)
@@ -965,6 +1012,8 @@ class VaultKeyringAccountStore(
 
         // Outside KEY_PREFIX, so these never count as part of a kind record.
         private const val REFUSED_PREFIX = "vault_access_refused_"
+        private const val SUSPENDED_PREFIX = "vault_access_suspended_"
+        private const val ENDED_NOTICE_KEY = "vault_ended_notice"
         private const val SIGN_IN_PREFIX = "vault_sign_in_id_"
         private const val SIGN_OUT_PREFIX = "vault_sign_out_pending_"
 

@@ -214,6 +214,7 @@ internal class AuthRepositoryImpl(
      * A scope intended for use when operating asynchronously.
      */
     private val ioScope = CoroutineScope(dispatcherManager.io)
+    private val refreshLock = Any()
 
     private val signInMutex = Mutex()
 
@@ -701,9 +702,13 @@ internal class AuthRepositoryImpl(
         orgIdentifier = organizationIdentifier,
     )
 
+    // One refresh at a time: a second one would send a token that the first has just replaced.
     override fun refreshAccessTokenSynchronously(
         userId: String,
-    ): Result<String> {
+    ): Result<String> = synchronized(refreshLock) { refreshAccessToken(userId = userId) }
+
+    @Suppress("LongMethod")
+    private fun refreshAccessToken(userId: String): Result<String> {
         val (refreshToken, refreshSessionSnapshot) = lifecycleGate.withGate {
             val token = authDiskSource
                 .getAccountTokens(userId = userId)
@@ -923,6 +928,17 @@ internal class AuthRepositoryImpl(
         reason: LogoutReason,
     ) {
         when (tier) {
+            VaultRefreshTierClassifier.Tier.ENDED -> {
+                userLogoutManager.endKeyringAccount(userId = userId)
+            }
+
+            VaultRefreshTierClassifier.Tier.SUSPENDED -> {
+                userLogoutManager.pauseKeyringAccount(
+                    userId = userId,
+                    reason = LogoutReason.OrganizationSuspended,
+                )
+            }
+
             VaultRefreshTierClassifier.Tier.REFUSED -> {
                 userLogoutManager.pauseKeyringAccount(userId = userId, reason = reason)
             }

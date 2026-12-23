@@ -605,8 +605,98 @@ class UserLogoutManagerTest {
         packageName = "org.kysecurity.vault",
     )
 
+    @Test
+    fun `same refusal heard again does not end a sign-in under way, another one does`() {
+        val gate = VaultKeyringLifecycleGate()
+        val store = createKeyringStore(prefs = FakeSharedPreferences())
+        every { authDiskSource.userState } returns MULTI_USER_STATE
+        val manager = createKeyringManager(store = store, gate = gate)
+        for (reason in listOf(LogoutReason.InvalidGrant, LogoutReason.OrganizationSuspended)) {
+            val before = gate.withGate { gate.captureSessionSnapshot(USER_ID_1) }
+            manager.pauseKeyringAccount(userId = USER_ID_1, reason = reason)
+            assertFalse(gate.withGate { gate.isSessionCurrent(before) })
+
+            val signIn = gate.withGate { gate.captureSessionSnapshot(USER_ID_1) }
+            manager.pauseKeyringAccount(userId = USER_ID_1, reason = reason)
+            assertTrue(gate.withGate { gate.isSessionCurrent(signIn) })
+        }
+        assertEquals(VaultKeyringAccountStore.AccessPause.SUSPENDED, store.accessPause(USER_ID_1))
+    }
+
+    @Test
+    fun `ended account is only paused while its deletion is switched off`() {
+        val store = createKeyringStore(prefs = FakeSharedPreferences())
+        every { authDiskSource.userState } returns MULTI_USER_STATE
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+
+        createKeyringManager(store = store).endKeyringAccount(userId = USER_ID_1)
+
+        assertPausedOnly(store)
+    }
+
+    @Test
+    fun `ended account is only paused if its deletion cannot be recorded`() {
+        val prefs = RestartablePreferences()
+        val store = createKeyringStore(prefs = prefs)
+        every { authDiskSource.userState } returns MULTI_USER_STATE
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+        val manager = createKeyringManager(store = store, isEndedAccountErased = true)
+        prefs.isDiskFull = true
+
+        manager.endKeyringAccount(userId = USER_ID_1)
+
+        assertPausedOnly(store)
+    }
+
+    @Test
+    fun `ended account is deleted, no other one is, and the user is told later`() {
+        val store = createKeyringStore(prefs = FakeSharedPreferences())
+        var userState: UserStateJson? = MULTI_USER_STATE
+        every { authDiskSource.userState } answers { userState }
+        every { authDiskSource.userState = any() } answers { userState = firstArg() }
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returnsMany
+            listOf(true, false)
+        coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1) } returns true
+        every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns true
+
+        createKeyringManager(store = store, isEndedAccountErased = true)
+            .endKeyringAccount(userId = USER_ID_1)
+
+        assertEquals(SINGLE_USER_STATE_2, userState)
+        assertFalse(store.isSignOutPending(USER_ID_1))
+        coVerify(exactly = 1) {
+            authDiskSource.clearData(USER_ID_1)
+            vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1)
+        }
+        coVerify(exactly = 0) {
+            authDiskSource.clearData(USER_ID_2)
+            vaultKeyringFlowManager.wipeForTier1(USER_ID_2)
+            vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_2)
+        }
+        assertTrue(store.takeEndedNotice())
+        assertFalse(store.takeEndedNotice())
+    }
+
+    private fun assertPausedOnly(store: VaultKeyringAccountStore) {
+        assertEquals(
+            VaultKeyringAccountStore.AccessPause.REFUSED,
+            store.accessPause(USER_ID_1),
+        )
+        assertFalse(store.isSignOutPending(USER_ID_1))
+        assertFalse(store.takeEndedNotice())
+        coVerify(exactly = 0) {
+            vaultKeyringFlowManager.wipeForTier1(any())
+            vaultKeyringFlowManager.wipeRemainingAccountData(any())
+            vaultDiskSource.deleteVaultData(any())
+            authDiskSource.clearData(any())
+            authDiskSource.userState = any()
+            settingsDiskSource.clearData(any())
+        }
+    }
+
     private fun createKeyringManager(
         store: VaultKeyringAccountStore,
+        isEndedAccountErased: Boolean = false,
         gate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
     ): UserLogoutManagerImpl = UserLogoutManagerImpl(
         authDiskSource = authDiskSource,
@@ -623,6 +713,7 @@ class UserLogoutManagerTest {
         vaultKeyringFlowManager = vaultKeyringFlowManager,
         vaultKeyringAccountStore = store,
         lifecycleGate = gate,
+        isEndedAccountErased = isEndedAccountErased,
     )
 
     @Test
