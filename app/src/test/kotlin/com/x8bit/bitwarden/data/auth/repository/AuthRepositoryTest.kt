@@ -188,6 +188,7 @@ import java.time.ZoneOffset
 import javax.net.ssl.SSLHandshakeException
 import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
 import com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 
 @Suppress("LargeClass")
 class AuthRepositoryTest {
@@ -2331,6 +2332,34 @@ class AuthRepositoryTest {
         )
         assertEquals(LoginResult.Error(error = error), result)
         coVerify { authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us) }
+    }
+
+    @Test
+    fun `login with unsupported key settings says what to do and sends no sign-in`() = runTest {
+        val error = UnsupportedKeySettingsException()
+        coEvery {
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+        } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+        coEvery {
+            authSdkSource.hashPassword(any(), any(), any(), any())
+        } returns error.asFailure()
+
+        val result = repository.login(
+            email = EMAIL,
+            password = PASSWORD,
+            environment = Environment.Prod.Us,
+        )
+
+        assertEquals(
+            LoginResult.Error(
+                error = error,
+                errorMessage = UnsupportedKeySettingsException.MESSAGE,
+            ),
+            result,
+        )
+        coVerify(exactly = 0) {
+            identityService.getToken(any(), any(), any(), any(), any())
+        }
     }
 
     @Test
@@ -8549,6 +8578,28 @@ class AuthRepositoryTest {
                 result,
             )
         }
+
+    @Test
+    fun `validatePassword with unsupported key settings never calls the SDK`() = runTest {
+        val profile = SINGLE_USER_STATE_1.activeAccount.profile.copy(
+            kdfType = KdfTypeJson.ARGON2_ID,
+            kdfIterations = 3,
+            kdfMemory = 1025,
+            kdfParallelism = 4,
+        )
+        fakeAuthDiskSource.userState = SINGLE_USER_STATE_1.copy(
+            accounts = mapOf(
+                USER_ID_1 to SINGLE_USER_STATE_1.activeAccount.copy(profile = profile),
+            ),
+        )
+        fakeAuthDiskSource.storeMasterPasswordHash(userId = USER_ID_1, passwordHash = "hash")
+
+        val result = repository.validatePassword(password = "password")
+
+        val error = (result as ValidatePasswordResult.Error).error
+        assertTrue(error is UnsupportedKeySettingsException)
+        coVerify(exactly = 0) { vaultSdkSource.validatePassword(any(), any(), any()) }
+    }
 
     @Test
     fun `validatePassword with sdk failure returns a ValidatePasswordResult Error`() = runTest {

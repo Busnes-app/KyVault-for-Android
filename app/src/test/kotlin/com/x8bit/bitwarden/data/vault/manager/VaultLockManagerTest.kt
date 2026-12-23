@@ -16,6 +16,7 @@ import com.bitwarden.core.data.manager.realtime.RealtimeManager
 import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.crypto.HashPurpose
+import com.bitwarden.crypto.Kdf
 import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.data.manager.appstate.FakeAppStateManager
 import com.bitwarden.data.manager.appstate.model.AppCreationState
@@ -45,6 +46,7 @@ import com.x8bit.bitwarden.data.vault.manager.model.VaultStateEvent
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeTokenJson
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyRecordFormat
@@ -1446,6 +1448,43 @@ class VaultLockManagerTest {
                     ),
                 )
             }
+        }
+
+    @Test
+    fun `unsupported key settings are reported at each try and never count as a wrong password`() =
+        runTest {
+            fakeAuthDiskSource.storeInvalidUnlockAttempts(
+                userId = USER_ID,
+                invalidUnlockAttempts = 4,
+            )
+            repeat(6) {
+                val result = vaultLockManager.unlockVault(
+                    accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                    userId = USER_ID,
+                    email = MOCK_PROFILE.email,
+                    kdf = MOCK_PROFILE.toSdkParams(),
+                    initUserCryptoMethod = InitUserCryptoMethod.MasterPasswordUnlock(
+                        password = "password",
+                        masterPasswordUnlock = MOCK_MASTER_PASSWORD_UNLOCK_DATA.copy(
+                            kdf = Kdf.Argon2id(iterations = 1u, memory = 15u, parallelism = 1u),
+                        ),
+                    ),
+                    organizationKeys = null,
+                )
+                val error = (result as VaultUnlockResult.GenericError).error
+                assertTrue(error is UnsupportedKeySettingsException)
+            }
+
+            fakeAuthDiskSource.assertInvalidUnlockAttempts(
+                userId = USER_ID,
+                invalidUnlockAttempts = 4,
+            )
+            assertEquals(
+                emptyList<VaultUnlockData>(),
+                vaultLockManager.vaultUnlockDataStateFlow.value,
+            )
+            verify(exactly = 0) { userLogoutManager.logout(userId = any(), reason = any()) }
+            coVerify(exactly = 0) { vaultSdkSource.initializeCrypto(any(), any()) }
         }
 
     @Suppress("MaxLineLength")

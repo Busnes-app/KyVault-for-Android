@@ -25,6 +25,7 @@ import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
 import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflightClient
 import com.x8bit.bitwarden.ky.keyring.VaultBrowserAllowList
@@ -852,6 +853,33 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         coVerify {
             vaultRepository.unlockVaultWithMasterPassword(password)
         }
+    }
+
+    @Test
+    fun `on UnlockClick for password unlock should say what to do on unsupported key settings`() {
+        val password = "abcd1234"
+        val initialState = DEFAULT_STATE.copy(
+            input = password,
+            vaultUnlockType = VaultUnlockType.MASTER_PASSWORD,
+        )
+        val viewModel = createViewModel(state = initialState)
+        val error = UnsupportedKeySettingsException()
+        coEvery {
+            vaultRepository.unlockVaultWithMasterPassword(password)
+        } returns VaultUnlockResult.GenericError(error = error)
+
+        viewModel.trySendAction(VaultUnlockAction.UnlockClick)
+
+        assertEquals(
+            initialState.copy(
+                dialog = VaultUnlockState.VaultUnlockDialog.Error(
+                    BitwardenString.an_error_has_occurred.asText(),
+                    UnsupportedKeySettingsException.MESSAGE.asText(),
+                    throwable = error,
+                ),
+            ),
+            viewModel.stateFlow.value,
+        )
     }
 
     @Test
