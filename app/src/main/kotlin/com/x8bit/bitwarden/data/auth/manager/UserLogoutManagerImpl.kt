@@ -30,13 +30,12 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
+// Android cuts a toast after two lines, so these stay short.
 private const val SIGN_OUT_INCOMPLETE_MESSAGE: String =
-    "Some data of the signed-out account could not be deleted. " +
-        "This is tried again the next time the app starts."
+    "Some data couldn't be deleted yet. The app tries again at its next start."
 
 private const val SIGN_OUT_NOT_STARTED_MESSAGE: String =
-    "This phone could not save that you are signing out, so nothing was deleted and you are " +
-        "still signed in. Free up some storage and try again."
+    "You're still signed in: the phone couldn't save the sign-out. Free up storage."
 
 /**
  * Primary implementation of [UserLogoutManager].
