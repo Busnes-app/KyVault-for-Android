@@ -41,6 +41,7 @@ import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -1447,6 +1448,29 @@ class AccountSecurityScreenTest : BitwardenComposeTest() {
     fun `on delete account click should send DeleteAccountClick`() {
         composeTestRule.onNodeWithText("Delete account").performScrollTo().performClick()
         verify { viewModel.trySendAction(AccountSecurityAction.DeleteAccountClick) }
+    }
+
+    @Test
+    fun `a hosted account should be deleted on its account page`() {
+        val url = "https://id.krotri.app/#/settings/account"
+        composeTestRule
+            .onNodeWithText("This deletes everything in all Krotri apps.", substring = true)
+            .assertDoesNotExist()
+        mutableStateFlow.update { it.copy(deleteAccountUrl = url) }
+        composeTestRule.onNodeWithText("Delete account").assertDoesNotExist()
+        composeTestRule
+            .onNodeWithText("This deletes everything in all Krotri apps.", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule
+            .onNodeWithText("Delete your Krotri account")
+            .performScrollTo()
+            .performClick()
+        verify { viewModel.trySendAction(AccountSecurityAction.DeleteAccountClick) }
+
+        mutableEventFlow.tryEmit(AccountSecurityEvent.NavigateToHostedAccount(url))
+        verify { intentManager.launchUri(url.toUri()) }
+        assertFalse(onNavigateToDeleteAccountCalled)
     }
 
     @Test
