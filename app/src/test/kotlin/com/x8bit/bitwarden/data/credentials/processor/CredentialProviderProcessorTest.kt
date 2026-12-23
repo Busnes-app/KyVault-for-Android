@@ -599,7 +599,7 @@ class CredentialProviderProcessorTest {
     }
 
     @Test
-    fun `processGetCredentialRequest should ask for an unlock when access to the vault has ended`() {
+    fun `processGetCredentialRequest should ask for an unlock when vault access has ended`() {
         // The state still says open, but the check at this way in finds that access is over.
         mutableUserStateFlow.value = DEFAULT_USER_STATE
         every { vaultLockManager.isVaultUnlocked(DEFAULT_USER_STATE.activeUserId) } returns false

@@ -122,6 +122,7 @@ class VaultAccessClock(
         }
     }
 
+    /** The limit, and where the times are kept. */
     companion object {
         /** How long access goes on after the last success. */
         const val LIMIT_MS: Long = 24L * 60L * 60L * 1000L

@@ -392,8 +392,8 @@ fun VaultUnlockScreen(
 
                         VaultKeyringAccountStore.AccessPause.OUTAGE -> {
                             "Krotri Vault has not confirmed your sign-in for 24 hours, so your " +
-                                "vault is locked. Your data on this phone is kept. Connect to the " +
-                                "internet and open the app again, or sign in with Krotri."
+                                "vault is locked. Your data on this phone is kept. Connect to " +
+                                "the internet and open the app again, or sign in with Krotri."
                         }
                     },
                     textAlign = TextAlign.Start,

@@ -30,6 +30,8 @@ object VaultRefreshTierClassifier {
         UNAVAILABLE,
     }
 
+    private const val HTTP_BAD_REQUEST = 400
+
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
@@ -41,7 +43,7 @@ object VaultRefreshTierClassifier {
         error: String?,
         kyError: String?,
     ): Tier = when {
-        statusCode != 400 || error != "invalid_grant" -> Tier.UNAVAILABLE
+        statusCode != HTTP_BAD_REQUEST || error != "invalid_grant" -> Tier.UNAVAILABLE
         kyError == "session_expired" -> Tier.EXPIRED
         else -> Tier.REFUSED
     }
