@@ -696,60 +696,63 @@ class LandingViewModelTest : BaseViewModelTest() {
     @Test
     fun `krotri sign in CTA is shown only on hosted brand with hosted krotri environment`() =
         runTest {
-        val hostedPreflight = createHostedPreflightClient(isHostedBrand = true)
-        fakeEnvironmentRepository.environment = Environment.SelfHosted(
-            EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
-        )
-        val viewModel = createViewModel(preflightClient = hostedPreflight)
-        assertTrue(viewModel.stateFlow.value.isKrotriSignInAvailable)
+            val hostedPreflight = createHostedPreflightClient(isHostedBrand = true)
+            fakeEnvironmentRepository.environment = Environment.SelfHosted(
+                EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+            )
+            val viewModel = createViewModel(preflightClient = hostedPreflight)
+            assertTrue(viewModel.stateFlow.value.isKrotriSignInAvailable)
 
-        // Switching to a custom self-hosted Vaultwarden hides Krotri sign-in CTA.
-        fakeEnvironmentRepository.environment = Environment.SelfHosted(
-            EnvironmentUrlDataJson(base = "https://vault.example.com"),
-        )
-        assertFalse(viewModel.stateFlow.value.isKrotriSignInAvailable)
+            // Switching to a custom self-hosted Vaultwarden hides Krotri sign-in CTA.
+            fakeEnvironmentRepository.environment = Environment.SelfHosted(
+                EnvironmentUrlDataJson(base = "https://vault.example.com"),
+            )
+            assertFalse(viewModel.stateFlow.value.isKrotriSignInAvailable)
 
-        // Non-hosted ky brand never shows Krotri sign-in CTA even on vault.krotri.app.
-        fakeEnvironmentRepository.environment = Environment.SelfHosted(
-            EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
-        )
-        val kyViewModel = createViewModel(
-            preflightClient = createHostedPreflightClient(isHostedBrand = false),
-        )
-        assertFalse(kyViewModel.stateFlow.value.isKrotriSignInAvailable)
-    }
+            // Non-hosted ky brand never shows Krotri sign-in CTA even on vault.krotri.app.
+            fakeEnvironmentRepository.environment = Environment.SelfHosted(
+                EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+            )
+            val kyViewModel = createViewModel(
+                preflightClient = createHostedPreflightClient(isHostedBrand = false),
+            )
+            assertFalse(kyViewModel.stateFlow.value.isKrotriSignInAvailable)
+        }
 
     @Test
     fun `krotri sign in blocks startNativeFlow when App Links are disabled or unverified`() =
         runTest {
-        val preflight = createHostedPreflightClient(
-            isHostedBrand = true,
-            appLinkStatus = VaultAppLinksPreflight.AppLinkStatus.LinkHandlingDisabled,
-        )
-        fakeEnvironmentRepository.environment = Environment.SelfHosted(
-            EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
-        )
-        val viewModel = createViewModel(preflightClient = preflight)
+            val preflight = createHostedPreflightClient(
+                isHostedBrand = true,
+                appLinkStatus = VaultAppLinksPreflight.AppLinkStatus.LinkHandlingDisabled,
+            )
+            fakeEnvironmentRepository.environment = Environment.SelfHosted(
+                EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+            )
+            val viewModel = createViewModel(preflightClient = preflight)
 
-        viewModel.trySendAction(LandingAction.KrotriSignInClick)
-        assertEquals(KeyringSignInDialog.AppLinksDisabled, viewModel.stateFlow.value.keyringDialog)
-        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.startSignIn(any(), any()) }
+            viewModel.trySendAction(LandingAction.KrotriSignInClick)
+            assertEquals(
+                KeyringSignInDialog.AppLinksDisabled,
+                viewModel.stateFlow.value.keyringDialog,
+            )
+            coVerify(exactly = 0) { vaultKeyringSignInCoordinator.startSignIn(any(), any()) }
 
-        viewModel.eventFlow.test {
-            viewModel.trySendAction(LandingAction.OpenAppLinksSettingsClick)
-            assertEquals(LandingEvent.OpenAppLinksSettings, awaitItem())
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(LandingAction.OpenAppLinksSettingsClick)
+                assertEquals(LandingEvent.OpenAppLinksSettings, awaitItem())
+            }
+
+            // DomainUnverified also blocks startSignIn and opens settings on confirm.
+            every { preflight.checkAppLinks() } returns
+                VaultAppLinksPreflight.AppLinkStatus.DomainUnverified("vault.krotri.app")
+            viewModel.trySendAction(LandingAction.KrotriSignInClick)
+            assertEquals(
+                KeyringSignInDialog.DomainUnverified("vault.krotri.app"),
+                viewModel.stateFlow.value.keyringDialog,
+            )
+            coVerify(exactly = 0) { vaultKeyringSignInCoordinator.startSignIn(any(), any()) }
         }
-
-        // DomainUnverified also blocks startSignIn and opens settings on confirm.
-        every { preflight.checkAppLinks() } returns
-            VaultAppLinksPreflight.AppLinkStatus.DomainUnverified("vault.krotri.app")
-        viewModel.trySendAction(LandingAction.KrotriSignInClick)
-        assertEquals(
-            KeyringSignInDialog.DomainUnverified("vault.krotri.app"),
-            viewModel.stateFlow.value.keyringDialog,
-        )
-        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.startSignIn(any(), any()) }
-    }
 
     @Test
     fun `krotri sign in handles Direct, Picker, InstallRequired, and Cancel cleanly`() = runTest {

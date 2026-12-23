@@ -1928,8 +1928,8 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
         runTest {
             val viewModel = createVaultItemListingViewModel(
                 vaultItemListingType = VaultItemListingType.Collection(
-                        collectionId = "mockId-1",
-                    ),
+                    collectionId = "mockId-1",
+                ),
             )
             viewModel.eventFlow.test {
                 viewModel.trySendAction(

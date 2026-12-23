@@ -700,18 +700,18 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                    userId = any(),
+                    refreshToken = REFRESH_TOKEN,
+                )
             } returns Throwable("Fail").asFailure()
 
             assertTrue(repository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
 
             coVerify(exactly = 1) {
                 identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                    userId = any(),
+                    refreshToken = REFRESH_TOKEN,
+                )
             }
         }
 
@@ -726,18 +726,18 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                    userId = any(),
+                    refreshToken = REFRESH_TOKEN,
+                )
             } returns RefreshTokenResponseJson.Error(error = "invalid_grant").asSuccess()
 
             assertTrue(repository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
 
             coVerify(exactly = 1) {
                 identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                    userId = any(),
+                    refreshToken = REFRESH_TOKEN,
+                )
                 userLogoutManager.softLogout(userId = USER_ID_1, reason = LogoutReason.InvalidGrant)
             }
         }
@@ -753,18 +753,18 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                    userId = any(),
+                    refreshToken = REFRESH_TOKEN,
+                )
             } returns RefreshTokenResponseJson.Forbidden(error = Throwable("Fail!")).asSuccess()
 
             assertTrue(repository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
 
             coVerify(exactly = 1) {
                 identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                    userId = any(),
+                    refreshToken = REFRESH_TOKEN,
+                )
                 userLogoutManager.softLogout(
                     userId = USER_ID_1,
                     reason = LogoutReason.RefreshForbidden,
@@ -783,18 +783,18 @@ class AuthRepositoryTest {
             )
             coEvery {
                 identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                    userId = any(),
+                    refreshToken = REFRESH_TOKEN,
+                )
             } returns RefreshTokenResponseJson.Unauthorized(error = Throwable("Fail!")).asSuccess()
 
             assertTrue(repository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
 
             coVerify(exactly = 1) {
                 identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                    userId = any(),
+                    refreshToken = REFRESH_TOKEN,
+                )
                 userLogoutManager.softLogout(
                     userId = USER_ID_1,
                     reason = LogoutReason.RefreshUnauthorized,
@@ -870,9 +870,9 @@ class AuthRepositoryTest {
 
                 coEvery {
                     identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                        userId = any(),
+                        refreshToken = REFRESH_TOKEN,
+                    )
                 } returns RefreshTokenResponseJson.Forbidden(
                     error = forbiddenError,
                     rawBody = """{"error":"access_denied"}""",
@@ -896,9 +896,9 @@ class AuthRepositoryTest {
 
                 coEvery {
                     identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                        userId = any(),
+                        refreshToken = REFRESH_TOKEN,
+                    )
                 } returns RefreshTokenResponseJson.Unauthorized(
                     error = unauthorizedError,
                     rawBody = """{"error":"unauthorized"}""",
@@ -923,9 +923,9 @@ class AuthRepositoryTest {
                 // HTTP 400 device_revoked triggers Tier 1 full logout once.
                 coEvery {
                     identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                        userId = any(),
+                        refreshToken = REFRESH_TOKEN,
+                    )
                 } returns RefreshTokenResponseJson.Error(
                     error = "invalid_grant",
                     kyError = "device_revoked",
@@ -943,9 +943,9 @@ class AuthRepositoryTest {
                 // HTTP 400 session_expired stays Tier 3 (no logout or Tier 2 wipe).
                 coEvery {
                     identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                        userId = any(),
+                        refreshToken = REFRESH_TOKEN,
+                    )
                 } returns RefreshTokenResponseJson.Error(
                     error = "invalid_grant",
                     kyError = "session_expired",
@@ -964,9 +964,9 @@ class AuthRepositoryTest {
                 // without JSON interpolation corruption or accidental Tier 3 classification.
                 coEvery {
                     identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                        userId = any(),
+                        refreshToken = REFRESH_TOKEN,
+                    )
                 } returns RefreshTokenResponseJson.Error(
                     error = """invalid_grant","ky_error":"session_expired""",
                     kyError = """bad\"\\☃""",
@@ -984,9 +984,9 @@ class AuthRepositoryTest {
                 // Unclassified HTTP errors returned directly as Failure still trigger tier handling once.
                 coEvery {
                     identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                        userId = any(),
+                        refreshToken = REFRESH_TOKEN,
+                    )
                 } returns unhandled404Error.asFailure()
 
                 assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
@@ -1016,9 +1016,9 @@ class AuthRepositoryTest {
         fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
         coEvery {
             identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                userId = any(),
+                refreshToken = REFRESH_TOKEN,
+            )
         } returns REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
 
         val result = repository.refreshAccessTokenSynchronously(USER_ID_1)
@@ -1030,9 +1030,9 @@ class AuthRepositoryTest {
         )
         coVerify(exactly = 1) {
             identityService.refreshTokenSynchronously(
-            userId = any(),
-            refreshToken = REFRESH_TOKEN,
-        )
+                userId = any(),
+                refreshToken = REFRESH_TOKEN,
+            )
         }
     }
 
@@ -7861,7 +7861,9 @@ class AuthRepositoryTest {
     fun `passwordHintRequest with failure should return Error with null message`() = runTest {
         val email = "failure@example.com"
         val error = RuntimeException("Network error")
-        coEvery { accountsService.requestPasswordHint(email, "https://api.bitwarden.eu") } returns error.asFailure()
+        coEvery {
+            accountsService.requestPasswordHint(email, "https://api.bitwarden.eu")
+        } returns error.asFailure()
 
         val result = repository.passwordHintRequest(
             email = email,
@@ -8994,10 +8996,10 @@ class AuthRepositoryTest {
             } returns VerifyEmailTokenResponseJson.TokenExpired.asSuccess()
 
             val emailTokenResult = repository.validateEmailToken(
-            email = EMAIL,
-            token = EMAIL_VERIFICATION_TOKEN,
-            environment = Environment.Prod.Eu,
-        )
+                email = EMAIL,
+                token = EMAIL_VERIFICATION_TOKEN,
+                environment = Environment.Prod.Eu,
+            )
 
             assertEquals(
                 EmailTokenResult.Expired,
@@ -9021,10 +9023,10 @@ class AuthRepositoryTest {
             } returns VerifyEmailTokenResponseJson.Invalid(message = errorMessage).asSuccess()
 
             val emailTokenResult = repository.validateEmailToken(
-            email = EMAIL,
-            token = EMAIL_VERIFICATION_TOKEN,
-            environment = Environment.Prod.Eu,
-        )
+                email = EMAIL,
+                token = EMAIL_VERIFICATION_TOKEN,
+                environment = Environment.Prod.Eu,
+            )
 
             assertEquals(
                 EmailTokenResult.Error(message = errorMessage, error = null),

@@ -47,7 +47,6 @@ class CookieAcquisitionViewModelTest : BaseViewModelTest() {
         every { storeCookies(hostname = any(), cookies = any()) } just runs
     }
 
-
     @Test
     fun `initial state should be correct`() {
         val viewModel = createViewModel()
