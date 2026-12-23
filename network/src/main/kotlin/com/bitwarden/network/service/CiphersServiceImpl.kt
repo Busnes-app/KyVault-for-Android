@@ -3,6 +3,7 @@ package com.bitwarden.network.service
 import androidx.core.net.toUri
 import com.bitwarden.network.api.AzureApi
 import com.bitwarden.network.api.CiphersApi
+import com.bitwarden.network.exception.StepUpRequiredException
 import com.bitwarden.network.model.ArchiveCipherResponseJson
 import com.bitwarden.network.model.AttachmentInfo
 import com.bitwarden.network.model.AttachmentJsonRequest
@@ -17,6 +18,7 @@ import com.bitwarden.network.model.GetCipherResponse
 import com.bitwarden.network.model.ImportCiphersJsonRequest
 import com.bitwarden.network.model.ImportCiphersResponseJson
 import com.bitwarden.network.model.ShareCipherJsonRequest
+import com.bitwarden.network.model.StepUpRequiredJson
 import com.bitwarden.network.model.SyncResponseJson
 import com.bitwarden.network.model.UnarchiveCipherResponseJson
 import com.bitwarden.network.model.UpdateCipherCollectionsJsonRequest
@@ -248,6 +250,7 @@ internal class CiphersServiceImpl(
         ciphersApi
             .hardDeleteCipher(cipherId = cipherId)
             .toResult()
+            .recoverCatching { throw it.toStepUpRequiredOrSelf() }
 
     override suspend fun softDeleteCipher(cipherId: String): Result<Unit> =
         ciphersApi
@@ -264,6 +267,16 @@ internal class CiphersServiceImpl(
                 attachmentId = attachmentId,
             )
             .toResult()
+            .recoverCatching { throw it.toStepUpRequiredOrSelf() }
+
+    private fun Throwable.toStepUpRequiredOrSelf(): Throwable =
+        toBitwardenError()
+            .parseErrorBodyOrNull<StepUpRequiredJson>(
+                code = NetworkErrorCode.BAD_REQUEST,
+                json = json,
+            )
+            ?.let { StepUpRequiredException() }
+            ?: this
 
     override suspend fun restoreCipher(cipherId: String): Result<SyncResponseJson.Cipher> =
         ciphersApi

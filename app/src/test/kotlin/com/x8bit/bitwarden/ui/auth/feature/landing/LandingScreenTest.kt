@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -75,6 +76,24 @@ class LandingScreenTest : BitwardenComposeTest() {
                 viewModel = viewModel,
             )
         }
+    }
+
+    @Test
+    fun `hosted sign in shows the server choice and no password sign in or account creation`() {
+        val passwordSignIn = listOf(
+            "EmailAddressEntry",
+            "RememberMeSwitch",
+            "ContinueButton",
+            "CreateAccountLabel",
+        )
+        composeTestRule.onNodeWithTag("SignInWithKrotriButton").assertDoesNotExist()
+        passwordSignIn.forEach { composeTestRule.onNodeWithTag(it).assertExists() }
+
+        mutableStateFlow.update { it.copy(isKrotriSignInAvailable = true) }
+
+        composeTestRule.onNodeWithTag("SignInWithKrotriButton").assertExists()
+        composeTestRule.onNodeWithTag("RegionSelectorDropdown").assertExists()
+        passwordSignIn.forEach { composeTestRule.onNodeWithTag(it).assertDoesNotExist() }
     }
 
     @Test

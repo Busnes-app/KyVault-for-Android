@@ -51,6 +51,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.robolectric.RuntimeEnvironment
 import java.time.Instant
 
 @Suppress("LargeClass")
@@ -568,8 +569,9 @@ class AddEditSendScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `policy warning should update according to state`() {
-        val policyText = "Due to an enterprise policy, you are only " +
-            "able to delete an existing Send."
+        val policyText = RuntimeEnvironment
+            .getApplication()
+            .getString(BitwardenString.send_disabled_warning)
         composeTestRule
             .onNodeWithText(policyText)
             .assertDoesNotExist()

@@ -90,4 +90,5 @@
     <string name="bitwarden_needs_local_network_access_to_sync_with_your_server">Krotri Vault needs local network access to sync with your server. Without this permission, the app won’t be able to connect.</string>
     <string name="without_this_permission_bitwarden_wont_be_able_to_sync_with_your_server">Without this permission, Krotri Vault won’t be able to connect and sync with your server. You can enable this in your device settings.</string>
     <string name="weve_made_a_security_update">We’ve made a security update. Confirm your biometrics again to keep using them to unlock Krotri Vault.</string>
+    <string name="send_disabled_warning">Sends are turned off for this account. You can only delete an existing Send.</string>
 </resources>
