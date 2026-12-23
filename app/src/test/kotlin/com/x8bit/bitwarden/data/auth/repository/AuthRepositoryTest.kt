@@ -3000,64 +3000,166 @@ class AuthRepositoryTest {
             )
         }
 
+    /** Signs in again to the open [ACCOUNT_1], and [unlock] says how the attempt goes on. */
+    private suspend fun signInToOpenAccount(
+        environment: Environment = Environment.Prod.Us,
+        unlock: suspend () -> VaultUnlockResult,
+    ): LoginResult {
+        every {
+            GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.toUserState(
+                previousUserState = SINGLE_USER_STATE_1,
+                environmentUrlData = any(),
+                passwordPassesPolicy = true,
+            )
+        } returns SINGLE_USER_STATE_1
+        coEvery {
+            vaultRepository.unlockVault(any(), USER_ID_1, any(), any(), any(), any())
+        } coAnswers { unlock() }
+        return repository.login(EMAIL, PASSWORD, environment)
+    }
+
+    private fun openAccount() {
+        setupPasswordLoginSuccess()
+        fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+        fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+        every { vaultRepository.isVaultUnlocked(userId = USER_ID_1) } returns true
+        coEvery {
+            authSdkSource.prepareClient(USER_ID_1, Environment.Prod.Us)
+        } returns false.asSuccess()
+    }
+
     @Suppress("MaxLineLength")
     @Test
     fun `a sign-in that does not finish should leave an account that is already on this device as it was`() =
         runTest {
-            val error = Throwable("Fail")
-            setupPasswordLoginSuccess()
-            every {
-                GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.toUserState(
-                    previousUserState = SINGLE_USER_STATE_1,
-                    environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,
-                    passwordPassesPolicy = true,
-                )
-            } returns SINGLE_USER_STATE_1
-            fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
-            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-            every { vaultRepository.isVaultUnlocked(userId = USER_ID_1) } returns true
+            openAccount()
+            val refreshedTokens = ACCOUNT_TOKENS_1.copy(refreshToken = "refreshed")
             val endings = listOf<suspend () -> VaultUnlockResult>(
-                { VaultUnlockResult.InvalidStateError(error = error) },
+                { VaultUnlockResult.InvalidStateError(error = Throwable("Fail")) },
                 { throw CancellationException() },
             )
 
             for (ending in endings) {
-                coEvery {
-                    vaultRepository.unlockVault(
-                        accountCryptographicState = any(),
-                        userId = USER_ID_1,
-                        email = EMAIL,
-                        kdf = any(),
-                        initUserCryptoMethod = any(),
-                        organizationKeys = null,
-                    )
-                } coAnswers { ending() }
-
-                // The open account was already on this server and keeps its client.
-                coEvery {
-                    authSdkSource.prepareClient(USER_ID_1, Environment.Prod.Us)
-                } returns false.asSuccess()
-                runCatching { repository.login(EMAIL, PASSWORD, Environment.Prod.Us) }
-
-                fakeAuthDiskSource.assertAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-                assertEquals(SINGLE_USER_STATE_1, fakeAuthDiskSource.userState)
-                verify(exactly = 0) {
-                    vaultSdkSource.clearCrypto(userId = any())
-                    vaultRepository.lockVault(userId = any(), isUserInitiated = any())
+                fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                runCatching {
+                    signInToOpenAccount {
+                        fakeAuthDiskSource.assertAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                        // The open account goes on and refreshes its tokens meanwhile.
+                        fakeAuthDiskSource.storeAccountTokens(USER_ID_1, refreshedTokens)
+                        ending()
+                    }
                 }
+
+                fakeAuthDiskSource.assertAccountTokens(USER_ID_1, refreshedTokens)
+                assertEquals(SINGLE_USER_STATE_1, fakeAuthDiskSource.userState)
             }
-
-            // Its client was replaced by one for another server, so the vault is locked.
-            coEvery {
-                authSdkSource.prepareClient(USER_ID_1, Environment.Prod.Us)
-            } returns true.asSuccess()
-            runCatching { repository.login(EMAIL, PASSWORD, Environment.Prod.Us) }
-
-            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
-            verify(exactly = 1) {
-                vaultRepository.lockVault(userId = USER_ID_1, isUserInitiated = false)
+            verify(exactly = 0) {
+                vaultSdkSource.clearCrypto(userId = any())
+                vaultRepository.lockVault(userId = any(), isUserInitiated = any())
             }
         }
+
+    @Test
+    fun `a sign-in that finishes should give an account on this device its new tokens`() = runTest {
+        openAccount()
+        val previousTokens = ACCOUNT_TOKENS_1.copy(refreshToken = "previous")
+        fakeAuthDiskSource.storeAccountTokens(USER_ID_1, previousTokens)
+
+        assertEquals(LoginResult.Success, signInToOpenAccount { VaultUnlockResult.Success })
+
+        assertEquals(
+            GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.refreshToken,
+            fakeAuthDiskSource.getAccountTokens(USER_ID_1)?.refreshToken,
+        )
+    }
+
+    @Test
+    fun `a sign-in on another server should not touch an account on this device`() = runTest {
+        openAccount()
+        val stored = AccountJson.Settings(
+            environmentUrlData = EnvironmentUrlDataJson(base = "https://vault.example.com"),
+        )
+        val state = SINGLE_USER_STATE_1.copy(
+            accounts = mapOf(USER_ID_1 to ACCOUNT_1.copy(settings = stored)),
+        )
+        every {
+            GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.toUserState(state, any(), true)
+        } returns SINGLE_USER_STATE_1
+        fakeAuthDiskSource.userState = state
+
+        val result = signInToOpenAccount { VaultUnlockResult.Success }
+
+        assertEquals(
+            "This account is already on this device with another server. " +
+                "Remove the account from this device first, then sign in again.",
+            (result as LoginResult.Error).errorMessage,
+        )
+        assertEquals(state, fakeAuthDiskSource.userState)
+        fakeAuthDiskSource.assertAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+        coVerify(exactly = 0) {
+            authSdkSource.prepareClient(any(), any())
+            vaultRepository.unlockVault(any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test
+    fun `a sign-in that fails should not undo one that finished meanwhile`() = runTest {
+        setupPasswordLoginSuccess()
+        every {
+            GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.toUserState(any(), any(), true)
+        } returns SINGLE_USER_STATE_1
+        val firstUnlock = CompletableDeferred<VaultUnlockResult>()
+        val attempts = mutableListOf<String>()
+        coEvery {
+            vaultRepository.unlockVault(any(), USER_ID_1, any(), any(), any(), any())
+        } coAnswers {
+            attempts += "unlock"
+            if (attempts.size == 1) {
+                firstUnlock.await()
+            } else {
+                VaultUnlockResult.InvalidStateError(error = Throwable("Fail"))
+            }
+        }
+
+        val first = async { repository.login(EMAIL, PASSWORD, Environment.Prod.Us) }
+        val second = async { repository.login(EMAIL, PASSWORD, Environment.Prod.Us) }
+        testScheduler.runCurrent()
+        // The second waits for the first.
+        assertEquals(1, attempts.size)
+        every { vaultRepository.isVaultUnlocked(userId = USER_ID_1) } returns true
+        firstUnlock.complete(VaultUnlockResult.Success)
+
+        assertEquals(LoginResult.Success, first.await())
+        assertTrue(second.await() is LoginResult.Error)
+        assertEquals(SINGLE_USER_STATE_1, fakeAuthDiskSource.userState)
+        assertEquals(
+            GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.refreshToken,
+            fakeAuthDiskSource.getAccountTokens(USER_ID_1)?.refreshToken,
+        )
+        verify(exactly = 0) {
+            vaultRepository.lockVault(userId = any(), isUserInitiated = any())
+        }
+    }
+
+    @Test
+    fun `a vault opened by a sign-in that is not stored should be locked again`() = runTest {
+        setupPasswordLoginSuccess()
+        var isUnlocked = false
+        every { vaultRepository.isVaultUnlocked(userId = USER_ID_1) } answers { isUnlocked }
+        coEvery {
+            vaultRepository.unlockVault(any(), USER_ID_1, any(), any(), any(), any())
+        } coAnswers {
+            isUnlocked = true
+            throw CancellationException()
+        }
+
+        runCatching { repository.login(EMAIL, PASSWORD, Environment.Prod.Us) }
+
+        fakeAuthDiskSource.assertAccountTokens(USER_ID_1, null)
+        verify(exactly = 1) {
+            vaultRepository.lockVault(userId = USER_ID_1, isUserInitiated = false)
+        }
+    }
 
     @Test
     fun `login should fail without storing the account when the SDK client cannot be prepared`() =

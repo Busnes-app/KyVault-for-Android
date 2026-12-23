@@ -3,7 +3,6 @@ package com.x8bit.bitwarden.ui.platform.feature.cookieacquisition
 import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import com.bitwarden.data.repository.util.baseWebVaultUrlOrDefault
 import com.bitwarden.ui.platform.base.BackgroundEvent
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.base.util.prefixHttpsIfNecessary
@@ -15,7 +14,6 @@ import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.util.CookieCallbackResult
 import com.x8bit.bitwarden.data.platform.manager.CookieAcquisitionRequestManager
 import com.x8bit.bitwarden.data.platform.manager.network.NetworkCookieManager
-import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -36,12 +34,10 @@ class CookieAcquisitionViewModel @Inject constructor(
     private val cookieAcquisitionRequestManager: CookieAcquisitionRequestManager,
     private val networkCookieManager: NetworkCookieManager,
     authRepository: AuthRepository,
-    environmentRepository: EnvironmentRepository,
     savedStateHandle: SavedStateHandle,
 ) : BaseViewModel<CookieAcquisitionState, CookieAcquisitionEvent, CookieAcquisitionAction>(
     initialState = savedStateHandle[KEY_STATE]
         ?: run {
-            val environmentUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
             val hostname = requireNotNull(
                 cookieAcquisitionRequestManager
                     .cookieAcquisitionRequestFlow
@@ -49,7 +45,8 @@ class CookieAcquisitionViewModel @Inject constructor(
                     ?.hostname,
             )
             CookieAcquisitionState(
-                environmentUrl = environmentUrl,
+                // The server that asked, which need not be the one selected for signing in.
+                environmentUrl = hostname,
                 hostname = hostname,
                 dialogState = null,
             )

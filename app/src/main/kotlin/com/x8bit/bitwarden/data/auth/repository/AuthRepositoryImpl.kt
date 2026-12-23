@@ -148,6 +148,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.time.Clock
 import javax.inject.Singleton
@@ -212,6 +214,8 @@ internal class AuthRepositoryImpl(
      * A scope intended for use when operating asynchronously.
      */
     private val ioScope = CoroutineScope(dispatcherManager.io)
+
+    private val signInMutex = Mutex()
 
     /**
      * The auth information to make the identity token request will need to be
@@ -1950,27 +1954,26 @@ internal class AuthRepositoryImpl(
     }
 
     /**
-     * Takes back what a sign-in changed that did not store its account. An account that was
-     * already on this device keeps its tokens and, if it is open, its SDK client.
+     * One sign-in at a time from the moment the server accepted it, so that an attempt that fails
+     * never takes back what another one stored. A token refresh does not wait here: an attempt can
+     * need one itself, and an account that is signed in keeps its tokens until the attempt succeeds.
      */
-    private fun undoLogin(
-        userId: String,
-        previousTokens: AccountTokensJson?,
-        isClientCreated: Boolean,
-    ) {
-        authDiskSource.storeAccountTokens(
-            userId = userId,
-            // A keyring account never uses the tokens of an ordinary sign-in.
-            accountTokens = previousTokens.takeUnless { isKeyringOrCorruptedAccount(userId) },
-        )
-        // A client created for this sign-in must not stay behind for a later one.
-        if (!isClientCreated) return
-        if (vaultRepository.isVaultUnlocked(userId = userId)) {
-            // The new client replaced the one the open vault was using.
-            vaultRepository.lockVault(userId = userId, isUserInitiated = false)
-        } else {
-            vaultSdkSource.clearCrypto(userId = userId)
-        }
+    private suspend fun <T> signInTransaction(block: suspend () -> T): T =
+        signInMutex.withLock { userStateManager.userStateTransaction(block) }
+
+    /**
+     * Whether the account is already on this device with another server than [environment].
+     */
+    private fun isStoredForAnotherServer(userId: String, environment: Environment): Boolean {
+        val stored = authDiskSource
+            .userState
+            ?.accounts
+            ?.get(userId)
+            ?.settings
+            ?.let { it.environmentUrlData.toEnvironmentUrlsOrDefault() }
+            ?: return false
+        return stored.baseIdentityUrlOrNull != environment.baseIdentityUrlOrNull ||
+            stored.baseApiUrlOrNull != environment.baseApiUrlOrNull
     }
 
     /**
@@ -1985,7 +1988,7 @@ internal class AuthRepositoryImpl(
         deviceData: DeviceDataModel?,
         orgIdentifier: String?,
         userConfirmedKeyConnector: Boolean,
-    ): LoginResult = userStateManager.userStateTransaction {
+    ): LoginResult = signInTransaction {
         val passwordPolicyInfo = loginResponse.masterPasswordPolicyOptions?.toPolicyInformation()
         val passwordPassesPolicy = if (password != null && passwordPolicyInfo != null) {
             passwordPassesPolicy(password = password, policyInfo = passwordPolicyInfo)
@@ -2000,26 +2003,43 @@ internal class AuthRepositoryImpl(
         )
         val profile = userStateJson.activeAccount.profile
         val userId = profile.userId
-        // What the account had before, if it is already on this device.
-        val previousTokens = authDiskSource.getAccountTokens(userId = userId)
+        // Before anything changes: the open vault, its client and its tokens belong to that server.
+        if (isStoredForAnotherServer(userId = userId, environment = environment)) {
+            return@signInTransaction LoginResult.Error(
+                errorMessage = ACCOUNT_ON_ANOTHER_SERVER_ERROR_MESSAGE,
+                error = IllegalStateException("The account is stored for another server."),
+            )
+        }
+        val accountTokens = AccountTokensJson(
+            accessToken = loginResponse.accessToken,
+            refreshToken = loginResponse.refreshToken,
+            expiresAtSec = clock.instant().epochSecond + loginResponse.expiresInSeconds,
+        )
+        val wasVaultUnlocked = vaultRepository.isVaultUnlocked(userId = userId)
+        var isTokenStoredForUnlock = false
         val blockedBeforeTokens = withAccountCreationLockIfAvailable {
             if (isKeyringOrCorruptedAccount(userId)) {
                 true
             } else {
                 vaultKeyringAccountStore?.beginOrdinaryLogin(userId)
-                authDiskSource.storeAccountTokens(
-                    userId = userId,
-                    accountTokens = AccountTokensJson(
-                        accessToken = loginResponse.accessToken,
-                        refreshToken = loginResponse.refreshToken,
-                        expiresAtSec = clock.instant().epochSecond + loginResponse.expiresInSeconds,
-                    ),
-                )
+                lifecycleGate.withGate {
+                    val isSignedIn = authDiskSource.userState?.accounts?.get(userId) != null &&
+                        authDiskSource.getAccountTokens(userId = userId)?.isLoggedIn == true
+                    // The unlock below can need tokens. An account that is signed in has its own,
+                    // and may refresh them meanwhile.
+                    if (!isSignedIn) {
+                        isTokenStoredForUnlock = true
+                        authDiskSource.storeAccountTokens(
+                            userId = userId,
+                            accountTokens = accountTokens,
+                        )
+                    }
+                }
                 false
             }
         }
         if (blockedBeforeTokens) {
-            return@userStateTransaction LoginResult.Error(
+            return@signInTransaction LoginResult.Error(
                 errorMessage = "This account uses Krotri sign-in on this device. " +
                     "Please sign in with your Krotri account.",
                 error = IllegalStateException(
@@ -2037,14 +2057,14 @@ internal class AuthRepositoryImpl(
                 .prepareClient(userId = userId, environment = environment)
                 .onSuccess { isClientCreated = it }
                 .onFailure {
-                    return@userStateTransaction LoginResult.Error(
+                    return@signInTransaction LoginResult.Error(
                         errorMessage = it.incompleteEnvironmentMessageOrNull(),
                         error = it,
                     )
                 }
             checkForVaultUnlockError(
                 onVaultUnlockError = { vaultUnlockError ->
-                    return@userStateTransaction vaultUnlockError.toLoginErrorResult()
+                    return@signInTransaction vaultUnlockError.toLoginErrorResult()
                 },
             ) {
                 val keyConnectorUrl = loginResponse
@@ -2071,7 +2091,7 @@ internal class AuthRepositoryImpl(
                     // we should ask him to confirm the domain
                     if (isNewKeyConnectorUser && isNotConfirmed) {
                         keyConnectorResponse = StartedOn(environment, loginResponse)
-                        return@userStateTransaction LoginResult.ConfirmKeyConnectorDomain(
+                        return@signInTransaction LoginResult.ConfirmKeyConnectorDomain(
                             domain = keyConnectorUrl,
                         )
                     }
@@ -2111,6 +2131,12 @@ internal class AuthRepositoryImpl(
                         } else {
                             lifecycleGate.setActiveUserInsideGate(latestUserStateJson.activeUserId)
                         }
+                        if (!isTokenStoredForUnlock) {
+                            authDiskSource.storeAccountTokens(
+                                userId = userId,
+                                accountTokens = accountTokens,
+                            )
+                        }
                         settingsRepository.hasUserLoggedInOrCreatedAccount = true
                         authDiskSource.userState = latestUserStateJson
                         isAccountStored = true
@@ -2119,7 +2145,7 @@ internal class AuthRepositoryImpl(
                 }
             }
             if (blockedBeforeUserState) {
-                return@userStateTransaction LoginResult.Error(
+                return@signInTransaction LoginResult.Error(
                     errorMessage = "This account uses Krotri sign-in on this device. " +
                         "Please sign in with your Krotri account.",
                     error = IllegalStateException(
@@ -2129,11 +2155,16 @@ internal class AuthRepositoryImpl(
             }
         } finally {
             if (!isAccountStored) {
-                undoLogin(
-                    userId = userId,
-                    previousTokens = previousTokens,
-                    isClientCreated = isClientCreated,
-                )
+                if (isTokenStoredForUnlock) {
+                    authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+                }
+                if (!wasVaultUnlocked && vaultRepository.isVaultUnlocked(userId = userId)) {
+                    // Opened by this attempt.
+                    vaultRepository.lockVault(userId = userId, isUserInitiated = false)
+                } else if (!wasVaultUnlocked && isClientCreated) {
+                    // A client created for this sign-in must not stay behind for a later one.
+                    vaultSdkSource.clearCrypto(userId = userId)
+                }
             }
             vaultKeyringAccountStore?.endOrdinaryLogin(userId)
         }
@@ -2529,6 +2560,10 @@ private data class StartedOn<T>(
     val environment: Environment,
     val value: T,
 )
+
+private const val ACCOUNT_ON_ANOTHER_SERVER_ERROR_MESSAGE: String =
+    "This account is already on this device with another server. " +
+        "Remove the account from this device first, then sign in again."
 
 private const val INCOMPLETE_ENVIRONMENT_ERROR_MESSAGE: String =
     "Enter a Server URL, or fill in all custom service URLs (Web Vault, API, Identity, and Icons)."

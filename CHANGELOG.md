@@ -15,6 +15,7 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 - Each sign-in uses one server from start to finish, and each account uses its own server settings for requests, device approval, push registration and the password hint.
 - "Remember me" for two-factor sign-in is kept per email address and server. A choice saved by an earlier build isn't used, so the code is asked for once more.
 - Sharing a Send is off, with an explanation, when the server has no web vault address.
-- Send links, website icons and links to the web vault use the server of the open account, also while another server is selected for adding an account.
+- Send links, website icons and links to the web vault, also the one under About, use the server of the open account, also while another server is selected for adding an account.
+- An account that is already on the device can't be signed in on another server. Remove it from the device first.
 - A sign-in that fails or is cancelled leaves an account that is already on the device signed in and open.
 - A device approval is answered by the account it was sent to, also after switching accounts.

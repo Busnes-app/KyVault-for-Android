@@ -4,10 +4,11 @@ import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.bitwarden.core.data.manager.BuildInfoManager
 import com.bitwarden.core.data.manager.util.deviceData
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.datasource.disk.model.FlightRecorderDataSet
 import com.bitwarden.data.datasource.disk.model.ServerConfig
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.ServerConfigRepository
-import com.bitwarden.data.repository.util.baseWebVaultUrlOrDefault
 import com.bitwarden.ui.platform.base.BaseViewModelTest
 import com.bitwarden.ui.util.asText
 import com.bitwarden.ui.util.concat
@@ -226,13 +227,16 @@ class AboutViewModelTest : BaseViewModelTest() {
     }
 
     @Test
-    fun `on WebVaultClick should emit NavigateToWebVault`() = runTest {
+    fun `on WebVaultClick should emit NavigateToWebVault of the open account`() = runTest {
+        environmentRepository.storedAccountEnvironment = Environment.SelfHosted(
+            environmentUrlData = EnvironmentUrlDataJson(base = "https://vault.example.com"),
+        )
         val viewModel = createViewModel(DEFAULT_ABOUT_STATE)
         viewModel.eventFlow.test {
             viewModel.trySendAction(AboutAction.WebVaultClick)
             assertEquals(
                 AboutEvent.NavigateToWebVault(
-                    vaultUrl = environmentRepository.environment.baseWebVaultUrlOrDefault,
+                    vaultUrl = "https://vault.example.com",
                 ),
                 awaitItem(),
             )
