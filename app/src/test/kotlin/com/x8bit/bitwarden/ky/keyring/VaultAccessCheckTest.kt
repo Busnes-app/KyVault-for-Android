@@ -10,6 +10,7 @@ import com.bitwarden.data.manager.appstate.AppStateManager
 import com.bitwarden.data.manager.appstate.model.AppForegroundState
 import com.bitwarden.network.model.BitwardenError
 import com.bitwarden.network.model.toBitwardenError
+import com.bitwarden.ui.platform.base.MainDispatcherExtension
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
@@ -20,10 +21,12 @@ import io.mockk.mockkStatic
 import io.mockk.runs
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -31,13 +34,16 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import java.util.concurrent.TimeUnit
 
+@ExtendWith(MainDispatcherExtension::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class VaultAccessCheckTest {
     private val userStateFlow = MutableStateFlow<UserStateJson?>(null)
     private val foregroundFlow = MutableStateFlow(AppForegroundState.BACKGROUNDED)
     private val authDiskSource = mockk<AuthDiskSource> {
-        every { userState } answers { userStateFlow.value }
+        every { userState } answers { this@VaultAccessCheckTest.userStateFlow.value }
         every { this@mockk.userStateFlow } returns this@VaultAccessCheckTest.userStateFlow
         every { hasKeyringAccountProvenance(any()) } returns false
     }
@@ -78,7 +84,7 @@ class VaultAccessCheckTest {
         setAccounts("other", "krotri-1", "lost")
         every { authDiskSource.hasKeyringAccountProvenance("lost") } returns true
 
-        assertEquals(VaultAccessCheck.Outcome.DONE, createCheck().run())
+        assertEquals(VaultAccessCheck.Outcome.DONE, createCheck(testDispatchers()).run())
 
         verify(exactly = 1) {
             authRepository.refreshAccessTokenSynchronously("krotri-1")
@@ -106,7 +112,7 @@ class VaultAccessCheckTest {
                     } else {
                         VaultAccessCheck.Outcome.DONE
                     }
-                    assertEquals(expected, createCheck().run(), "HTTP $code")
+                    assertEquals(expected, createCheck(testDispatchers()).run(), "HTTP $code")
                 }
                 verify(exactly = 6) { authRepository.refreshAccessTokenSynchronously("krotri-2") }
             } finally {
@@ -118,8 +124,7 @@ class VaultAccessCheckTest {
     fun `check ends only after a deletion has ended, but not later than a minute`() = runTest {
         setAccounts("krotri-1")
         every { accountStore.isSignOutPending("krotri-1") } returns true
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val check = createCheck(FakeDispatcherManager(io = dispatcher))
+        val check = createCheck(testDispatchers())
 
         val first = async { check.run() }
         advanceTimeBy(5_000L)
@@ -160,6 +165,10 @@ class VaultAccessCheckTest {
         }
         assertTrue(specs.map { it.initialDelay }.distinct().size > 1)
     }
+
+    /** The time limit in the check needs the clock of the running test. */
+    private fun TestScope.testDispatchers() =
+        FakeDispatcherManager(io = StandardTestDispatcher(testScheduler))
 
     private fun setAccounts(vararg userIds: String) {
         userStateFlow.value = UserStateJson(

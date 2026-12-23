@@ -281,6 +281,7 @@ class AuthRepositoryTest {
         every { logout(any(), any()) } just runs
         every { softLogout(any(), any()) } just runs
         every { pauseKeyringAccount(any(), any()) } just runs
+        every { endKeyringAccount(any()) } just runs
     }
 
     private val mutableLogoutFlow = bufferedMutableSharedFlow<NotificationLogoutData>()
