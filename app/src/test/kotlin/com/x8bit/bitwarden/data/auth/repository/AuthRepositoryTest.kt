@@ -10098,7 +10098,7 @@ private val GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS = GetTokenResponseJson.
         masterPasswordUnlock = MasterPasswordUnlockDataJson(
             kdf = KdfJson(
                 kdfType = KdfTypeJson.ARGON2_ID,
-                iterations = 600000,
+                iterations = 3,
                 memory = 16,
                 parallelism = 4,
             ),
