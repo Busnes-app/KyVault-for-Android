@@ -33,6 +33,7 @@ import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
 import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflightClient
 import com.x8bit.bitwarden.ky.keyring.VaultBrowserAllowList
 import com.x8bit.bitwarden.ky.keyring.VaultBrowserSelection
+import com.x8bit.bitwarden.ky.keyring.VaultAccessClock
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyRecordFormat
@@ -49,6 +50,7 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
+import java.io.File
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,9 +63,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import javax.crypto.Cipher
+import org.junit.jupiter.api.io.TempDir
 
 @Suppress("LargeClass")
 class VaultUnlockViewModelTest : BaseViewModelTest() {
+
+    @TempDir
+    lateinit var tempDir: File
 
     private val mutableUserStateFlow = MutableStateFlow<UserState?>(DEFAULT_USER_STATE)
     private val authRepository = mockk<AuthRepository> {
@@ -2096,8 +2102,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
     fun `keyring account paused by an outage unlocks again once the server answers`() = runTest {
         var nowMs = 0L
         val store = createKeyringStore { nowMs }
-        store.recordOutage(USER_ID)
-        nowMs = VaultKeyringAccountStore.OUTAGE_LIMIT_MS
+        nowMs = VaultAccessClock.LIMIT_MS
         every { authRepository.refreshAccessTokenSynchronously(USER_ID) } returns
             IOException("offline").asFailure()
 
@@ -2106,12 +2111,40 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         assertEquals(false, offlineState.isBiometricsValid)
 
         every { authRepository.refreshAccessTokenSynchronously(USER_ID) } answers {
-            store.endOutage(USER_ID)
+            store.confirmAccess(USER_ID, at = store.currentTime())
             "token".asSuccess()
         }
         val onlineState = createKeyringViewModel(store = store).stateFlow.value
         assertEquals(null, onlineState.accessPause)
         assertEquals(true, onlineState.isBiometricsValid)
+    }
+
+    @Test
+    fun `access that ends while the screen is open is shown and asked for again on return`() {
+        var nowMs = 0L
+        val store = createKeyringStore { nowMs }
+        every { authRepository.refreshAccessTokenSynchronously(USER_ID) } returns
+            IOException("offline").asFailure()
+        val viewModel = createKeyringViewModel(store = store)
+        viewModel.trySendAction(VaultUnlockAction.Resumed)
+        assertEquals(null, viewModel.stateFlow.value.accessPause)
+        verify(exactly = 0) { authRepository.refreshAccessTokenSynchronously(any()) }
+
+        nowMs = VaultAccessClock.LIMIT_MS
+        viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockClick)
+        assertEquals(
+            VaultKeyringAccountStore.AccessPause.OUTAGE,
+            viewModel.stateFlow.value.accessPause,
+        )
+        verify(exactly = 1) { authRepository.refreshAccessTokenSynchronously(USER_ID) }
+
+        every { authRepository.refreshAccessTokenSynchronously(USER_ID) } answers {
+            store.confirmAccess(USER_ID, at = store.currentTime())
+            "token".asSuccess()
+        }
+        viewModel.trySendAction(VaultUnlockAction.Resumed)
+        assertEquals(null, viewModel.stateFlow.value.accessPause)
+        assertEquals(true, viewModel.stateFlow.value.isBiometricsValid)
     }
 
     @Test
@@ -2138,7 +2171,10 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         VaultKeyringAccountStore(
             prefs = FakeSharedPreferences(),
             packageName = "org.kysecurity.vault",
-            nowMs = nowMs,
+            accessClock = VaultAccessClock(
+                dir = tempDir,
+                now = { VaultAccessClock.PhoneTime(nowMs(), nowMs(), boot = 1) },
+            ),
         ).apply {
             registerOrVerifyAccount(
                 VaultKeyringAccountStore.KeyringAccountMetadata(
@@ -2150,6 +2186,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                     hasMasterPassword = false,
                 ),
             )
+            commitSignIn(USER_ID)
         }
 
     private fun createKeyringViewModel(

@@ -34,6 +34,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.UserState
 import com.x8bit.bitwarden.data.credentials.manager.BitwardenCredentialManager
 import com.x8bit.bitwarden.data.credentials.manager.CredentialManagerPendingIntentManager
 import com.x8bit.bitwarden.data.credentials.model.GetCredentialsRequest
+import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -52,6 +53,7 @@ class CredentialProviderProcessorImpl(
     private val bitwardenCredentialManager: BitwardenCredentialManager,
     private val pendingIntentManager: CredentialManagerPendingIntentManager,
     private val clock: Clock,
+    private val vaultLockManager: VaultLockManager,
     dispatcherManager: DispatcherManager,
 ) : CredentialProviderProcessor {
 
@@ -102,7 +104,9 @@ class CredentialProviderProcessorImpl(
         }
 
         // Return an unlock action if the current account is locked.
-        if (!userState.activeAccount.isVaultUnlocked) {
+        if (!userState.activeAccount.isVaultUnlocked ||
+            !vaultLockManager.isVaultUnlocked(userId = userState.activeUserId)
+        ) {
             Timber.d("Vault is locked. Requesting unlock.")
             val authenticationAction = AuthenticationAction(
                 title = context.getString(BitwardenString.unlock),

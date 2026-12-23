@@ -9,6 +9,7 @@ import com.bitwarden.core.InitUserCryptoRequest
 import com.bitwarden.core.WrappedAccountCryptographicState
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.crypto.Kdf
+import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
@@ -25,6 +26,7 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.ScopedVaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.InitializeCryptoResult
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCipher
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.confirmVerified
@@ -239,6 +241,34 @@ class AuthenticatorBridgeRepositoryTest {
 
         assertTrue(repository.getSharedAccounts().accounts.isEmpty())
     }
+
+    @Test
+    fun `getSharedAccounts should leave out an account whose access ends while it is read`() =
+        runTest {
+            val store = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            )
+            val repository = AuthenticatorBridgeRepositoryImpl(
+                authDiskSource = fakeAuthDiskSource,
+                vaultDiskSource = vaultDiskSource,
+                scopedVaultSdkSource = scopedVaultSdkSource,
+                vaultKeyringAccountStore = store,
+            )
+            assertEquals(BOTH_ACCOUNT_SUCCESS, repository.getSharedAccounts())
+
+            // The first account is refused only after its codes were read.
+            every { scopedVaultSdkSource.clearCrypto(USER_2_ID) } answers {
+                store.recordRefusal(USER_1_ID)
+            }
+
+            assertEquals(
+                listOf(USER_2_ID),
+                repository.getSharedAccounts().accounts.map { it.userId },
+            )
+            // Another test verifies the calls in full.
+            clearMocks(scopedVaultSdkSource, vaultDiskSource)
+        }
 
     @Test
     @Suppress("MaxLineLength")

@@ -52,6 +52,7 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -194,6 +195,8 @@ class VaultUnlockViewModel @AssistedInject constructor(
      */
     private var pendingKeyringPrompt: PendingKeyringPrompt? = null
 
+    private var accessRetryJob: Job? = null
+
     init {
         authRepository
             .userStateFlow
@@ -235,6 +238,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
             is VaultUnlockAction.SwitchAccountClick -> handleSwitchAccountClick(action)
             VaultUnlockAction.BiometricsLockOut -> handleBiometricsLockOut()
             VaultUnlockAction.BiometricsUnlockClick -> handleBiometricsUnlockClick()
+            VaultUnlockAction.Resumed -> handleResumed()
             is VaultUnlockAction.BiometricsUnlockSuccess -> handleBiometricsUnlockSuccess(action)
             VaultUnlockAction.UnlockClick -> handleUnlockClick()
             VaultUnlockAction.KrotriUnlockClick -> {
@@ -336,7 +340,29 @@ class VaultUnlockViewModel @AssistedInject constructor(
         authRepository.logout(reason = LogoutReason.Biometrics.Lockout)
     }
 
+    /** Access may have ended while this screen was open or out of sight. */
+    private fun handleResumed() {
+        if (vaultKeyringAccountStore.accessPause(state.userId) == state.accessPause) {
+            retryAccessAfterOutage()
+        } else {
+            showCurrentAccess()
+        }
+    }
+
+    private fun showCurrentAccess() {
+        handleUserStateUpdateReceive(
+            VaultUnlockAction.Internal.UserStateUpdateReceive(
+                userState = authRepository.userStateFlow.value,
+            ),
+        )
+    }
+
     private fun handleBiometricsUnlockClick() {
+        if (vaultKeyringAccountStore.accessPause(state.userId) != null) {
+            pendingKeyringPrompt = null
+            showCurrentAccess()
+            return
+        }
         if (vaultKeyringAccountStore.isKeyringAccount(state.userId)) {
             val kind = vaultKeyringAccountStore.getAccountKind(state.userId)
             if (kind == null) {
@@ -938,18 +964,15 @@ class VaultUnlockViewModel @AssistedInject constructor(
     private fun retryAccessAfterOutage() {
         val userId = state.userId
         if (state.accessPause != VaultKeyringAccountStore.AccessPause.OUTAGE) return
-        viewModelScope.launch {
+        if (accessRetryJob?.isActive == true) return
+        accessRetryJob = viewModelScope.launch {
             withContext(dispatcherManager.io) {
                 authRepository.refreshAccessTokenSynchronously(userId = userId)
             }
             if (vaultKeyringAccountStore.accessPause(userId) !=
                 VaultKeyringAccountStore.AccessPause.OUTAGE
             ) {
-                sendAction(
-                    VaultUnlockAction.Internal.UserStateUpdateReceive(
-                        userState = authRepository.userStateFlow.value,
-                    ),
-                )
+                showCurrentAccess()
             }
         }
     }
@@ -1215,6 +1238,11 @@ sealed class VaultUnlockAction {
      * The user has clicked the biometrics button.
      */
     data object BiometricsUnlockClick : VaultUnlockAction()
+
+    /**
+     * The screen has come to the foreground.
+     */
+    data object Resumed : VaultUnlockAction()
 
     /**
      * The user has received a successful response from the biometrics call.

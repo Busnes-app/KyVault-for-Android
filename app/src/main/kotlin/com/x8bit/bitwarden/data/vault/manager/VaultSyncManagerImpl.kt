@@ -59,6 +59,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -344,14 +345,19 @@ internal class VaultSyncManagerImpl(
         }
 
         return syncService.sync().fold(
-            onSuccess = { syncResponse ->
-                if (authDiskSource.hasKeyringAccountProvenance(userId = userId) &&
-                    !syncResponse.isCompleteFor(userId = userId)
+            onSuccess = { serverResponse ->
+                val isKeyring = authDiskSource.hasKeyringAccountProvenance(userId = userId)
+                if (isKeyring &&
+                    !VaultKeyringUuid.equalsCanonical(serverResponse.profile.id, userId)
                 ) {
-                    // Storing this would delete local data the server never said was gone.
-                    val error = IllegalStateException("Incomplete sync response.")
+                    val error = IllegalStateException("Sync response of another account.")
                     updateVaultStateFlowsToError(throwable = error)
                     return SyncVaultDataResult.Error(throwable = error)
+                }
+                val syncResponse = if (isKeyring) {
+                    serverResponse.keepingLocalData(userId = userId)
+                } else {
+                    serverResponse
                 }
                 userStateManager.userStateTransaction {
                     val localSecurityStamp = authDiskSource.userState?.activeAccount?.profile?.stamp
@@ -402,6 +408,22 @@ internal class VaultSyncManagerImpl(
         )
     }
 
+    /**
+     * Fills in every part this response leaves out with what is stored locally. The server never
+     * said that it was gone, and storing the response would delete it.
+     */
+    private suspend fun SyncResponseJson.keepingLocalData(userId: String): SyncResponseJson = copy(
+        ciphers = ciphers ?: vaultDiskSource.getCiphers(userId = userId),
+        folders = folders ?: vaultDiskSource.getFolders(userId = userId),
+        collections = collections ?: vaultDiskSource.getCollectionsFlow(userId = userId).first(),
+        sends = sends ?: vaultDiskSource.getSendsFlow(userId = userId).first(),
+        domains = domains ?: vaultDiskSource.getDomainsFlow(userId = userId).first(),
+        profile = profile.copy(
+            securityStamp = profile.securityStamp
+                ?: authDiskSource.userState?.accounts?.get(userId)?.profile?.stamp,
+        ),
+    )
+
     private suspend fun unlockVaultForOrganizationsIfNecessary(
         syncResponse: SyncResponseJson,
     ) {
@@ -431,10 +453,14 @@ internal class VaultSyncManagerImpl(
                 profile.accountKeys.toAccountCryptographicState(privateKey = it)
             }
             val v2UpgradeToken = syncResponse.userDecryption?.v2UpgradeToken
-            storeAccountCryptographicState(
-                userId = userId,
-                accountCryptographicState = accountCryptographicState,
-            )
+            // A keyring account may have no private key yet. What the answer leaves out isn't gone.
+            val isKeyring = hasKeyringAccountProvenance(userId = userId)
+            if (accountCryptographicState != null || !isKeyring) {
+                storeAccountCryptographicState(
+                    userId = userId,
+                    accountCryptographicState = accountCryptographicState,
+                )
+            }
             storeV2UpgradeToken(userId = userId, v2UpgradeToken = v2UpgradeToken)
             if (accountCryptographicState != null &&
                 v2UpgradeToken != null &&
@@ -448,18 +474,20 @@ internal class VaultSyncManagerImpl(
                     ),
                 )
             }
-            storeOrganizationKeys(
-                userId = userId,
-                organizationKeys = profile.organizations
-                    .orEmpty()
-                    .filter { it.key != null }
-                    .associate { it.id to requireNotNull(it.key) },
-            )
+            if (profile.organizations != null || !isKeyring) {
+                storeOrganizationKeys(
+                    userId = userId,
+                    organizationKeys = profile.organizations
+                        .orEmpty()
+                        .filter { it.key != null }
+                        .associate { it.id to requireNotNull(it.key) },
+                )
+                storeOrganizations(userId = userId, organizations = profile.organizations)
+            }
             storeShouldUseKeyConnector(
                 userId = userId,
                 shouldUseKeyConnector = profile.shouldUseKeyConnector,
             )
-            storeOrganizations(userId = userId, organizations = profile.organizations)
         }
     }
 
@@ -611,13 +639,6 @@ internal class VaultSyncManagerImpl(
 /**
  * Convenience function to extract the private key from the [SyncResponseJson.Profile] response.
  */
-/** Whether this response is about [userId] and has every part that replaces local data. */
-private fun SyncResponseJson.isCompleteFor(userId: String): Boolean =
-    VaultKeyringUuid.equalsCanonical(profile.id, userId) &&
-        profile.securityStamp != null &&
-        profile.privateKeyOrNull() != null &&
-        listOf(ciphers, folders, collections, sends).all { it != null }
-
 private fun SyncResponseJson.Profile.privateKeyOrNull(): String? =
     this.accountKeys?.publicKeyEncryptionKeyPair?.wrappedPrivateKey
         ?: this.privateKey

@@ -1019,33 +1019,81 @@ class VaultSyncManagerTest {
         }
 
     @Test
-    fun `incomplete sync answer for a keyring account replaces and pauses nothing`() = runTest {
-        fakeAuthDiskSource.userState = MOCK_USER_STATE
-        fakeAuthDiskSource.storeKeyringAccountProvenance(userId = "mockId-1", isKeyring = true)
-        val complete = createMockSyncResponse(number = 1)
-        val incompleteAnswers = listOf(
-            complete.copy(ciphers = null),
-            complete.copy(folders = null),
-            complete.copy(collections = null),
-            complete.copy(sends = null),
-            complete.copy(profile = createMockProfile(number = 1, id = "mockId-2")),
-            complete.copy(profile = createMockProfile(number = 1, securityStamp = null)),
-            complete.copy(
-                profile = createMockProfile(number = 1, privateKey = null, accountKeys = null),
-            ),
-        )
-        for (answer in incompleteAnswers) {
-            coEvery { syncService.sync() } returns answer.asSuccess()
+    fun `sync answer about another account replaces and pauses nothing for a keyring account`() =
+        runTest {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
+            fakeAuthDiskSource.storeKeyringAccountProvenance(userId = "mockId-1", isKeyring = true)
+            coEvery { syncService.sync() } returns createMockSyncResponse(number = 1)
+                .copy(profile = createMockProfile(number = 1, id = "mockId-2"))
+                .asSuccess()
 
             val result = vaultSyncManager.syncForResult(forced = true)
 
             assertTrue(result is SyncVaultDataResult.Error, "$result")
+            coVerify(exactly = 0) {
+                vaultDiskSource.replaceVaultData(userId = any(), vault = any())
+                userLogoutManager.logout(userId = any(), reason = any())
+            }
+            assertEquals(MOCK_USER_STATE, fakeAuthDiskSource.userState)
         }
-        coVerify(exactly = 0) {
-            vaultDiskSource.replaceVaultData(userId = any(), vault = any())
-            userLogoutManager.logout(userId = any(), reason = any())
+
+    @Test
+    fun `sync keeps the local data of a keyring account that the answer leaves out`() = runTest {
+        val userId = "mockId-1"
+        fakeAuthDiskSource.userState = MOCK_USER_STATE
+        fakeAuthDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+        val cryptographicState = createMockWrappedAccountCryptographicState(number = 1)
+        fakeAuthDiskSource.storeAccountCryptographicState(userId, cryptographicState)
+        val local = createMockSyncResponse(number = 1)
+        fakeAuthDiskSource.storeOrganizations(userId, local.profile.organizations)
+        coEvery { vaultDiskSource.getCiphers(userId) } returns local.ciphers.orEmpty()
+        coEvery { vaultDiskSource.getFolders(userId) } returns local.folders.orEmpty()
+        every { vaultDiskSource.getCollectionsFlow(userId) } returns
+            flowOf(local.collections.orEmpty())
+        every { vaultDiskSource.getSendsFlow(userId) } returns flowOf(local.sends.orEmpty())
+        every { vaultDiskSource.getDomainsFlow(userId) } returns flowOf(local.domains)
+        coEvery { vaultDiskSource.replaceVaultData(userId, any()) } just runs
+        coEvery { vaultSdkSource.initializeOrganizationCrypto(any(), any()) } returns
+            InitializeCryptoResult.Success.asSuccess()
+        coEvery { syncService.sync() } returns local
+            .copy(
+                ciphers = null,
+                folders = null,
+                collections = null,
+                sends = null,
+                domains = null,
+                profile = createMockProfile(
+                    number = 1,
+                    securityStamp = null,
+                    privateKey = null,
+                    accountKeys = null,
+                    organizations = null,
+                ),
+            )
+            .asSuccess()
+
+        val result = vaultSyncManager.syncForResult(forced = true)
+
+        assertTrue(result is SyncVaultDataResult.Success, "$result")
+        coVerify(exactly = 1) {
+            vaultDiskSource.replaceVaultData(
+                userId = userId,
+                vault = match {
+                    it.ciphers == local.ciphers &&
+                        it.folders == local.folders &&
+                        it.collections == local.collections &&
+                        it.sends == local.sends &&
+                        it.domains == local.domains
+                },
+            )
         }
-        assertEquals(MOCK_USER_STATE, fakeAuthDiskSource.userState)
+        verify(exactly = 0) { userLogoutManager.logout(userId = any(), reason = any()) }
+        fakeAuthDiskSource.assertAccountCryptographicState(userId, cryptographicState)
+        fakeAuthDiskSource.assertOrganizations(userId, local.profile.organizations)
+        assertEquals(
+            MOCK_USER_STATE.activeAccount.profile.stamp,
+            fakeAuthDiskSource.userState?.activeAccount?.profile?.stamp,
+        )
     }
 
     @Test

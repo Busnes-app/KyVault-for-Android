@@ -34,6 +34,10 @@ private const val SIGN_OUT_INCOMPLETE_MESSAGE: String =
     "Some data of the signed-out account could not be deleted. " +
         "This is tried again the next time the app starts."
 
+private const val SIGN_OUT_NOT_STARTED_MESSAGE: String =
+    "This phone could not save that you are signing out, so nothing was deleted and you are " +
+        "still signed in. Free up some storage and try again."
+
 /**
  * Primary implementation of [UserLogoutManager].
  */
@@ -93,10 +97,13 @@ internal class UserLogoutManagerImpl(
         lifecycleGate.requestAccountInvalidation(userId)
         var ableToSwitchToNewAccount = false
         var deletionEpoch = 0L
-        lifecycleGate.withGate {
+        val hasStarted = lifecycleGate.withGate {
             lifecycleGate.bumpAccountInvalidatedInsideGate(userId)
-            if (isKeyring) {
-                vaultKeyringAccountStore?.recordSignOut(userId)
+            // Nothing is deleted before the sign-out is on disk, or a restart could not finish it.
+            if (isKeyring && vaultKeyringAccountStore?.isSignOutPending(userId) == false &&
+                !vaultKeyringAccountStore.recordSignOut(userId)
+            ) {
+                return@withGate false
             }
             ableToSwitchToNewAccount = switchUserIfAvailable(
                 currentUserId = userId,
@@ -119,6 +126,12 @@ internal class UserLogoutManagerImpl(
                 // Re-assert durable provenance when kind removal failed so the account stays closed.
                 authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
             }
+            true
+        }
+        if (!hasStarted) {
+            Timber.w("Keyring sign-out could not be recorded")
+            mainScope.launch { toastManager.show(message = SIGN_OUT_NOT_STARTED_MESSAGE) }
+            return
         }
         clearAuxiliaryDiskSources(userId = userId)
         if (!ableToSwitchToNewAccount) {
@@ -138,7 +151,9 @@ internal class UserLogoutManagerImpl(
         lifecycleGate.requestAccountInvalidation(userId)
         lifecycleGate.withGate {
             lifecycleGate.bumpAccountInvalidatedInsideGate(userId)
-            vaultKeyringAccountStore?.recordRefusal(userId)
+            if (vaultKeyringAccountStore?.recordRefusal(userId) == false) {
+                Timber.w("The refusal could not be stored")
+            }
             vaultSdkSource.clearCrypto(userId = userId)
         }
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))

@@ -2320,7 +2320,6 @@ class VaultKeyringSignInCoordinatorTest {
             assertTrue(h.coordinator.commitBiometricCacheSave(signInToCacheOffer(h).cipher))
 
             h.accountStore.recordRefusal(testUserUuid)
-            h.accountStore.recordOutage(testUserUuid)
             h.accountStore.recordSignOut(testUserUuid)
             isCommitFailing = true
             assertFalse(h.accountStore.clearAccount(testUserUuid))
@@ -2341,6 +2340,37 @@ class VaultKeyringSignInCoordinatorTest {
                     is VaultUserKeyStore.PrepareResult.Ready,
             )
         }
+
+    @Test
+    fun `sign-in whose last write fails is rolled back and keeps the pause`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val prefs = RestartablePreferences()
+        val h = createHarness(prefs = prefs)
+        signInToCacheOffer(h)
+        val earlierTokens = AccountTokensJson(accessToken = "earlier", refreshToken = "earlier")
+        h.authDiskSource.storeAccountTokens(testUserUuid, earlierTokens)
+        h.accountStore.recordRefusal(testUserUuid)
+        prefs.isDiskFull = true
+
+        assertTrue(
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+                is VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl,
+        )
+        h.flowManager
+            .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+            .await()
+        val state = withTimeout(5_000L) {
+            h.coordinator.stateFlow.first { it is VaultKeyringSignInCoordinator.SignInState.Error }
+        } as VaultKeyringSignInCoordinator.SignInState.Error
+
+        assertEquals(VaultKeyringErrorCode.UNAVAILABLE, state.code)
+        h.authDiskSource.assertAccountTokens(testUserUuid, earlierTokens)
+        assertEquals(
+            VaultKeyringAccountStore.AccessPause.REFUSED,
+            h.accountStore.accessPause(testUserUuid),
+        )
+        assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
+    }
 
     private suspend fun signInToCacheOffer(
         h: Harness,

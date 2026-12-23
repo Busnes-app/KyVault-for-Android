@@ -32,8 +32,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bitwarden.ui.platform.base.util.EventsEffect
+import com.bitwarden.ui.platform.base.util.LifecycleEventEffect
 import com.bitwarden.ui.platform.base.util.standardHorizontalMargin
 import com.bitwarden.ui.platform.components.account.BitwardenAccountActionItem
 import com.bitwarden.ui.platform.components.account.BitwardenAccountSwitcher
@@ -101,6 +103,12 @@ fun VaultUnlockScreen(
     LaunchedEffect(state.requiresBiometricsLogin) {
         if (state.requiresBiometricsLogin && !biometricsManager.isBiometricsSupported) {
             viewModel.trySendAction(VaultUnlockAction.BiometricsNoLongerSupported)
+        }
+    }
+
+    LifecycleEventEffect { _, event ->
+        if (event == Lifecycle.Event.ON_RESUME) {
+            viewModel.trySendAction(VaultUnlockAction.Resumed)
         }
     }
 
@@ -383,8 +391,8 @@ fun VaultUnlockScreen(
                         }
 
                         VaultKeyringAccountStore.AccessPause.OUTAGE -> {
-                            "Krotri Vault could not be reached for 24 hours, so your vault is " +
-                                "locked. Your data on this phone is kept. Connect to the " +
+                            "Krotri Vault has not confirmed your sign-in for 24 hours, so your " +
+                                "vault is locked. Your data on this phone is kept. Connect to the " +
                                 "internet and open the app again, or sign in with Krotri."
                         }
                     },

@@ -44,7 +44,9 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.model.InitializeCryptoResul
 import com.x8bit.bitwarden.data.vault.manager.model.VaultStateEvent
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.data.vault.repository.util.statusFor
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeTokenJson
+import com.x8bit.bitwarden.ky.keyring.VaultAccessClock
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyRecordFormat
@@ -71,6 +73,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -267,6 +270,107 @@ class VaultLockManagerTest {
                 expectNoEvents()
             }
         }
+
+    @Test
+    fun `open keyring vault is locked at the moment its time without the server ends`() = runTest {
+        var nowMs = 0L
+        val store = createTimedKeyringStore { testDispatcher.scheduler.currentTime + nowMs }
+        val manager = createKeyringLockManager(store)
+        manager.syncVaultState(userId = USER_ID)
+        testDispatcher.scheduler.advanceTimeBy(VaultAccessClock.LIMIT_MS - 1L)
+        // A success in the meantime gives more time.
+        store.confirmAccess(USER_ID, at = store.currentTime())
+        testDispatcher.scheduler.advanceTimeBy(VaultAccessClock.LIMIT_MS - 1L)
+        assertEquals(
+            VaultUnlockData.Status.UNLOCKED,
+            manager.vaultUnlockDataStateFlow.value.statusFor(USER_ID),
+        )
+
+        testDispatcher.scheduler.advanceTimeBy(2L)
+        assertNull(manager.vaultUnlockDataStateFlow.value.statusFor(USER_ID))
+
+        // Nothing opens it again before the next success.
+        manager.syncVaultState(userId = USER_ID)
+        assertNull(manager.vaultUnlockDataStateFlow.value.statusFor(USER_ID))
+        nowMs = 1L
+        store.confirmAccess(USER_ID, at = store.currentTime())
+        manager.syncVaultState(userId = USER_ID)
+        assertTrue(manager.isVaultUnlocked(USER_ID))
+    }
+
+    @Test
+    fun `every way into an open vault locks it when its time ended while the phone slept`() =
+        runTest {
+            // The timer never runs here, as on a sleeping phone.
+            val waysIn = mapOf<String, (VaultLockManager) -> Unit>(
+                "query" to { assertFalse(it.isVaultUnlocked(USER_ID)) },
+                "foreground" to {
+                    fakeAppStateManager.appForegroundState = AppForegroundState.FOREGROUNDED
+                },
+                "screen on" to { broadcastReceiver.captured.onReceive(context, Intent()) },
+            )
+            for ((name, wayIn) in waysIn) {
+                fakeAppStateManager.appForegroundState = AppForegroundState.BACKGROUNDED
+                var nowMs = 0L
+                val store = createTimedKeyringStore { nowMs }
+                broadcastReceiver.clear()
+                val manager = createKeyringLockManager(store)
+                manager.syncVaultState(userId = USER_ID)
+                assertTrue(manager.isVaultUnlocked(USER_ID), name)
+
+                nowMs = VaultAccessClock.LIMIT_MS
+                wayIn(manager)
+
+                assertNull(manager.vaultUnlockDataStateFlow.value.statusFor(USER_ID), name)
+            }
+        }
+
+    private fun createTimedKeyringStore(nowMs: () -> Long): VaultKeyringAccountStore =
+        VaultKeyringAccountStore(
+            prefs = FakeSharedPreferences(),
+            packageName = "org.kysecurity.vault",
+            accessClock = VaultAccessClock(
+                dir = tempDir,
+                now = { VaultAccessClock.PhoneTime(wallMs = 0L, elapsedMs = nowMs(), boot = 1) },
+            ),
+        ).apply {
+            registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = USER_ID,
+                    issuer = "https://id.krotri.app",
+                    orgId = "org-1",
+                    kyUserId = "ky-1",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+            commitSignIn(USER_ID)
+        }
+
+    private fun createKeyringLockManager(store: VaultKeyringAccountStore): VaultLockManager {
+        coEvery {
+            vaultSdkSource.getUserEncryptionKey(userId = USER_ID)
+        } returns "UserEncryptionKey".asSuccess()
+        return VaultLockManagerImpl(
+            lifecycleGate = VaultKeyringLifecycleGate(),
+            context = context,
+            clock = FIXED_CLOCK,
+            realtimeManager = realtimeManager,
+            authDiskSource = fakeAuthDiskSource,
+            authSdkSource = authSdkSource,
+            vaultSdkSource = vaultSdkSource,
+            settingsRepository = settingsRepository,
+            appStateManager = fakeAppStateManager,
+            userLogoutManager = userLogoutManager,
+            trustedDeviceManager = trustedDeviceManager,
+            dispatcherManager = fakeDispatcherManager,
+            kdfManager = kdfManager,
+            pinProtectedUserKeyManager = pinProtectedUserKeyManager,
+            passwordPolicyManager = passwordPolicyManager,
+            keyRotationManager = keyRotationManager,
+            vaultKeyringAccountStore = store,
+        )
+    }
 
     @Test
     fun `isActiveUserUnlockingFlow should emit according to the current lock state`() = runTest {

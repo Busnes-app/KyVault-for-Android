@@ -660,8 +660,8 @@ class VaultUserKeyStore(
 
     /**
      * Decrypts the cached 64-byte user key using the authenticated [CryptoObject] [cipher].
-     * An AAD/scope mismatch or tag failure wipes the record and aliases. A Keystore error keeps
-     * them.
+     * An AAD/scope mismatch, a tag failure or a permanently invalidated key wipes the record and
+     * aliases. Any other Keystore error keeps them.
      */
     fun finishUnlock(
         authenticatedCipher: Cipher,
@@ -707,6 +707,10 @@ class VaultUserKeyStore(
                 )
             }
         } catch (_: AEADBadTagException) {
+            wipeLocked()
+            DecryptResult.Invalidated
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            // This key never works again, so signing in has to save a new one.
             wipeLocked()
             DecryptResult.Invalidated
         } catch (_: GeneralSecurityException) {

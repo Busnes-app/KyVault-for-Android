@@ -20,10 +20,13 @@ object VaultRefreshTierClassifier {
          */
         REFUSED,
 
-        /** `ky_error: "session_expired"`: the account is in order, cached unlock keeps working. */
+        /**
+         * `ky_error: "session_expired"`: the account is in order and cached unlock keeps working,
+         * but this is no success, so access pauses 24 hours after the last one.
+         */
         EXPIRED,
 
-        /** No usable answer: access pauses once this has lasted 24 hours. */
+        /** No usable answer: access pauses 24 hours after the last success. */
         UNAVAILABLE,
     }
 

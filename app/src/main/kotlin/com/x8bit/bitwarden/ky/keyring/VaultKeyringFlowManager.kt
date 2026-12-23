@@ -882,8 +882,8 @@ class VaultKeyringFlowManager(
                     )
                 }
 
-                if (accountStore.isWipePending(userId)) {
-                    // Finish an earlier wipe, which would otherwise block this sign-in.
+                if (accountStore.isWipePending(userId) || accountStore.isSignOutPending(userId)) {
+                    // Finish what an earlier wipe or sign-out left, so this starts afresh.
                     accountStore.clearAccount(userId)
                 }
                 val isFreshRegistration = !accountStore.hasValidKindRecord(userId)
@@ -974,6 +974,7 @@ class VaultKeyringFlowManager(
                                         "Keyring sign-in invalidated during account commit.",
                                     )
                                 }
+                                accountStore.commitSignIn(userId)
                                 lifecycleGate.postCommitFlowSnapshot(
                                     original = ctx.flowSnapshot,
                                     committedTarget = targetSessionSnapshot,

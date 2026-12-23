@@ -712,6 +712,7 @@ internal class AuthRepositoryImpl(
             token to lifecycleGate.captureSessionSnapshot(userId)
         } ?: return IllegalStateException("Must be logged in.").asFailure()
         var refreshTierHandled = false
+        val askedAt = vaultKeyringAccountStore?.currentTime()
         return identityService
             .refreshTokenSynchronously(
                 userId = userId,
@@ -853,7 +854,7 @@ internal class AuthRepositoryImpl(
                                             refreshTokenResponse.expiresIn,
                                     ),
                                 )
-                                vaultKeyringAccountStore?.endOutage(userId)
+                                vaultKeyringAccountStore?.confirmAccess(userId, at = askedAt)
                                 true
                             }
                         }
@@ -926,12 +927,9 @@ internal class AuthRepositoryImpl(
                 userLogoutManager.pauseKeyringAccount(userId = userId, reason = reason)
             }
 
-            VaultRefreshTierClassifier.Tier.EXPIRED -> {
-                vaultKeyringAccountStore?.endOutage(userId)
-            }
-
-            VaultRefreshTierClassifier.Tier.UNAVAILABLE -> {
-                vaultKeyringAccountStore?.recordOutage(userId)
+            VaultRefreshTierClassifier.Tier.EXPIRED,
+            VaultRefreshTierClassifier.Tier.UNAVAILABLE,
+                -> {
                 if (vaultKeyringAccountStore?.accessPause(userId) != null) {
                     vaultRepository.lockVault(userId = userId, isUserInitiated = false)
                 }

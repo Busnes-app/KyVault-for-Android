@@ -1,5 +1,6 @@
 package com.x8bit.bitwarden.data.auth.manager
 
+import android.content.SharedPreferences
 import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
 import com.bitwarden.core.data.manager.toast.ToastManager
 import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
@@ -21,6 +22,7 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSou
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.RestartablePreferences
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
@@ -551,8 +553,53 @@ class UserLogoutManagerTest {
         }
     }
 
+    @Test
+    fun `keyring sign-out that cannot be recorded deletes nothing and is shown`() {
+        val prefs = RestartablePreferences()
+        val store = createKeyringStore(prefs = prefs)
+        every { authDiskSource.userState } returns MULTI_USER_STATE
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+        every { toastManager.show(message = any()) } just runs
+        val manager = createKeyringManager(store = store)
+        prefs.isDiskFull = true
+
+        manager.logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+
+        verify(exactly = 1) { toastManager.show(message = any()) }
+        coVerify(exactly = 0) {
+            vaultKeyringFlowManager.wipeForTier1(any())
+            vaultKeyringFlowManager.wipeRemainingAccountData(any())
+            vaultDiskSource.deleteVaultData(any())
+            authDiskSource.clearData(any())
+            authDiskSource.userState = any()
+            settingsDiskSource.clearData(any())
+        }
+        assertFalse(store.isSignOutPending(USER_ID_1))
+    }
+
+    @Test
+    fun `restart does not finish the sign-out of an earlier sign-in`() {
+        val prefs = RestartablePreferences()
+        val store = createKeyringStore(prefs = prefs)
+        every { authDiskSource.userState } returns MULTI_USER_STATE
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+        store.commitSignIn(USER_ID_1)
+        assertTrue(store.recordSignOut(USER_ID_1))
+        val (key, record) = prefs.all.entries.single { it.key.startsWith("vault_sign_out") }
+        store.commitSignIn(USER_ID_1)
+        prefs.edit().putString(key, record as String).commit()
+
+        createKeyringManager(store = createKeyringStore(prefs = prefs.restarted()))
+
+        coVerify(exactly = 0) {
+            vaultKeyringFlowManager.wipeForTier1(any())
+            vaultKeyringFlowManager.wipeRemainingAccountData(any())
+            authDiskSource.clearData(any())
+        }
+    }
+
     private fun createKeyringStore(
-        prefs: FakeSharedPreferences = FakeSharedPreferences(),
+        prefs: SharedPreferences = FakeSharedPreferences(),
     ): VaultKeyringAccountStore = VaultKeyringAccountStore(
         prefs = prefs,
         packageName = "org.kysecurity.vault",

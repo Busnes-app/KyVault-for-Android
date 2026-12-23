@@ -822,6 +822,7 @@ class VaultKeyringSignInCoordinator(
             ) {
                 throw CancellationException("Krotri sign-in invalidated during account commit.")
             }
+            accountStore.commitSignIn(userId)
             commitSucceeded = true
             return postCommitFlowSnapshot
         } finally {

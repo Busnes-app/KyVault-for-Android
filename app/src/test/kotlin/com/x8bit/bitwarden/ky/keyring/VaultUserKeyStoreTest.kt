@@ -145,6 +145,24 @@ class VaultUserKeyStoreTest {
     }
 
     @Test
+    fun `key that is invalidated while it decrypts is wiped`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, ByteArray(64) { 0x55 }, scope))
+        val invalidatedCipher = mockk<Cipher>(relaxed = true) {
+            every { doFinal(any<ByteArray>()) } throws KeyPermanentlyInvalidatedException()
+        }
+
+        assertEquals(
+            VaultUserKeyStore.DecryptResult.Invalidated,
+            store.finishUnlock(invalidatedCipher, scope),
+        )
+        assertFalse(store.hasCachedRecord())
+        assertTrue(backend.keys.isEmpty())
+    }
+
+    @Test
     fun `key that the Keystore cannot read for a moment is kept and unlocks later`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
