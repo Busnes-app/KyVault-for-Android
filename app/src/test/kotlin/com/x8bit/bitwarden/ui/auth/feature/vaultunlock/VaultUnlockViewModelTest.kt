@@ -863,7 +863,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             vaultUnlockType = VaultUnlockType.MASTER_PASSWORD,
         )
         val viewModel = createViewModel(state = initialState)
-        val error = UnsupportedKeySettingsException()
+        val error = UnsupportedKeySettingsException("What to change")
         coEvery {
             vaultRepository.unlockVaultWithMasterPassword(password)
         } returns VaultUnlockResult.GenericError(error = error)
@@ -874,7 +874,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             initialState.copy(
                 dialog = VaultUnlockState.VaultUnlockDialog.Error(
                     BitwardenString.an_error_has_occurred.asText(),
-                    UnsupportedKeySettingsException.MESSAGE.asText(),
+                    "What to change".asText(),
                     throwable = error,
                 ),
             ),

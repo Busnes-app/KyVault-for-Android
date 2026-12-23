@@ -2336,7 +2336,7 @@ class AuthRepositoryTest {
 
     @Test
     fun `login with unsupported key settings says what to do and sends no sign-in`() = runTest {
-        val error = UnsupportedKeySettingsException()
+        val error = UnsupportedKeySettingsException("What to change")
         coEvery {
             authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
         } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
@@ -2353,7 +2353,7 @@ class AuthRepositoryTest {
         assertEquals(
             LoginResult.Error(
                 error = error,
-                errorMessage = UnsupportedKeySettingsException.MESSAGE,
+                errorMessage = "What to change",
             ),
             result,
         )
@@ -10066,7 +10066,7 @@ private val GET_TOKEN_RESPONSE_SUCCESS = GetTokenResponseJson.Success(
     expiresInSeconds = 3600,
     key = "key",
     kdfType = KdfTypeJson.ARGON2_ID,
-    kdfIterations = 600000,
+    kdfIterations = 3,
     kdfMemory = 16,
     kdfParallelism = 4,
     privateKey = "privateKey",
@@ -10083,7 +10083,7 @@ private val GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS = GetTokenResponseJson.
     expiresInSeconds = 3600,
     key = "key",
     kdfType = KdfTypeJson.ARGON2_ID,
-    kdfIterations = 600000,
+    kdfIterations = 3,
     kdfMemory = 16,
     kdfParallelism = 4,
     privateKey = "privateKey",
@@ -10119,7 +10119,7 @@ private val BASE_PROFILE_1 = AccountJson.Profile(
     avatarColorHex = null,
     forcePasswordResetReason = null,
     kdfType = KdfTypeJson.ARGON2_ID,
-    kdfIterations = 600000,
+    kdfIterations = 3,
     kdfMemory = 16,
     kdfParallelism = 4,
     userDecryptionOptions = null,

@@ -1457,7 +1457,11 @@ class VaultLockManagerTest {
                 userId = USER_ID,
                 invalidUnlockAttempts = 4,
             )
-            repeat(6) {
+            val unsupported = listOf(
+                Kdf.Argon2id(iterations = 11u, memory = 64u, parallelism = 4u),
+                Kdf.Pbkdf2(iterations = 2_000_001u),
+            )
+            (unsupported + unsupported + unsupported).forEach { kdf ->
                 val result = vaultLockManager.unlockVault(
                     accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
                     userId = USER_ID,
@@ -1466,7 +1470,7 @@ class VaultLockManagerTest {
                     initUserCryptoMethod = InitUserCryptoMethod.MasterPasswordUnlock(
                         password = "password",
                         masterPasswordUnlock = MOCK_MASTER_PASSWORD_UNLOCK_DATA.copy(
-                            kdf = Kdf.Argon2id(iterations = 1u, memory = 15u, parallelism = 1u),
+                            kdf = kdf,
                         ),
                     ),
                     organizationKeys = null,

@@ -21,27 +21,28 @@ class KeySettingsLimitsTest {
     fun `settings on each limit are supported`() {
         listOf(
             argon2(memory = 16u, iterations = 2u, parallelism = 1u),
-            argon2(memory = 1024u, iterations = UInt.MAX_VALUE, parallelism = 16u),
-            Kdf.Pbkdf2(iterations = 600_000u),
+            argon2(memory = 1024u, iterations = 10u, parallelism = 16u),
+            Kdf.Pbkdf2(iterations = 5_000u),
+            Kdf.Pbkdf2(iterations = 2_000_000u),
         ).forEach { assertNull(it.unsupportedOrNull(), it.toString()) }
     }
 
     @Test
     fun `settings past each limit are not supported and the message says what to do`() {
-        listOf(
+        val argon2 = listOf(
             argon2(memory = 15u),
             argon2(memory = 1025u),
-            argon2(memory = 4_194_304u),
-            argon2(memory = (-1).toUInt()),
+            argon2(memory = UInt.MAX_VALUE),
             argon2(iterations = 1u),
+            argon2(iterations = 11u),
+            argon2(iterations = UInt.MAX_VALUE),
             argon2(parallelism = 0u),
             argon2(parallelism = 17u),
-        ).forEach {
-            assertEquals(
-                UnsupportedKeySettingsException.MESSAGE,
-                it.unsupportedOrNull()?.userFriendlyMessage,
-                it.toString(),
-            )
+        ).associateWith { UnsupportedKeySettingsException.ARGON2_MESSAGE }
+        val pbkdf2 = listOf(0u, 4_999u, 2_000_001u, UInt.MAX_VALUE)
+            .associate { Kdf.Pbkdf2(it) to UnsupportedKeySettingsException.PBKDF2_MESSAGE }
+        (argon2 + pbkdf2).forEach { (kdf, message) ->
+            assertEquals(message, kdf.unsupportedOrNull()?.userFriendlyMessage, kdf.toString())
         }
     }
 
@@ -77,14 +78,15 @@ class KeySettingsLimitsTest {
             sdkClientManager = sdkClientManager,
             dispatcherManager = mockk(),
         )
-        val bad = argon2(memory = 1025u)
 
-        listOf(
-            authSource.hashPassword("salt", "password", bad, mockk()),
-            authSource.makeRegisterKeys("email", "password", bad),
-            vaultSource.deriveKeyConnector("userId", "key", "salt", "password", bad),
-        ).forEach { result ->
-            assertTrue(result.exceptionOrNull() is UnsupportedKeySettingsException, "$result")
+        listOf(argon2(memory = 1025u), Kdf.Pbkdf2(iterations = 2_000_001u)).forEach { bad ->
+            listOf(
+                authSource.hashPassword("salt", "password", bad, mockk()),
+                authSource.makeRegisterKeys("email", "password", bad),
+                vaultSource.deriveKeyConnector("userId", "key", "salt", "password", bad),
+            ).forEach { result ->
+                assertTrue(result.exceptionOrNull() is UnsupportedKeySettingsException, "$result")
+            }
         }
         verify { sdkClientManager wasNot io.mockk.Called }
     }
