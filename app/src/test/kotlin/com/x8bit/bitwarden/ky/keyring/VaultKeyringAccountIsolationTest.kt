@@ -205,7 +205,7 @@ class VaultKeyringAccountIsolationTest {
         // Retry succeeds on restart, cleans metadata and removes durable marker.
         val wipedUsers = mutableListOf<String>()
         assertTrue(restartedStore.processPendingWipes(onUserWiped = { wipedUsers.add(it) }))
-        assertEquals(listOf("user-A"), wipedUsers)
+        assertEquals(listOf("user-a"), wipedUsers)
         assertFalse(restartedStore.isWipePending("user-A"))
         assertFalse(restartedStore.isKeyringAccount("user-A"))
         assertTrue(restartedStore.hasValidKindRecord("user-B"))
@@ -245,7 +245,10 @@ class VaultKeyringAccountIsolationTest {
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch,
                     generateFirstOpenKeys = { error("not first open") },
-                    onAccountKindCommitted = { _, _ -> postCommitCalled.set(true) },
+                    onAccountKindCommitted = { _, _, _ ->
+                        postCommitCalled.set(true)
+                        null
+                    },
                 )
 
                 assertTrue(outcome is UnlockWithKeyringOutcome.Failed)
@@ -293,7 +296,10 @@ class VaultKeyringAccountIsolationTest {
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch,
                     generateFirstOpenKeys = { error("not first open") },
-                    onAccountKindCommitted = { _, _ -> commitHookCalled.set(true) },
+                    onAccountKindCommitted = { _, _, _ ->
+                        commitHookCalled.set(true)
+                        null
+                    },
                 )
 
                 assertTrue(outcome is UnlockWithKeyringOutcome.Failed)
@@ -1163,6 +1169,190 @@ class VaultKeyringAccountIsolationTest {
                 ),
             )
         }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `orphaned tokens from failed ordinary login do not block Krotri sign-in while active ordinary login does`() =
+        runBlocking {
+            val server = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)
+            server.start()
+            try {
+                val prefs = ControllableSharedPreferences()
+                val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+                val userKeyStore = VaultUserKeyStore(
+                    File(tempDir, "orphan-tokens-ks").apply { mkdirs() },
+                    { true },
+                    FakeKeyStoreBackend(),
+                )
+                val authDiskSource = FakeAuthDiskSource().apply {
+                    // Simulate leftover tokens from a failed/crashed ordinary login with no
+                    // account persisted in userState.
+                    userState = null
+                    storeAccountTokens(
+                        testVaultUserUuid,
+                        AccountTokensJson("stale-access", "stale-refresh"),
+                    )
+                }
+                val flowManager = server.createFlowManager(
+                    accountStore = accountStore,
+                    userKeyStore = userKeyStore,
+                    authDiskSource = authDiskSource,
+                )
+
+                // 1. While an ordinary login IS actively in progress, Krotri sign-in must refuse.
+                accountStore.beginOrdinaryLogin(testVaultUserUuid.uppercase())
+                val blockedEpoch = server.runStartAndCallback(flowManager)
+                val blockedOutcome = flowManager.completeKeyringUnlock(
+                    accessToken = mockJwtForSubject(testVaultUserUuid),
+                    vaultUserUuid = testVaultUserUuid,
+                    expectedFlowEpoch = blockedEpoch,
+                    generateFirstOpenKeys = { error("not used") },
+                )
+                assertTrue(blockedOutcome is UnlockWithKeyringOutcome.Failed)
+                assertEquals(
+                    VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
+                    (blockedOutcome as UnlockWithKeyringOutcome.Failed).code,
+                )
+
+                // 2. Once the failed ordinary login ends (leaving only orphaned tokens with no
+                // account in userState), Krotri sign-in must succeed and scrub the orphaned tokens.
+                accountStore.endOrdinaryLogin(testVaultUserUuid)
+                val okEpoch = server.runStartAndCallback(flowManager)
+                val okOutcome = flowManager.completeKeyringUnlock(
+                    accessToken = mockJwtForSubject(testVaultUserUuid.uppercase()),
+                    vaultUserUuid = testVaultUserUuid.uppercase(),
+                    expectedFlowEpoch = okEpoch,
+                    generateFirstOpenKeys = { error("not used") },
+                )
+                assertTrue(okOutcome is UnlockWithKeyringOutcome.Unlocked)
+                (okOutcome as UnlockWithKeyringOutcome.Unlocked)
+                    .verifiedKey
+                    .wipe()
+                assertNull(authDiskSource.getAccountTokens(testVaultUserUuid))
+                assertTrue(accountStore.isKeyringAccount(testVaultUserUuid.uppercase()))
+                assertTrue(accountStore.isKeyringAccount(testVaultUserUuid.lowercase()))
+                assertTrue(authDiskSource.hasKeyringAccountProvenance(testVaultUserUuid.uppercase()))
+            } finally {
+                server.stop()
+            }
+        }
+
+    @Test
+    fun `canonical UUID normalization unifies mixed-case account store and provenance checks`() {
+        val prefs = ControllableSharedPreferences()
+        val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
+        val lowerUuid = "550e8400-e29b-41d4-a716-446655440099"
+        val upperUuid = "550E8400-E29B-41D4-A716-446655440099"
+        accountStore.registerOrVerifyAccount(
+            VaultKeyringAccountStore.KeyringAccountMetadata(
+                vaultUserUuid = upperUuid,
+                issuer = testIssuer,
+                orgId = testOrgId,
+                kyUserId = testKyUserId,
+                keyVersion = 1,
+                hasMasterPassword = false,
+            ),
+        )
+        assertTrue(accountStore.isKeyringAccount(lowerUuid))
+        assertTrue(accountStore.hasValidKindRecord(lowerUuid))
+        assertEquals(lowerUuid, accountStore.getAccountKind(upperUuid)?.vaultUserUuid)
+        assertEquals(lowerUuid, accountStore.getMetadata(lowerUuid)?.vaultUserUuid)
+
+        // Updating keyVersion with mixed case targets the same canonical record.
+        accountStore.updateKeyVersion(lowerUuid, 2)
+        assertEquals(2, accountStore.getMetadata(upperUuid)?.keyVersion)
+
+        // Clearing with mixed case removes the canonical record.
+        assertTrue(accountStore.clearAccount(upperUuid))
+        assertFalse(accountStore.isKeyringAccount(lowerUuid))
+    }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `legacy uppercase keyring metadata and provenance migrate on upgrade and keep ordinary unlock blocked without cached key`() {
+        val upperUuid = "550E8400-E29B-41D4-A716-446655440077"
+        val lowerUuid = "550e8400-e29b-41d4-a716-446655440077"
+
+        // 1. Seed pre-canonicalization uppercase keyring metadata directly in SharedPreferences
+        // with hasMasterPassword = true and NO biometric cache on disk.
+        val legacyPrefs = ControllableSharedPreferences()
+        legacyPrefs.edit()
+            .putString("vault_kr_${upperUuid}_kind", "keyring/1")
+            .putString("vault_kr_${upperUuid}_issuer", testIssuer)
+            .putString("vault_kr_${upperUuid}_org_id", testOrgId)
+            .putString("vault_kr_${upperUuid}_ky_user_id", testKyUserId)
+            .putInt("vault_kr_${upperUuid}_key_version", 2)
+            .putBoolean("vault_kr_${upperUuid}_has_mp", true)
+            .commit()
+
+        val upgradedStore = VaultKeyringAccountStore(legacyPrefs, "org.kysecurity.vault")
+        val emptyUserKeyStore = VaultUserKeyStore(
+            File(tempDir, "legacy-upgrade-ks").apply { mkdirs() },
+            { true },
+            FakeKeyStoreBackend(),
+        )
+        assertFalse(emptyUserKeyStore.hasCachedRecord())
+        assertTrue(upgradedStore.isKeyringAccount(lowerUuid))
+        assertTrue(upgradedStore.isKeyringAccount(upperUuid))
+        assertTrue(upgradedStore.hasValidKindRecord(lowerUuid))
+        assertEquals(2, upgradedStore.getMetadata(lowerUuid)?.keyVersion)
+        assertEquals(true, upgradedStore.getMetadata(lowerUuid)?.hasMasterPassword)
+        // Legacy uppercase keys were migrated to lowercase keys.
+        assertFalse(legacyPrefs.contains("vault_kr_${upperUuid}_kind"))
+        assertTrue(legacyPrefs.contains("vault_kr_${lowerUuid}_kind"))
+
+        // 2. Even if migration commit fails on startup, fallback lookup still classifies the
+        // legacy uppercase account as keyring (fail closed).
+        val failingPrefs = ControllableSharedPreferences()
+        failingPrefs.edit()
+            .putString("vault_kr_${upperUuid}_kind", "keyring/1")
+            .putString("vault_kr_${upperUuid}_issuer", testIssuer)
+            .putString("vault_kr_${upperUuid}_org_id", testOrgId)
+            .putString("vault_kr_${upperUuid}_ky_user_id", testKyUserId)
+            .putInt("vault_kr_${upperUuid}_key_version", 1)
+            .putBoolean("vault_kr_${upperUuid}_has_mp", true)
+            .commit()
+        failingPrefs.failNextCommit.set(true)
+        val fallbackStore = VaultKeyringAccountStore(failingPrefs, "org.kysecurity.vault")
+        assertTrue(fallbackStore.isKeyringAccount(lowerUuid))
+        assertTrue(fallbackStore.hasValidKindRecord(lowerUuid))
+        assertTrue(
+            VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+                userId = lowerUuid,
+                authDiskSource = null,
+                vaultKeyringAccountStore = fallbackStore,
+                vaultUserKeyStore = emptyUserKeyStore,
+            ),
+        )
+
+        // 3. Legacy uppercase provenance in AuthDiskSourceImpl also resolves under lowercase UUID
+        // without any cached key.
+        val authPrefs = ControllableSharedPreferences()
+        authPrefs.edit()
+            .putBoolean("bwPreferencesStorage:keyringAccountProvenance_$upperUuid", true)
+            .commit()
+        val authDiskSource = com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSourceImpl(
+            encryptedSharedPreferences = ControllableSharedPreferences(),
+            keystoreEncryptedPreferences = ControllableSharedPreferences(),
+            sharedPreferences = authPrefs,
+            json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true },
+            legacySecureStorageMigrator = mockk(relaxed = true),
+            vaultKeyringAccountStore = null,
+        )
+        assertTrue(authDiskSource.hasKeyringAccountProvenance(lowerUuid))
+        assertTrue(authDiskSource.hasKeyringAccountProvenance(upperUuid))
+        assertTrue(
+            VaultKeyringAccountPolicy.isKeyringOrCorruptedAccount(
+                userId = lowerUuid,
+                authDiskSource = authDiskSource,
+                vaultKeyringAccountStore = VaultKeyringAccountStore(
+                    ControllableSharedPreferences(),
+                    "org.kysecurity.vault",
+                ),
+                vaultUserKeyStore = emptyUserKeyStore,
+            ),
+        )
+    }
 
     private inner class KeyringTestServer(
         private val orgId: String,

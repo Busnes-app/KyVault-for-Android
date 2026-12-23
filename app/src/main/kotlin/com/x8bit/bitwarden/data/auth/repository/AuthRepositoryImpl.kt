@@ -132,6 +132,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultRefreshTierClassifier
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
@@ -186,6 +187,7 @@ internal class AuthRepositoryImpl(
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
+    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
 ) : AuthRepository,
     AuthRequestManager by authRequestManager,
     AuthStateManager by authStateManager,
@@ -296,12 +298,15 @@ internal class AuthRepositoryImpl(
             .syncOrgKeysFlow
             .onEach { userId ->
                 // This will force the next authenticated request to refresh the auth token.
-                authDiskSource.storeAccountTokens(
-                    userId = userId,
-                    accountTokens = authDiskSource
-                        .getAccountTokens(userId = userId)
-                        ?.copy(expiresAtSec = 0L),
-                )
+                lifecycleGate.withGate {
+                    val existingTokens = authDiskSource.getAccountTokens(userId = userId)
+                    if (existingTokens != null) {
+                        authDiskSource.storeAccountTokens(
+                            userId = userId,
+                            accountTokens = existingTokens.copy(expiresAtSec = 0L),
+                        )
+                    }
+                }
                 if (userId == activeUserId) {
                     // We just sync now to get the latest data
                     vaultRepository.sync(forced = true)
@@ -677,10 +682,13 @@ internal class AuthRepositoryImpl(
     override fun refreshAccessTokenSynchronously(
         userId: String,
     ): Result<String> {
-        val refreshToken = authDiskSource
-            .getAccountTokens(userId = userId)
-            ?.refreshToken
-            ?: return IllegalStateException("Must be logged in.").asFailure()
+        val (refreshToken, refreshSessionSnapshot) = lifecycleGate.withGate {
+            val token = authDiskSource
+                .getAccountTokens(userId = userId)
+                ?.refreshToken
+                ?: return@withGate null
+            token to lifecycleGate.captureSessionSnapshot(userId)
+        } ?: return IllegalStateException("Must be logged in.").asFailure()
         var refreshTierHandled = false
         return identityService
             .refreshTokenSynchronously(refreshToken)
@@ -694,116 +702,190 @@ internal class AuthRepositoryImpl(
                     ?: IllegalStateException("Must be logged in.").asFailure()
             }
             .flatMap { refreshTokenResponse ->
-                val isKeyringAccount = vaultKeyringAccountStore?.hasKeyringWrap(userId) == true
                 when (refreshTokenResponse) {
                     is RefreshTokenResponseJson.Error -> {
-                        if (isKeyringAccount) {
-                            refreshTierHandled = true
-                            val tier = VaultRefreshTierClassifier.classifyParsed(
-                                statusCode = 400,
-                                error = refreshTokenResponse.error,
-                                kyError = refreshTokenResponse.kyError,
-                            )
-                            applyRefreshTier(
-                                userId = userId,
-                                tier = tier,
-                                reason = LogoutReason.InvalidGrant,
-                            )
-                        } else if (refreshTokenResponse.isInvalidGrant) {
-                            userLogoutManager.softLogout(
-                                userId = userId,
-                                reason = LogoutReason.InvalidGrant,
-                            )
+                        refreshTierHandled = true
+                        runIfRefreshFailureCurrent(
+                            userId = userId,
+                            refreshSessionSnapshot = refreshSessionSnapshot,
+                            refreshToken = refreshToken,
+                        ) {
+                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                                val tier = VaultRefreshTierClassifier.classifyParsed(
+                                    statusCode = 400,
+                                    error = refreshTokenResponse.error,
+                                    kyError = refreshTokenResponse.kyError,
+                                )
+                                applyRefreshTier(
+                                    userId = userId,
+                                    tier = tier,
+                                    reason = LogoutReason.InvalidGrant,
+                                )
+                            } else if (refreshTokenResponse.isInvalidGrant) {
+                                userLogoutManager.softLogout(
+                                    userId = userId,
+                                    reason = LogoutReason.InvalidGrant,
+                                )
+                            }
                         }
                         IllegalStateException(refreshTokenResponse.error).asFailure()
                     }
 
                     is RefreshTokenResponseJson.Forbidden -> {
-                        if (isKeyringAccount) {
-                            refreshTierHandled = true
-                            applyRefreshTier(
-                                userId = userId,
-                                tier = VaultRefreshTierClassifier.classify(
-                                    statusCode = 403,
-                                    responseBody = refreshTokenResponse.rawBody,
-                                ),
-                                reason = LogoutReason.RefreshForbidden,
-                            )
-                        } else {
-                            userLogoutManager.softLogout(
-                                userId = userId,
-                                reason = LogoutReason.RefreshForbidden,
-                            )
+                        refreshTierHandled = true
+                        runIfRefreshFailureCurrent(
+                            userId = userId,
+                            refreshSessionSnapshot = refreshSessionSnapshot,
+                            refreshToken = refreshToken,
+                        ) {
+                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                                applyRefreshTier(
+                                    userId = userId,
+                                    tier = VaultRefreshTierClassifier.classify(
+                                        statusCode = 403,
+                                        responseBody = refreshTokenResponse.rawBody,
+                                    ),
+                                    reason = LogoutReason.RefreshForbidden,
+                                )
+                            } else {
+                                userLogoutManager.softLogout(
+                                    userId = userId,
+                                    reason = LogoutReason.RefreshForbidden,
+                                )
+                            }
                         }
                         refreshTokenResponse.error.asFailure()
                     }
 
                     is RefreshTokenResponseJson.Unauthorized -> {
-                        if (isKeyringAccount) {
-                            refreshTierHandled = true
-                            applyRefreshTier(
-                                userId = userId,
-                                tier = VaultRefreshTierClassifier.classify(
-                                    statusCode = 401,
-                                    responseBody = refreshTokenResponse.rawBody,
-                                ),
-                                reason = LogoutReason.RefreshUnauthorized,
-                            )
-                        } else {
-                            userLogoutManager.softLogout(
-                                userId = userId,
-                                reason = LogoutReason.RefreshUnauthorized,
-                            )
+                        refreshTierHandled = true
+                        runIfRefreshFailureCurrent(
+                            userId = userId,
+                            refreshSessionSnapshot = refreshSessionSnapshot,
+                            refreshToken = refreshToken,
+                        ) {
+                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                                applyRefreshTier(
+                                    userId = userId,
+                                    tier = VaultRefreshTierClassifier.classify(
+                                        statusCode = 401,
+                                        responseBody = refreshTokenResponse.rawBody,
+                                    ),
+                                    reason = LogoutReason.RefreshUnauthorized,
+                                )
+                            } else {
+                                userLogoutManager.softLogout(
+                                    userId = userId,
+                                    reason = LogoutReason.RefreshUnauthorized,
+                                )
+                            }
                         }
                         refreshTokenResponse.error.asFailure()
                     }
 
                     is RefreshTokenResponseJson.HttpError -> {
-                        if (isKeyringAccount) {
-                            refreshTierHandled = true
-                            applyRefreshTier(
-                                userId = userId,
-                                tier = VaultRefreshTierClassifier.classify(
-                                    statusCode = refreshTokenResponse.statusCode,
-                                    responseBody = refreshTokenResponse.rawBody,
-                                ),
-                                reason = LogoutReason.InvalidGrant,
-                            )
+                        refreshTierHandled = true
+                        runIfRefreshFailureCurrent(
+                            userId = userId,
+                            refreshSessionSnapshot = refreshSessionSnapshot,
+                            refreshToken = refreshToken,
+                        ) {
+                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                                applyRefreshTier(
+                                    userId = userId,
+                                    tier = VaultRefreshTierClassifier.classify(
+                                        statusCode = refreshTokenResponse.statusCode,
+                                        responseBody = refreshTokenResponse.rawBody,
+                                    ),
+                                    reason = LogoutReason.InvalidGrant,
+                                )
+                            }
                         }
                         refreshTokenResponse.error.asFailure()
                     }
 
                     is RefreshTokenResponseJson.Success -> {
-                        // Store the new token information
-                        authDiskSource.storeAccountTokens(
-                            userId = userId,
-                            accountTokens = AccountTokensJson(
-                                accessToken = refreshTokenResponse.accessToken,
-                                refreshToken = refreshTokenResponse.refreshToken,
-                                expiresAtSec = clock.instant().epochSecond +
-                                    refreshTokenResponse.expiresIn,
-                            ),
-                        )
-                        refreshTokenResponse.accessToken.asSuccess()
+                        // Keep the tokens of the session that asked for them: store refreshed
+                        // tokens only if the account still holds the same session snapshot and
+                        // refresh token. Plain vault locks and account switches do not move
+                        // sessionEpochs.
+                        val stored = lifecycleGate.withGate {
+                            val currentRefreshToken = authDiskSource
+                                .getAccountTokens(userId = userId)
+                                ?.refreshToken
+                            if (!lifecycleGate.isSessionCurrent(refreshSessionSnapshot) ||
+                                authDiskSource.userState?.accounts?.get(userId) == null ||
+                                currentRefreshToken != refreshToken
+                            ) {
+                                false
+                            } else {
+                                authDiskSource.storeAccountTokens(
+                                    userId = userId,
+                                    accountTokens = AccountTokensJson(
+                                        accessToken = refreshTokenResponse.accessToken,
+                                        refreshToken = refreshTokenResponse.refreshToken,
+                                        expiresAtSec = clock.instant().epochSecond +
+                                            refreshTokenResponse.expiresIn,
+                                    ),
+                                )
+                                true
+                            }
+                        }
+                        if (stored) {
+                            refreshTokenResponse.accessToken.asSuccess()
+                        } else {
+                            IllegalStateException("Account invalidated during token refresh.")
+                                .asFailure()
+                        }
                     }
                 }
             }
             .onFailure { throwable ->
-                if (!refreshTierHandled && vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                if (!refreshTierHandled) {
                     val bitwardenError = throwable.toBitwardenError()
                     if (bitwardenError is BitwardenError.Http) {
-                        val tier = VaultRefreshTierClassifier.classify(
-                            statusCode = bitwardenError.code,
-                            responseBody = bitwardenError.responseBodyString,
-                        )
-                        applyRefreshTier(
+                        runIfRefreshFailureCurrent(
                             userId = userId,
-                            tier = tier,
-                            reason = LogoutReason.InvalidGrant,
-                        )
+                            refreshSessionSnapshot = refreshSessionSnapshot,
+                            refreshToken = refreshToken,
+                        ) {
+                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                                val tier = VaultRefreshTierClassifier.classify(
+                                    statusCode = bitwardenError.code,
+                                    responseBody = bitwardenError.responseBodyString,
+                                )
+                                applyRefreshTier(
+                                    userId = userId,
+                                    tier = tier,
+                                    reason = LogoutReason.InvalidGrant,
+                                )
+                            }
+                        }
                     }
                 }
             }
+    }
+
+    /**
+     * Runs [action] under [lifecycleGate] only if the failing refresh attempt still belongs to
+     * the account's current session (same session epoch and same refresh token). Ignores a token
+     * refresh failure that belongs to an earlier session.
+     */
+    private fun runIfRefreshFailureCurrent(
+        userId: String,
+        refreshSessionSnapshot: VaultKeyringLifecycleGate.SessionSnapshot,
+        refreshToken: String,
+        action: () -> Unit,
+    ) {
+        lifecycleGate.withGate {
+            val currentRefreshToken = authDiskSource.getAccountTokens(userId = userId)?.refreshToken
+            if (lifecycleGate.isSessionCurrent(refreshSessionSnapshot) &&
+                authDiskSource.userState?.accounts?.get(userId) != null &&
+                currentRefreshToken == refreshToken
+            ) {
+                action()
+            }
+        }
     }
 
     private fun applyRefreshTier(
@@ -900,38 +982,55 @@ internal class AuthRepositoryImpl(
             )
 
     override fun switchAccount(userId: String): SwitchAccountResult {
-        val currentUserState = authDiskSource.userState ?: return SwitchAccountResult.NoChange
-        val previousActiveUserId = currentUserState.activeUserId
-        val updateEnvironment: () -> Unit = {
-            environmentRepository.environment = currentUserState
-                .activeAccount
-                .settings
-                .environmentUrlData
-                .toEnvironmentUrlsOrDefault()
+        val initialUserState = authDiskSource.userState ?: return SwitchAccountResult.NoChange
+        if (userId != initialUserState.activeUserId && userId in initialUserState.accounts.keys) {
+            lifecycleGate.requestAccountSwitch(
+                previousUserId = initialUserState.activeUserId,
+                newActiveUserId = userId,
+            )
         }
+        return lifecycleGate.withGate {
+            val currentUserState = authDiskSource.userState
+                ?: return@withGate SwitchAccountResult.NoChange
+            val previousActiveUserId = currentUserState.activeUserId
+            val updateEnvironment: () -> Unit = {
+                environmentRepository.environment = currentUserState
+                    .activeAccount
+                    .settings
+                    .environmentUrlData
+                    .toEnvironmentUrlsOrDefault()
+            }
 
-        if (userId == previousActiveUserId) {
-            // We need to make sure that the environment is set back to the correct spot.
-            updateEnvironment()
-            // No switching to do but clear any pending account additions
+            if (userId == previousActiveUserId) {
+                // We need to make sure that the environment is set back to the correct spot.
+                updateEnvironment()
+                // No switching to do but clear any pending account additions
+                userStateManager.hasPendingAccountAddition = false
+                return@withGate SwitchAccountResult.NoChange
+            }
+
+            if (userId !in currentUserState.accounts.keys) {
+                // We need to make sure that the environment is set back to the correct spot.
+                updateEnvironment()
+                // The requested user is not currently stored
+                return@withGate SwitchAccountResult.NoChange
+            }
+
+            // Bump lifecycle epochs atomically with the active-account switch so any in-flight
+            // sign-in, unlock, or biometric cache save for the previous account cannot commit.
+            lifecycleGate.bumpAccountSwitchInsideGate(
+                previousUserId = previousActiveUserId,
+                newActiveUserId = userId,
+            )
+
+            // Switch to the new user
+            authDiskSource.userState = currentUserState.copy(activeUserId = userId)
+
+            // Clear any pending account additions
             userStateManager.hasPendingAccountAddition = false
-            return SwitchAccountResult.NoChange
+
+            SwitchAccountResult.AccountSwitched
         }
-
-        if (userId !in currentUserState.accounts.keys) {
-            // We need to make sure that the environment is set back to the correct spot.
-            updateEnvironment()
-            // The requested user is not currently stored
-            return SwitchAccountResult.NoChange
-        }
-
-        // Switch to the new user
-        authDiskSource.userState = currentUserState.copy(activeUserId = userId)
-
-        // Clear any pending account additions
-        userStateManager.hasPendingAccountAddition = false
-
-        return SwitchAccountResult.AccountSwitched
     }
 
     @Suppress("LongMethod")
@@ -1746,7 +1845,14 @@ internal class AuthRepositoryImpl(
 
     private suspend fun <T> withAccountCreationLockIfAvailable(
         block: suspend () -> T,
-    ): T = vaultKeyringAccountStore?.withAccountCreationLock(block) ?: block()
+    ): T {
+        val store = vaultKeyringAccountStore
+        return if (store != null) {
+            store.withAccountCreationLock(block)
+        } else {
+            block()
+        }
+    }
 
     /**
      * A helper method that processes the [GetTokenResponseJson.Success] when logging in.
@@ -1778,6 +1884,7 @@ internal class AuthRepositoryImpl(
             if (isKeyringOrCorruptedAccount(userId)) {
                 true
             } else {
+                vaultKeyringAccountStore?.beginOrdinaryLogin(userId)
                 authDiskSource.storeAccountTokens(
                     userId = userId,
                     accountTokens = AccountTokensJson(
@@ -1799,81 +1906,99 @@ internal class AuthRepositoryImpl(
             )
         }
 
-        checkForVaultUnlockError(
-            onVaultUnlockError = { vaultUnlockError ->
-                authDiskSource.storeAccountTokens(userId = profile.userId, accountTokens = null)
-                return@userStateTransaction vaultUnlockError.toLoginErrorResult()
-            },
-        ) {
-            val keyConnectorUrl = loginResponse
-                .userDecryptionOptions
-                ?.keyConnectorUserDecryptionOptions
-                ?.keyConnectorUrl
-            val isDeviceUnlockAvailable = deviceData != null ||
-                loginResponse.userDecryptionOptions?.trustedDeviceUserDecryptionOptions != null
-            // if possible attempt to unlock the vault with trusted device data
-            if (isDeviceUnlockAvailable) {
-                unlockVaultWithTdeOnLoginSuccess(
-                    loginResponse = loginResponse,
-                    profile = profile,
-                    deviceData = deviceData,
-                )
-            } else if (keyConnectorUrl != null && orgIdentifier != null) {
-                val isNewKeyConnectorUser =
-                    loginResponse.userDecryptionOptions?.hasMasterPassword == false &&
-                        loginResponse.key == null &&
-                        loginResponse.privateKeyOrNull() == null
-                val isNotConfirmed = !userConfirmedKeyConnector
-
-                // If a new KeyConnector user is logging in for the first time,
-                // we should ask him to confirm the domain
-                if (isNewKeyConnectorUser && isNotConfirmed) {
+        try {
+            checkForVaultUnlockError(
+                onVaultUnlockError = { vaultUnlockError ->
                     authDiskSource.storeAccountTokens(userId = profile.userId, accountTokens = null)
-                    keyConnectorResponse = loginResponse
-                    return@userStateTransaction LoginResult.ConfirmKeyConnectorDomain(
-                        domain = keyConnectorUrl,
+                    return@userStateTransaction vaultUnlockError.toLoginErrorResult()
+                },
+            ) {
+                val keyConnectorUrl = loginResponse
+                    .userDecryptionOptions
+                    ?.keyConnectorUserDecryptionOptions
+                    ?.keyConnectorUrl
+                val isDeviceUnlockAvailable = deviceData != null ||
+                    loginResponse.userDecryptionOptions?.trustedDeviceUserDecryptionOptions != null
+                // if possible attempt to unlock the vault with trusted device data
+                if (isDeviceUnlockAvailable) {
+                    unlockVaultWithTdeOnLoginSuccess(
+                        loginResponse = loginResponse,
+                        profile = profile,
+                        deviceData = deviceData,
+                    )
+                } else if (keyConnectorUrl != null && orgIdentifier != null) {
+                    val isNewKeyConnectorUser =
+                        loginResponse.userDecryptionOptions?.hasMasterPassword == false &&
+                            loginResponse.key == null &&
+                            loginResponse.privateKeyOrNull() == null
+                    val isNotConfirmed = !userConfirmedKeyConnector
+
+                    // If a new KeyConnector user is logging in for the first time,
+                    // we should ask him to confirm the domain
+                    if (isNewKeyConnectorUser && isNotConfirmed) {
+                        authDiskSource.storeAccountTokens(
+                            userId = profile.userId,
+                            accountTokens = null,
+                        )
+                        keyConnectorResponse = loginResponse
+                        return@userStateTransaction LoginResult.ConfirmKeyConnectorDomain(
+                            domain = keyConnectorUrl,
+                        )
+                    }
+
+                    unlockVaultWithKeyConnectorOnLoginSuccess(
+                        profile = profile,
+                        keyConnectorUrl = keyConnectorUrl,
+                        orgIdentifier = orgIdentifier,
+                        loginResponse = loginResponse,
+                    )
+                } else {
+                    unlockVaultWithPasswordOnLoginSuccess(
+                        loginResponse = loginResponse,
+                        profile = profile,
+                        password = password,
                     )
                 }
+            }
 
-                unlockVaultWithKeyConnectorOnLoginSuccess(
-                    profile = profile,
-                    keyConnectorUrl = keyConnectorUrl,
-                    orgIdentifier = orgIdentifier,
-                    loginResponse = loginResponse,
-                )
-            } else {
-                unlockVaultWithPasswordOnLoginSuccess(
-                    loginResponse = loginResponse,
-                    profile = profile,
-                    password = password,
+            val blockedBeforeUserState = withAccountCreationLockIfAvailable {
+                if (isKeyringOrCorruptedAccount(userId)) {
+                    authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+                    true
+                } else {
+                    lifecycleGate.withGate {
+                        val previousActiveUserId = authDiskSource.userState?.activeUserId
+                        val latestUserStateJson = loginResponse.toUserState(
+                            previousUserState = authDiskSource.userState,
+                            environmentUrlData = environmentUrlData,
+                            passwordPassesPolicy = passwordPassesPolicy,
+                        )
+                        if (previousActiveUserId != latestUserStateJson.activeUserId) {
+                            lifecycleGate.bumpAccountSwitchInsideGate(
+                                previousUserId = previousActiveUserId,
+                                newActiveUserId = latestUserStateJson.activeUserId,
+                            )
+                        } else {
+                            lifecycleGate.setActiveUserInsideGate(latestUserStateJson.activeUserId)
+                        }
+                        settingsRepository.hasUserLoggedInOrCreatedAccount = true
+                        authDiskSource.userState = latestUserStateJson
+                    }
+                    false
+                }
+            }
+            if (blockedBeforeUserState) {
+                vaultSdkSource.clearCrypto(userId = userId)
+                return@userStateTransaction LoginResult.Error(
+                    errorMessage = "This account uses Krotri sign-in on this device. " +
+                        "Please sign in with your Krotri account.",
+                    error = IllegalStateException(
+                        "Password sign-in is disabled for keyring accounts.",
+                    ),
                 )
             }
-        }
-
-        val blockedBeforeUserState = withAccountCreationLockIfAvailable {
-            if (isKeyringOrCorruptedAccount(userId)) {
-                authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
-                true
-            } else {
-                val latestUserStateJson = loginResponse.toUserState(
-                    previousUserState = authDiskSource.userState,
-                    environmentUrlData = environmentUrlData,
-                    passwordPassesPolicy = passwordPassesPolicy,
-                )
-                settingsRepository.hasUserLoggedInOrCreatedAccount = true
-                authDiskSource.userState = latestUserStateJson
-                false
-            }
-        }
-        if (blockedBeforeUserState) {
-            vaultSdkSource.clearCrypto(userId = userId)
-            return@userStateTransaction LoginResult.Error(
-                errorMessage = "This account uses Krotri sign-in on this device. " +
-                    "Please sign in with your Krotri account.",
-                error = IllegalStateException(
-                    "Password sign-in is disabled for keyring accounts.",
-                ),
-            )
+        } finally {
+            vaultKeyringAccountStore?.endOrdinaryLogin(userId)
         }
         password?.let {
             // Automatically update kdf to minimums after password unlock and userState update

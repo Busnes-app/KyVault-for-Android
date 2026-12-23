@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -54,6 +55,9 @@ import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.MainViewModel
+import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringSignInDialogHost
+import com.x8bit.bitwarden.ui.auth.feature.keyring.launchBrowserInstallUrl
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.inputFieldVisibilityToggleTestTag
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.unlockScreenInputLabel
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.unlockScreenInputTestTag
@@ -92,6 +96,7 @@ fun VaultUnlockScreen(
         LocalCredentialProviderCompletionManager.current,
 ) {
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     LaunchedEffect(state.requiresBiometricsLogin) {
         if (state.requiresBiometricsLogin && !biometricsManager.isBiometricsSupported) {
             viewModel.trySendAction(VaultUnlockAction.BiometricsNoLongerSupported)
@@ -132,6 +137,26 @@ fun VaultUnlockScreen(
                     result = GetCredentialsResult.Error(message = event.message),
                 )
             }
+
+            VaultUnlockEvent.OpenAppLinksSettings -> {
+                runCatching {
+                    context.startActivity(
+                        VaultAppLinksPreflight.openAppLinksSettingsIntent(context),
+                    )
+                }
+            }
+
+            is VaultUnlockEvent.LaunchKrotriCustomTab -> {
+                VaultAppLinksPreflight.launchCustomTab(
+                    context = context,
+                    browserPackage = event.browserPackage,
+                    authorizeUrl = event.authorizeUrl,
+                )
+            }
+
+            is VaultUnlockEvent.LaunchBrowserInstall -> {
+                launchBrowserInstallUrl(context = context, installUrl = event.installUrl)
+            }
         }
     }
 
@@ -170,6 +195,28 @@ fun VaultUnlockScreen(
 
         null -> Unit
     }
+
+    KeyringSignInDialogHost(
+        dialog = state.keyringDialog,
+        onOpenAppLinksSettings = {
+            viewModel.trySendAction(VaultUnlockAction.OpenAppLinksSettingsClick)
+        },
+        onSelectBrowser = { packageName, isAnomalyRecovery ->
+            viewModel.trySendAction(
+                VaultUnlockAction.KrotriBrowserSelected(
+                    packageName = packageName,
+                    isAnomalyRecovery = isAnomalyRecovery,
+                ),
+            )
+        },
+        onInstallBrowser = { installUrl ->
+            viewModel.trySendAction(VaultUnlockAction.InstallBrowserClick(installUrl))
+        },
+        onCancelInProgress = {
+            viewModel.trySendAction(VaultUnlockAction.CancelKrotriSignInClick)
+        },
+        onDismiss = { viewModel.trySendAction(VaultUnlockAction.DismissDialog) },
+    )
 
     // Static dialogs
     var showLogoutConfirmationDialog by remember { mutableStateOf(false) }
@@ -323,6 +370,38 @@ fun VaultUnlockScreen(
                     style = BitwardenTheme.typography.bodyMedium,
                     color = BitwardenTheme.colorScheme.status.error,
                     modifier = Modifier.standardHorizontalMargin(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+            if (state.hasKeyringAnomaly && state.isKrotriUnlockAvailable) {
+                Text(
+                    text = "Local Krotri unlock data is incomplete. Sign in with Krotri again to " +
+                        "recover access to your vault.",
+                    textAlign = TextAlign.Start,
+                    style = BitwardenTheme.typography.bodyMedium,
+                    color = BitwardenTheme.colorScheme.status.error,
+                    modifier = Modifier.standardHorizontalMargin(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                BitwardenFilledButton(
+                    label = "Sign in with Krotri",
+                    onClick = {
+                        viewModel.trySendAction(VaultUnlockAction.RecoverKeyringAnomalyClick)
+                    },
+                    modifier = Modifier
+                        .testTag("RecoverWithKrotriButton")
+                        .standardHorizontalMargin()
+                        .fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            } else if (state.isKrotriUnlockAvailable) {
+                BitwardenFilledButton(
+                    label = "Sign in with Krotri",
+                    onClick = { viewModel.trySendAction(VaultUnlockAction.KrotriUnlockClick) },
+                    modifier = Modifier
+                        .testTag("UnlockWithKrotriButton")
+                        .standardHorizontalMargin()
+                        .fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(12.dp))
             }

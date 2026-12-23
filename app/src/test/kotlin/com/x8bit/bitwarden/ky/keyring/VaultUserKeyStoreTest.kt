@@ -622,4 +622,69 @@ class VaultUserKeyStoreTest {
         val res2 = store.finishUnlock(dec2.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
         assertArrayEquals(firstKey, res2.userKey)
     }
+
+    @Test
+    fun `commitSave returns false and preserves existing cache when parent directory fsync fails`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val firstKey = ByteArray(64) { (it + 19).toByte() }
+        val secondKey = ByteArray(64) { (it + 51).toByte() }
+
+        // 1. Initial save with failed parent-directory fsync -> returns false, not cached.
+        val initialEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        store.syncDirectoryOverrideForTest = {
+            throw java.io.IOException("simulated parent dir fsync failure")
+        }
+        assertFalse(store.commitSave(initialEnc.cipher, firstKey, scope))
+        assertFalse(store.hasCachedRecord())
+        assertFalse(store.hasCachedKeyFor(scope.vaultUserUuid, scope.issuer))
+        assertTrue(backend.keys.isEmpty())
+
+        // 2. Subsequent successful save succeeds and caches firstKey.
+        store.syncDirectoryOverrideForTest = null
+        val goodEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(goodEnc.cipher, firstKey, scope))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+
+        // 3. Replacement save with failed parent-directory fsync -> returns false and restores old
+        // record and alias so biometric unlock keeps working with firstKey.
+        val replaceEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        store.syncDirectoryOverrideForTest = {
+            throw java.io.IOException("simulated parent dir fsync failure on replace")
+        }
+        assertFalse(store.commitSave(replaceEnc.cipher, secondKey, scope.copy(keyVersion = 2)))
+        assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
+        val dec = store.prepareUnlock(
+            expectedVaultUserUuid = scope.vaultUserUuid,
+            expectedIssuer = scope.issuer,
+        ) as VaultUserKeyStore.PrepareResult.Ready
+        val res = store.finishUnlock(dec.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(firstKey, res.userKey)
+    }
+
+    @Test
+    fun `ownership checks match canonical UUID regardless of casing`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val rawKey = ByteArray(64) { (it + 7).toByte() }
+        val lowerScope = scope.copy(vaultUserUuid = "550e8400-e29b-41d4-a716-446655440000")
+        val upperUuid = "550E8400-E29B-41D4-A716-446655440000"
+
+        val enc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(enc.cipher, rawKey, lowerScope))
+
+        assertTrue(store.hasCachedKeyFor(upperUuid, lowerScope.issuer))
+        assertEquals(
+            VaultUserKeyStore.CacheOwnershipState.OWNED_BY_USER,
+            store.inspectOwnershipForAccount(upperUuid),
+        )
+        assertTrue(
+            store.prepareUnlock(
+                expectedVaultUserUuid = upperUuid,
+                expectedIssuer = lowerScope.issuer,
+            ) is VaultUserKeyStore.PrepareResult.Ready,
+        )
+        assertTrue(store.wipeForAccount(upperUuid, lowerScope.issuer))
+        assertFalse(store.hasCachedRecord())
+    }
 }

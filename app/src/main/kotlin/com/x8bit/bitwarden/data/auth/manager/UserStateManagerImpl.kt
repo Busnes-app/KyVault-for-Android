@@ -27,6 +27,7 @@ import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,13 +57,21 @@ class UserStateManagerImpl(
 
     init {
         val activeAccountIds = authDiskSource.userState?.accounts?.keys.orEmpty()
+        val isActiveAccount: (String) -> Boolean = { id ->
+            activeAccountIds.any { VaultKeyringUuid.equalsCanonical(it, id) }
+        }
         val removedOrphans = vaultKeyringAccountStore?.reconcileOrphanedAccounts(
             activeAccountIds = activeAccountIds,
             onUserWiped = { wipedUserId ->
                 vaultUserKeyStore?.wipeForAccount(vaultUserUuid = wipedUserId, issuer = null)
                 // Retain durable keyring provenance while the account still exists in userState
                 // (e.g. after a failed anomaly-recovery commit) so it cannot downgrade to ordinary.
-                if (wipedUserId !in activeAccountIds) {
+                if (!isActiveAccount(wipedUserId)) {
+                    authDiskSource.storeAccountTokens(userId = wipedUserId, accountTokens = null)
+                    authDiskSource.storeAccountCryptographicState(
+                        userId = wipedUserId,
+                        accountCryptographicState = null,
+                    )
                     authDiskSource.storeKeyringAccountProvenance(
                         userId = wipedUserId,
                         isKeyring = false,
@@ -75,7 +84,12 @@ class UserStateManagerImpl(
         )
         removedOrphans?.forEach { orphanId ->
             vaultUserKeyStore?.wipeForAccount(vaultUserUuid = orphanId, issuer = null)
-            if (orphanId !in activeAccountIds) {
+            if (!isActiveAccount(orphanId)) {
+                authDiskSource.storeAccountTokens(userId = orphanId, accountTokens = null)
+                authDiskSource.storeAccountCryptographicState(
+                    userId = orphanId,
+                    accountCryptographicState = null,
+                )
                 authDiskSource.storeKeyringAccountProvenance(
                     userId = orphanId,
                     isKeyring = false,

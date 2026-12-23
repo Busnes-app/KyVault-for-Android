@@ -23,9 +23,23 @@ import com.x8bit.bitwarden.data.platform.manager.FeatureFlagManager
 import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
 import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
+import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflightClient
+import com.x8bit.bitwarden.ky.keyring.VaultBrowserAllowList
+import com.x8bit.bitwarden.ky.keyring.VaultBrowserSelection
+import com.x8bit.bitwarden.ky.keyring.VaultInstallCandidate
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringErrorCode
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringBrowserChoice
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringBrowserInstallChoice
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringSignInDialog
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toAccountSummaries
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toAccountSummary
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -35,6 +49,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -63,6 +78,20 @@ class LandingViewModelTest : BaseViewModelTest() {
         every {
             getFeatureFlag(key = FlagKey.FedRamp)
         } answers { mutableFedRampFlagStateFlow.value }
+    }
+    private val mutableKrotriSignInStateFlow =
+        MutableStateFlow<VaultKeyringSignInCoordinator.SignInState>(
+            VaultKeyringSignInCoordinator.SignInState.Idle,
+        )
+    private val vaultKeyringSignInCoordinator: VaultKeyringSignInCoordinator =
+        mockk(relaxed = true) {
+            every { stateFlow } returns mutableKrotriSignInStateFlow
+        }
+    private val defaultPreflightClient: VaultAppLinksPreflightClient = mockk(relaxed = true) {
+        every { isHostedBrand } returns false
+        every { hostedVaultOrigin } returns ""
+        every { hostedVaultHost } returns ""
+        every { isHostedKrotriEnvironment(any()) } returns false
     }
 
     @Test
@@ -664,12 +693,187 @@ class LandingViewModelTest : BaseViewModelTest() {
         }
     }
 
+    @Test
+    fun `krotri sign in CTA is shown only on hosted brand with hosted krotri environment`() =
+        runTest {
+        val hostedPreflight = createHostedPreflightClient(isHostedBrand = true)
+        fakeEnvironmentRepository.environment = Environment.SelfHosted(
+            EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+        )
+        val viewModel = createViewModel(preflightClient = hostedPreflight)
+        assertTrue(viewModel.stateFlow.value.isKrotriSignInAvailable)
+
+        // Switching to a custom self-hosted Vaultwarden hides Krotri sign-in CTA.
+        fakeEnvironmentRepository.environment = Environment.SelfHosted(
+            EnvironmentUrlDataJson(base = "https://vault.example.com"),
+        )
+        assertFalse(viewModel.stateFlow.value.isKrotriSignInAvailable)
+
+        // Non-hosted ky brand never shows Krotri sign-in CTA even on vault.krotri.app.
+        fakeEnvironmentRepository.environment = Environment.SelfHosted(
+            EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+        )
+        val kyViewModel = createViewModel(
+            preflightClient = createHostedPreflightClient(isHostedBrand = false),
+        )
+        assertFalse(kyViewModel.stateFlow.value.isKrotriSignInAvailable)
+    }
+
+    @Test
+    fun `krotri sign in blocks startNativeFlow when App Links are disabled or unverified`() =
+        runTest {
+        val preflight = createHostedPreflightClient(
+            isHostedBrand = true,
+            appLinkStatus = VaultAppLinksPreflight.AppLinkStatus.LinkHandlingDisabled,
+        )
+        fakeEnvironmentRepository.environment = Environment.SelfHosted(
+            EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+        )
+        val viewModel = createViewModel(preflightClient = preflight)
+
+        viewModel.trySendAction(LandingAction.KrotriSignInClick)
+        assertEquals(KeyringSignInDialog.AppLinksDisabled, viewModel.stateFlow.value.keyringDialog)
+        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.startSignIn(any(), any()) }
+
+        viewModel.eventFlow.test {
+            viewModel.trySendAction(LandingAction.OpenAppLinksSettingsClick)
+            assertEquals(LandingEvent.OpenAppLinksSettings, awaitItem())
+        }
+
+        // DomainUnverified also blocks startSignIn and opens settings on confirm.
+        every { preflight.checkAppLinks() } returns
+            VaultAppLinksPreflight.AppLinkStatus.DomainUnverified("vault.krotri.app")
+        viewModel.trySendAction(LandingAction.KrotriSignInClick)
+        assertEquals(
+            KeyringSignInDialog.DomainUnverified("vault.krotri.app"),
+            viewModel.stateFlow.value.keyringDialog,
+        )
+        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.startSignIn(any(), any()) }
+    }
+
+    @Test
+    fun `krotri sign in handles Direct, Picker, InstallRequired, and Cancel cleanly`() = runTest {
+        val chrome = VaultBrowserAllowList.ENTRIES.first()
+        val firefox = VaultBrowserAllowList.ENTRIES.last()
+        val preflight = createHostedPreflightClient(
+            isHostedBrand = true,
+            appLinkStatus = VaultAppLinksPreflight.AppLinkStatus.Verified,
+            browserSelection = VaultBrowserSelection.Direct(chrome),
+        )
+        coEvery { vaultKeyringSignInCoordinator.startSignIn(any(), any()) } returns
+            VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl(
+                "https://id.krotri.app/oauth/authorize?state=abc",
+            )
+        fakeEnvironmentRepository.environment = Environment.SelfHosted(
+            EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+        )
+        val viewModel = createViewModel(preflightClient = preflight)
+
+        // Direct browser launches Custom Tab and shows cancellable InProgress dialog.
+        viewModel.eventFlow.test {
+            viewModel.trySendAction(LandingAction.KrotriSignInClick)
+            assertEquals(
+                LandingEvent.LaunchKrotriCustomTab(
+                    browserPackage = chrome.packageName,
+                    authorizeUrl = "https://id.krotri.app/oauth/authorize?state=abc",
+                ),
+                awaitItem(),
+            )
+        }
+        assertEquals(KeyringSignInDialog.InProgress, viewModel.stateFlow.value.keyringDialog)
+
+        // Cancelling invokes coordinator.cancelSignIn() and dismisses InProgress dialog.
+        viewModel.trySendAction(LandingAction.CancelKrotriSignInClick)
+        verify(exactly = 1) { vaultKeyringSignInCoordinator.cancelSignIn() }
+        assertEquals(null, viewModel.stateFlow.value.keyringDialog)
+
+        // Picker displays Chrome & Firefox choices and launches selected browser.
+        every { preflight.resolvePinnedBrowserSelection() } returns
+            VaultBrowserSelection.Picker(listOf(chrome, firefox))
+        viewModel.trySendAction(LandingAction.KrotriSignInClick)
+        assertEquals(
+            KeyringSignInDialog.BrowserPicker(
+                choices = persistentListOf(
+                    KeyringBrowserChoice(chrome.packageName, chrome.displayName),
+                    KeyringBrowserChoice(firefox.packageName, firefox.displayName),
+                ),
+            ),
+            viewModel.stateFlow.value.keyringDialog,
+        )
+        viewModel.eventFlow.test {
+            viewModel.trySendAction(LandingAction.KrotriBrowserSelected(firefox.packageName))
+            assertEquals(
+                LandingEvent.LaunchKrotriCustomTab(
+                    browserPackage = firefox.packageName,
+                    authorizeUrl = "https://id.krotri.app/oauth/authorize?state=abc",
+                ),
+                awaitItem(),
+            )
+        }
+
+        // InstallRequired shows install dialog without calling startSignIn.
+        val candidates = listOf(
+            VaultInstallCandidate(chrome.packageName, chrome.displayName, chrome.playStoreUrl),
+        )
+        every { preflight.resolvePinnedBrowserSelection() } returns
+            VaultBrowserSelection.InstallRequired(candidates)
+        viewModel.trySendAction(LandingAction.KrotriSignInClick)
+        assertEquals(
+            KeyringSignInDialog.BrowserInstallRequired(
+                candidates = persistentListOf(
+                    KeyringBrowserInstallChoice(
+                        chrome.packageName,
+                        chrome.displayName,
+                        chrome.playStoreUrl,
+                    ),
+                ),
+            ),
+            viewModel.stateFlow.value.keyringDialog,
+        )
+    }
+
+    @Test
+    fun `coordinator error surfaces exact existing ordinary account refusal message`() = runTest {
+        val viewModel = createViewModel()
+        mutableKrotriSignInStateFlow.value = VaultKeyringSignInCoordinator.SignInState.Error(
+            code = VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
+            message = VaultKeyringFlowManager.EXISTING_ORDINARY_ACCOUNT_MESSAGE,
+        )
+        assertEquals(
+            LandingState.DialogState.Error(
+                message = VaultKeyringFlowManager.EXISTING_ORDINARY_ACCOUNT_MESSAGE.asText(),
+            ),
+            viewModel.stateFlow.value.dialog,
+        )
+    }
+
     //region Helper methods
+
+    private fun createHostedPreflightClient(
+        isHostedBrand: Boolean,
+        appLinkStatus: VaultAppLinksPreflight.AppLinkStatus =
+            VaultAppLinksPreflight.AppLinkStatus.Verified,
+        browserSelection: VaultBrowserSelection =
+            VaultBrowserSelection.Direct(VaultBrowserAllowList.ENTRIES.first()),
+    ): VaultAppLinksPreflightClient = mockk(relaxed = true) {
+        every { this@mockk.isHostedBrand } returns isHostedBrand
+        every { hostedVaultOrigin } returns if (isHostedBrand) "https://vault.krotri.app" else ""
+        every { hostedVaultHost } returns if (isHostedBrand) "vault.krotri.app" else ""
+        every { isHostedKrotriEnvironment(any()) } answers {
+            val env = firstArg<Environment>()
+            isHostedBrand &&
+                env is Environment.SelfHosted &&
+                env.environmentUrlData.base.trimEnd('/').equals("https://vault.krotri.app", true)
+        }
+        every { checkAppLinks() } returns appLinkStatus
+        every { resolvePinnedBrowserSelection() } returns browserSelection
+    }
 
     private fun createViewModel(
         initialState: LandingState? = null,
         rememberedEmail: String? = null,
         userState: UserState? = null,
+        preflightClient: VaultAppLinksPreflightClient = defaultPreflightClient,
         savedStateHandle: SavedStateHandle = SavedStateHandle(
             initialState = mapOf("state" to initialState),
         ),
@@ -683,6 +887,8 @@ class LandingViewModelTest : BaseViewModelTest() {
         serverConfigRepository = serverConfigRepository,
         snackbarRelayManager = snackbarRelayManager,
         featureFlagManager = featureFlagManager,
+        vaultKeyringSignInCoordinator = vaultKeyringSignInCoordinator,
+        vaultAppLinksPreflightClient = preflightClient,
         savedStateHandle = savedStateHandle,
     )
 

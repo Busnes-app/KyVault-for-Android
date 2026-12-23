@@ -2,17 +2,25 @@ package com.x8bit.bitwarden.ky.keyring
 
 import android.content.Context
 import android.os.SystemClock
+import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.sdk.AuthSdkSource
+import com.x8bit.bitwarden.data.auth.manager.UserStateManager
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
 import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
+import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
+import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
+import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.first
+import java.time.Clock
 import javax.inject.Singleton
 
 /**
@@ -36,6 +44,11 @@ object VaultKeyringModule {
 
     @Provides
     @Singleton
+    fun provideVaultKeyringLifecycleGate(): VaultKeyringLifecycleGate =
+        VaultKeyringLifecycleGate()
+
+    @Provides
+    @Singleton
     fun provideVaultKeyringApiClient(): VaultKeyringApiClient = VaultKeyringApiClient()
 
     @Provides
@@ -45,6 +58,7 @@ object VaultKeyringModule {
         apiClient: VaultKeyringApiClient,
         accountStore: VaultKeyringAccountStore,
         userKeyStore: VaultUserKeyStore,
+        lifecycleGate: VaultKeyringLifecycleGate,
         authDiskSource: AuthDiskSource,
         settingsDiskSource: SettingsDiskSource,
         biometricsEncryptionManager: BiometricsEncryptionManager,
@@ -66,5 +80,47 @@ object VaultKeyringModule {
                     .first()
                     .isEmpty()
         },
+        lifecycleGate = lifecycleGate,
+    )
+
+    @Provides
+    @Singleton
+    fun provideVaultAppLinksPreflightClient(
+        @ApplicationContext context: Context,
+    ): VaultAppLinksPreflightClient = DefaultVaultAppLinksPreflightClient(appContext = context)
+
+    @Provides
+    @Singleton
+    @Suppress("LongParameterList")
+    fun provideVaultKeyringSignInCoordinator(
+        flowManager: VaultKeyringFlowManager,
+        apiClient: VaultKeyringApiClient,
+        accountStore: VaultKeyringAccountStore,
+        userKeyStore: VaultUserKeyStore,
+        lifecycleGate: VaultKeyringLifecycleGate,
+        authDiskSource: AuthDiskSource,
+        authSdkSource: AuthSdkSource,
+        vaultSdkSource: VaultSdkSource,
+        environmentRepository: EnvironmentRepository,
+        settingsRepository: SettingsRepository,
+        userStateManager: UserStateManager,
+        vaultRepository: VaultRepository,
+        dispatcherManager: DispatcherManager,
+        clock: Clock,
+    ): VaultKeyringSignInCoordinator = VaultKeyringSignInCoordinator(
+        flowManager = flowManager,
+        apiClient = apiClient,
+        accountStore = accountStore,
+        userKeyStore = userKeyStore,
+        authDiskSource = authDiskSource,
+        authSdkSource = authSdkSource,
+        vaultSdkSource = vaultSdkSource,
+        environmentRepository = environmentRepository,
+        settingsRepository = settingsRepository,
+        userStateManager = userStateManager,
+        vaultRepository = vaultRepository,
+        dispatcherManager = dispatcherManager,
+        clock = clock,
+        lifecycleGate = lifecycleGate,
     )
 }

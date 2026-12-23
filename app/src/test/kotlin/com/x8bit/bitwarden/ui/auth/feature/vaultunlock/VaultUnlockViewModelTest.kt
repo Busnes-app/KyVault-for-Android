@@ -3,6 +3,7 @@ package com.x8bit.bitwarden.ui.auth.feature.vaultunlock
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.ui.platform.base.BaseViewModelTest
 import com.bitwarden.ui.platform.components.account.model.AccountSummary
@@ -24,10 +25,16 @@ import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
+import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflightClient
+import com.x8bit.bitwarden.ky.keyring.VaultBrowserAllowList
+import com.x8bit.bitwarden.ky.keyring.VaultBrowserSelection
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyRecordFormat
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
+import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringSignInDialog
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.model.UnlockType
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.unlockScreenInputLabel
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toAccountSummary
@@ -84,6 +91,21 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
 
     private val vaultLockManager: VaultLockManager = mockk(relaxed = true) {
         every { isFromLockFlow } returns false
+    }
+
+    private val mutableKrotriSignInStateFlow =
+        MutableStateFlow<VaultKeyringSignInCoordinator.SignInState>(
+            VaultKeyringSignInCoordinator.SignInState.Idle,
+        )
+
+    private val defaultKeyringCoordinator: VaultKeyringSignInCoordinator = mockk(relaxed = true) {
+        every { stateFlow } returns mutableKrotriSignInStateFlow
+        every { isKeyringAnomaly(any()) } returns false
+    }
+
+    private val defaultPreflightClient: VaultAppLinksPreflightClient = mockk(relaxed = true) {
+        every { isHostedBrand } returns false
+        every { isHostedKrotriEnvironment(any()) } returns false
     }
 
     @Test
@@ -1613,6 +1635,8 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 vaultLockManager = vaultLockManager,
                 vaultUserKeyStore = keyringUserKeyStore,
                 vaultKeyringAccountStore = keyringAccountStore,
+                vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
+                vaultAppLinksPreflightClient = defaultPreflightClient,
             )
 
             viewModel.eventFlow.test {
@@ -1721,6 +1745,8 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 vaultLockManager = vaultLockManager,
                 vaultUserKeyStore = keyringUserKeyStore,
                 vaultKeyringAccountStore = keyringAccountStore,
+                vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
+                vaultAppLinksPreflightClient = defaultPreflightClient,
             )
 
             // Trigger biometric unlock on A; it suspends inside unlockVaultWithKeyringKey.
@@ -1825,6 +1851,8 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 vaultLockManager = vaultLockManager,
                 vaultUserKeyStore = keyringUserKeyStore,
                 vaultKeyringAccountStore = keyringAccountStore,
+                vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
+                vaultAppLinksPreflightClient = defaultPreflightClient,
             )
 
             viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockSuccess(CIPHER))
@@ -1928,6 +1956,8 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 vaultLockManager = vaultLockManager,
                 vaultUserKeyStore = keyringUserKeyStore,
                 vaultKeyringAccountStore = keyringAccountStore,
+                vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
+                vaultAppLinksPreflightClient = defaultPreflightClient,
             )
 
             viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockSuccess(CIPHER))
@@ -1953,6 +1983,84 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             assertEquals(null, viewModel.stateFlow.value.dialog)
         }
 
+    @Test
+    fun `keyring anomaly recovery runs preflight and calls recoverAnomalyAndStartSignIn`() =
+        runTest {
+            val chrome = VaultBrowserAllowList.ENTRIES.first()
+            val coordinator = mockk<VaultKeyringSignInCoordinator>(relaxed = true) {
+                every { stateFlow } returns mutableKrotriSignInStateFlow
+                every { isKeyringAnomaly(USER_ID) } returns true
+                coEvery { recoverAnomalyAndStartSignIn(USER_ID, any()) } returns
+                    VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl(
+                        "https://id.krotri.app/oauth/authorize?state=recover",
+                    )
+            }
+            val preflight = mockk<VaultAppLinksPreflightClient>(relaxed = true) {
+                every { isHostedBrand } returns true
+                every { isHostedKrotriEnvironment(any()) } returns true
+                every { checkAppLinks() } returns VaultAppLinksPreflight.AppLinkStatus.Verified
+                every { resolvePinnedBrowserSelection() } returns
+                    VaultBrowserSelection.Direct(chrome)
+            }
+            val keyringAccountStore = mockk<VaultKeyringAccountStore>(relaxed = true) {
+                every { isKeyringAccount(USER_ID) } returns true
+                every { hasValidKindRecord(USER_ID) } returns false
+            }
+            val anomalyAccount = DEFAULT_ACCOUNT.copy(
+                userId = USER_ID,
+                email = "anomaly@krotri.app",
+                environment = Environment.SelfHosted(
+                    EnvironmentUrlDataJson(base = "https://vault.krotri.app"),
+                ),
+                isVaultUnlocked = false,
+                hasMasterPassword = false,
+                isBiometricsEnabled = false,
+                hasKeyringWrap = true,
+            )
+            mutableUserStateFlow.value = UserState(
+                activeUserId = USER_ID,
+                accounts = listOf(anomalyAccount),
+            )
+
+            val viewModel = VaultUnlockViewModel(
+                route = AuthGraph.VaultUnlockRoute(unlockType = UnlockType.STANDARD),
+                savedStateHandle = SavedStateHandle(),
+                authRepository = authRepository,
+                vaultRepo = vaultRepository,
+                bitwardenCredentialManager = bitwardenCredentialManager,
+                specialCircumstanceManager = specialCircumstanceManager,
+                appResumeManager = appResumeManager,
+                vaultLockManager = vaultLockManager,
+                vaultUserKeyStore = mockk(relaxed = true),
+                vaultKeyringAccountStore = keyringAccountStore,
+                vaultKeyringSignInCoordinator = coordinator,
+                vaultAppLinksPreflightClient = preflight,
+            )
+
+            assertEquals(true, viewModel.stateFlow.value.hasKeyringAnomaly)
+            assertEquals(true, viewModel.stateFlow.value.isKrotriUnlockAvailable)
+            assertEquals(true, viewModel.stateFlow.value.hideInput)
+
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(VaultUnlockAction.RecoverKeyringAnomalyClick)
+                assertEquals(
+                    VaultUnlockEvent.LaunchKrotriCustomTab(
+                        browserPackage = chrome.packageName,
+                        authorizeUrl = "https://id.krotri.app/oauth/authorize?state=recover",
+                    ),
+                    awaitItem(),
+                )
+            }
+            coVerify(exactly = 1) {
+                coordinator.recoverAnomalyAndStartSignIn(USER_ID, any())
+            }
+            assertEquals(KeyringSignInDialog.InProgress, viewModel.stateFlow.value.keyringDialog)
+
+            viewModel.trySendAction(VaultUnlockAction.CancelKrotriSignInClick)
+            verify(exactly = 1) { coordinator.cancelSignIn() }
+            assertEquals(null, viewModel.stateFlow.value.keyringDialog)
+        }
+
     private fun createViewModel(
         state: VaultUnlockState? = null,
         unlockType: UnlockType = UnlockType.STANDARD,
@@ -1972,7 +2080,10 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         vaultUserKeyStore = mockk(relaxed = true),
         vaultKeyringAccountStore = mockk(relaxed = true) {
             every { hasKeyringWrap(any()) } returns false
+            every { isKeyringAccount(any()) } returns false
         },
+        vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
+        vaultAppLinksPreflightClient = defaultPreflightClient,
     )
 }
 

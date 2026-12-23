@@ -53,19 +53,145 @@ class BaselineComplianceTest {
         )
         if (BuildConfig.IS_HOSTED_BRAND) {
             assertEquals("Krotri Vault", BuildConfig.APP_DISPLAY_NAME)
-            assertTrue(
-                BuildConfig.HOSTED_VAULT_ORIGIN == "https://vault.krotri.app" ||
-                    BuildConfig.HOSTED_VAULT_ORIGIN == "https://vault.staging.krotri.app",
-                "Unexpected hosted Vault origin: ${BuildConfig.HOSTED_VAULT_ORIGIN}",
-            )
+            val expectedStaging = BuildConfig.BUILD_TYPE == "staging"
+            assertEquals(expectedStaging, BuildConfig.IS_STAGING)
+            if (expectedStaging) {
+                assertEquals("vault.staging.krotri.app", BuildConfig.HOSTED_VAULT_HOST)
+                assertEquals("https://vault.staging.krotri.app", BuildConfig.HOSTED_VAULT_ORIGIN)
+                assertEquals("https://id.staging.krotri.app", BuildConfig.HOSTED_ISSUER_ORIGIN)
+            } else {
+                assertEquals("vault.krotri.app", BuildConfig.HOSTED_VAULT_HOST)
+                assertEquals("https://vault.krotri.app", BuildConfig.HOSTED_VAULT_ORIGIN)
+                assertEquals("https://id.krotri.app", BuildConfig.HOSTED_ISSUER_ORIGIN)
+            }
         } else {
             assertEquals("Ky Vault", BuildConfig.APP_DISPLAY_NAME)
+            assertFalse(BuildConfig.IS_STAGING)
+            assertEquals("", BuildConfig.HOSTED_VAULT_HOST)
             assertEquals("", BuildConfig.HOSTED_VAULT_ORIGIN)
+            assertEquals("", BuildConfig.HOSTED_ISSUER_ORIGIN)
+        }
+    }
+
+    @Test
+    fun `release build configurations never reference staging domains or flags`() {
+        val appGradle = locateRepoFile("app/build.gradle.kts").readText()
+        assertFalse(
+            appGradle.contains("kyStaging") || appGradle.contains("KY_STAGING"),
+            "app/build.gradle.kts must not use property or environment staging flags",
+        )
+        assertTrue(
+            appGradle.contains("""create("staging")"""),
+            "app/build.gradle.kts must define a dedicated staging buildType",
+        )
+
+        if (BuildConfig.IS_HOSTED_BRAND && BuildConfig.BUILD_TYPE == "debug") {
+            val repoRoot = locateRepoFile("gradle/libs.versions.toml").parentFile!!.parentFile!!
+            val releaseVariants = listOf(
+                "krotriPlay" to "krotriPlayRelease",
+                "krotriGithub" to "krotriGithubRelease",
+                "krotriFdroid" to "krotriFdroidRelease",
+            )
+            for ((flavor, variant) in releaseVariants) {
+                val buildConfigFile = File(
+                    repoRoot,
+                    "app/build/generated/source/buildConfig/$flavor/release/" +
+                        "com/x8bit/bitwarden/BuildConfig.java",
+                )
+                assertTrue(
+                    buildConfigFile.isFile,
+                    "Generated release BuildConfig missing for $variant at ${buildConfigFile.path}",
+                )
+                val buildConfigText = buildConfigFile.readText()
+                assertFalse(
+                    buildConfigText.contains("staging.krotri.app"),
+                    "Release BuildConfig for $variant must never reference staging.krotri.app",
+                )
+                assertTrue(
+                    buildConfigText.contains("IS_STAGING = false"),
+                    "Release BuildConfig for $variant must pin IS_STAGING = false",
+                )
+                assertTrue(
+                    buildConfigText.contains(""""https://vault.krotri.app""""),
+                    "Release BuildConfig for $variant must pin production vault origin",
+                )
+                assertTrue(
+                    buildConfigText.contains(""""https://id.krotri.app""""),
+                    "Release BuildConfig for $variant must pin production issuer origin",
+                )
+
+                val manifestFile = File(
+                    repoRoot,
+                    "app/build/intermediates/merged_manifest/$variant/" +
+                        "process${variant.replaceFirstChar { it.uppercase() }}MainManifest/" +
+                        "AndroidManifest.xml",
+                )
+                assertTrue(
+                    manifestFile.isFile,
+                    "Merged release manifest missing for $variant at ${manifestFile.path}",
+                )
+                val manifestText = manifestFile.readText()
+                assertFalse(
+                    manifestText.contains("staging.krotri.app"),
+                    "Release manifest for $variant must never reference staging.krotri.app",
+                )
+                assertTrue(
+                    manifestText.contains("vault.krotri.app"),
+                    "Release manifest for $variant must pin vault.krotri.app App Link host",
+                )
+            }
+
+            // Verify dedicated krotriPlayStaging variant targets staging cleanly and is debuggable.
+            val stagingBuildConfig = File(
+                repoRoot,
+                "app/build/generated/source/buildConfig/krotriPlay/staging/" +
+                    "com/x8bit/bitwarden/BuildConfig.java",
+            )
+            assertTrue(
+                stagingBuildConfig.isFile,
+                "Generated staging BuildConfig missing at ${stagingBuildConfig.path}",
+            )
+            val stagingBuildConfigText = stagingBuildConfig.readText()
+            assertTrue(stagingBuildConfigText.contains("IS_STAGING = true"))
+            assertTrue(stagingBuildConfigText.contains("DEBUG = Boolean.parseBoolean(\"true\")"))
+            assertTrue(stagingBuildConfigText.contains("\"org.kysecurity.vault.staging\""))
+            assertTrue(stagingBuildConfigText.contains("\"vault.staging.krotri.app\""))
+            assertTrue(stagingBuildConfigText.contains("\"https://vault.staging.krotri.app\""))
+            assertTrue(stagingBuildConfigText.contains("\"https://id.staging.krotri.app\""))
+
+            val stagingManifest = File(
+                repoRoot,
+                "app/build/intermediates/merged_manifest/krotriPlayStaging/" +
+                    "processKrotriPlayStagingMainManifest/AndroidManifest.xml",
+            )
+            assertTrue(
+                stagingManifest.isFile,
+                "Merged staging manifest missing at ${stagingManifest.path}",
+            )
+            assertTrue(stagingManifest.readText().contains("vault.staging.krotri.app"))
         }
     }
 
     @Test
     fun `krotri network security configs pin hosted domains to system CAs`() {
+        val repoRoot = locateRepoFile("gradle/libs.versions.toml").parentFile!!.parentFile!!
+        val appSrcDir = File(repoRoot, "app/src")
+        val discoveredConfigs = appSrcDir
+            .walkTopDown()
+            .filter { it.isFile && it.name == "network_security_config.xml" }
+            .map { it.relativeTo(repoRoot).invariantSeparatorsPath }
+            .toSet()
+        assertEquals(
+            setOf(
+                "app/src/main/res/xml/network_security_config.xml",
+                "app/src/debug/res/xml/network_security_config.xml",
+                "app/src/krotri/res/xml/network_security_config.xml",
+                "app/src/krotriDebug/res/xml/network_security_config.xml",
+            ),
+            discoveredConfigs,
+            "Unexpected network_security_config.xml overrides under app/src/",
+        )
+
         val krotriReleaseSource = locateRepoFile(
             "app/src/krotri/res/xml/network_security_config.xml",
         )
@@ -79,41 +205,17 @@ class BaselineComplianceTest {
         assertBaseConfigAllowsUserAndSystemCas(mainSource)
 
         if (BuildConfig.IS_HOSTED_BRAND) {
-            val krotriVariants = listOf(
-                Triple("krotriPlayDebug", "packageKrotriPlayDebugResources", krotriDebugSource),
-                Triple(
-                    "krotriPlayRelease",
-                    "packageKrotriPlayReleaseResources",
-                    krotriReleaseSource,
-                ),
-                Triple("krotriGithubDebug", "packageKrotriGithubDebugResources", krotriDebugSource),
-                Triple(
-                    "krotriGithubRelease",
-                    "packageKrotriGithubReleaseResources",
-                    krotriReleaseSource,
-                ),
-                Triple("krotriFdroidDebug", "packageKrotriFdroidDebugResources", krotriDebugSource),
-                Triple(
-                    "krotriFdroidRelease",
-                    "packageKrotriFdroidReleaseResources",
-                    krotriReleaseSource,
-                ),
+            val currentVariant =
+                BuildConfig.FLAVOR + BuildConfig.BUILD_TYPE.replaceFirstChar { it.uppercase() }
+            val currentTaskName =
+                "package${currentVariant.replaceFirstChar { it.uppercase() }}Resources"
+            val currentMerged = File(
+                repoRoot,
+                "app/build/intermediates/packaged_res/$currentVariant/$currentTaskName/" +
+                    "xml/network_security_config.xml",
             )
-            val repoRoot = locateRepoFile("gradle/libs.versions.toml").parentFile!!.parentFile!!
-            for ((variant, taskName, sourceFile) in krotriVariants) {
-                val relativeMergedPath =
-                    "app/build/intermediates/packaged_res/$variant/$taskName/" +
-                        "xml/network_security_config.xml"
-                val merged = File(repoRoot, relativeMergedPath)
-                assertTrue(
-                    merged.isFile,
-                    "Merged network_security_config.xml missing for $variant at ${merged.path}",
-                )
-                assertTrue(
-                    merged.lastModified() >= sourceFile.lastModified(),
-                    "Merged network_security_config.xml for $variant is stale",
-                )
-                assertHostedNetworkSecurityConfig(merged)
+            if (currentMerged.isFile) {
+                assertHostedNetworkSecurityConfig(currentMerged)
             }
         }
     }

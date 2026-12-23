@@ -19,6 +19,7 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -46,6 +47,7 @@ internal class UserLogoutManagerImpl(
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
+    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
 ) : UserLogoutManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val mainScope = CoroutineScope(dispatcherManager.main)
@@ -63,42 +65,57 @@ internal class UserLogoutManagerImpl(
             showToast(message = BitwardenString.login_expired)
         }
 
-        val ableToSwitchToNewAccount = switchUserIfAvailable(
-            currentUserId = userId,
-            isSecurityStamp = isSecurityStamp,
-        )
+        lifecycleGate.requestAccountInvalidation(userId)
+        var ableToSwitchToNewAccount = false
+        var deletionEpoch = 0L
+        lifecycleGate.withGate {
+            lifecycleGate.bumpAccountInvalidatedInsideGate(userId)
+            ableToSwitchToNewAccount = switchUserIfAvailable(
+                currentUserId = userId,
+                isSecurityStamp = isSecurityStamp,
+            )
 
+            if (!ableToSwitchToNewAccount) {
+                lifecycleGate.setActiveUserInsideGate(null)
+                // Update the user information and log out.
+                authDiskSource.userState = null
+            }
+
+            val hasKeyringEvidence = VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
+                userId = userId,
+                authDiskSource = authDiskSource,
+                vaultKeyringAccountStore = vaultKeyringAccountStore,
+                vaultUserKeyStore = vaultUserKeyStore,
+            )
+            val wipedKind = if (hasKeyringEvidence) {
+                vaultKeyringFlowManager?.wipeForTier1(userId) ?: true
+            } else {
+                true
+            }
+            deletionEpoch = clearAuthAndCryptoSynchronously(userId = userId)
+            if (hasKeyringEvidence && !wipedKind) {
+                // Re-assert durable provenance when kind removal failed so the account stays closed.
+                authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+            }
+        }
+        clearAuxiliaryDiskSources(userId = userId)
         if (!ableToSwitchToNewAccount) {
-            // Update the user information and log out.
-            authDiskSource.userState = null
             // Unregister the application from CXP Export since there are no other accounts.
             ioScope.launch { credentialExchangeRegistryManager.unregister() }
         }
-
-        val hasKeyringEvidence = VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
-            userId = userId,
-            authDiskSource = authDiskSource,
-            vaultKeyringAccountStore = vaultKeyringAccountStore,
-            vaultUserKeyStore = vaultUserKeyStore,
-        )
-        val wipedKind = if (hasKeyringEvidence) {
-            vaultKeyringFlowManager?.wipeForTier1(userId) ?: true
-        } else {
-            true
-        }
-        clearData(userId = userId)
-        if (hasKeyringEvidence && !wipedKind) {
-            // Re-assert durable provenance when kind removal failed so the account stays closed.
-            authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
-        }
+        launchAsyncVaultDataDeletion(userId = userId, deletionEpoch = deletionEpoch)
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
     }
 
     override fun wipeTokensAndKeyringForTier2(userId: String, reason: LogoutReason) {
         Timber.d("wipeTokensAndKeyringForTier2 reason=$reason")
-        vaultKeyringFlowManager?.wipeForTier2(userId)
-        vaultSdkSource.clearCrypto(userId = userId)
-        authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+        lifecycleGate.requestAccountInvalidation(userId)
+        lifecycleGate.withGate {
+            lifecycleGate.bumpAccountInvalidatedInsideGate(userId)
+            vaultKeyringFlowManager?.wipeForTier2(userId)
+            vaultSdkSource.clearCrypto(userId = userId)
+            authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+        }
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
     }
 
@@ -124,21 +141,30 @@ internal class UserLogoutManagerImpl(
         val vaultPolicyBannerDismissedDate = settingsDiskSource
             .getVaultPolicyBannerDismissedDate(userId = userId)
         val shouldShowPlanBadge = settingsDiskSource.getShouldShowPlanBadge(userId = userId)
-        val hasKeyringEvidence = VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
-            userId = userId,
-            authDiskSource = authDiskSource,
-            vaultKeyringAccountStore = vaultKeyringAccountStore,
-            vaultUserKeyStore = vaultUserKeyStore,
-        )
-        val hadKeyringProvenance = authDiskSource.hasKeyringAccountProvenance(userId = userId)
 
-        if (hasKeyringEvidence) {
-            vaultKeyringFlowManager?.wipeForTier2(userId)
+        lifecycleGate.requestAccountInvalidation(userId)
+        var hasKeyringEvidence = false
+        var deletionEpoch = 0L
+        lifecycleGate.withGate {
+            lifecycleGate.bumpAccountInvalidatedInsideGate(userId)
+            hasKeyringEvidence = VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
+                userId = userId,
+                authDiskSource = authDiskSource,
+                vaultKeyringAccountStore = vaultKeyringAccountStore,
+                vaultUserKeyStore = vaultUserKeyStore,
+            )
+            val hadKeyringProvenance = authDiskSource.hasKeyringAccountProvenance(userId = userId)
+
+            if (hasKeyringEvidence) {
+                vaultKeyringFlowManager?.wipeForTier2(userId)
+            }
+            deletionEpoch = clearAuthAndCryptoSynchronously(userId = userId)
+            if (hadKeyringProvenance) {
+                authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+            }
         }
-        clearData(userId = userId)
-        if (hadKeyringProvenance) {
-            authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
-        }
+        clearAuxiliaryDiskSources(userId = userId)
+        launchAsyncVaultDataDeletion(userId = userId, deletionEpoch = deletionEpoch)
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
 
         // Restore data that is still required
@@ -174,15 +200,33 @@ internal class UserLogoutManagerImpl(
         }
     }
 
-    private fun clearData(userId: String) {
+    private fun clearAuthAndCryptoSynchronously(userId: String): Long {
+        val deletionEpoch = vaultKeyringAccountStore?.currentRegistrationEpoch(userId) ?: 0L
         vaultSdkSource.clearCrypto(userId = userId)
         authDiskSource.clearData(userId = userId)
+        return deletionEpoch
+    }
+
+    private fun clearAuxiliaryDiskSources(userId: String) {
         generatorDiskSource.clearData(userId = userId)
         pushDiskSource.clearData(userId = userId)
         settingsDiskSource.clearData(userId = userId)
+    }
+
+    private fun launchAsyncVaultDataDeletion(userId: String, deletionEpoch: Long) {
         unconfinedScope.launch {
-            passwordHistoryDiskSource.clearPasswordHistories(userId = userId)
-            vaultDiskSource.deleteVaultData(userId = userId)
+            val store = vaultKeyringAccountStore
+            if (store != null) {
+                store.withAccountCreationLock {
+                    if (store.currentRegistrationEpoch(userId) == deletionEpoch) {
+                        passwordHistoryDiskSource.clearPasswordHistories(userId = userId)
+                        vaultDiskSource.deleteVaultData(userId = userId)
+                    }
+                }
+            } else {
+                passwordHistoryDiskSource.clearPasswordHistories(userId = userId)
+                vaultDiskSource.deleteVaultData(userId = userId)
+            }
         }
     }
 
@@ -215,6 +259,9 @@ internal class UserLogoutManagerImpl(
                 .takeUnless { it == currentUserId }
                 ?: updatedAccounts.entries.first().key
 
+            // Update the gate's owned active user before writing userState so the switch observer
+            // recognizes this direct transition without invalidating the remaining active account.
+            lifecycleGate.setActiveUserInsideGate(updatedActiveUserId)
             // Update the user information and emit an updated token
             authDiskSource.userState = currentUserState.copy(
                 activeUserId = updatedActiveUserId,

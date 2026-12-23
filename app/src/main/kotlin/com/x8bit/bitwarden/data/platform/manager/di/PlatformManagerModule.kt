@@ -104,6 +104,7 @@ import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ui.platform.manager.resource.ResourceManager
@@ -545,8 +546,10 @@ object PlatformManagerModule {
     fun provideKeyRotationManager(
         authDiskSource: AuthDiskSource,
         vaultSdkSource: VaultSdkSource,
+        lifecycleGate: VaultKeyringLifecycleGate,
     ): KeyRotationManager = KeyRotationManagerImpl(
         authDiskSource = authDiskSource,
         vaultSdkSource = vaultSdkSource,
+        lifecycleGate = lifecycleGate,
     )
 }

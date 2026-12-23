@@ -283,6 +283,8 @@ class KrotriBrandingTest {
             snackbarRelayManager = snackbarRelayManager,
             savedStateHandle = SavedStateHandle(),
             featureFlagManager = featureFlagManager,
+            vaultKeyringSignInCoordinator = mockk(relaxed = true),
+            vaultAppLinksPreflightClient = mockk(relaxed = true),
         )
 
         val expectedEnv = KyBrandConfig.defaultEnvironment()

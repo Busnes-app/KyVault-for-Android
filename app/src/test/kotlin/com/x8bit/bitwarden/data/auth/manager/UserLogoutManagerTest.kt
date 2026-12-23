@@ -446,6 +446,10 @@ class UserLogoutManagerTest {
         val mockKeyringAccountStore = mockk<VaultKeyringAccountStore> {
             every { isKeyringAccount(USER_ID_1) } returns true
             every { isKeyringAccount(USER_ID_2) } returns false
+            every { currentRegistrationEpoch(any()) } returns 0L
+            coEvery { withAccountCreationLock(any<suspend () -> Unit>()) } coAnswers {
+                firstArg<suspend () -> Unit>().invoke()
+            }
         }
         val manager = UserLogoutManagerImpl(
             authDiskSource = authDiskSource,
@@ -587,6 +591,72 @@ class UserLogoutManagerTest {
             authDiskSource.storeKeyringAccountProvenance(userId = USER_ID_1, isKeyring = true)
         }
     }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `old logout async deletion does not wipe vault data after subsequent keyring registration of same UUID`() =
+        kotlinx.coroutines.test.runTest {
+            val keyringPrefs =
+                com.bitwarden.data.datasource.disk.base.FakeSharedPreferences()
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = keyringPrefs,
+                packageName = "org.kysecurity.vault",
+            )
+            val pausedDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+            val baseDispatchers = FakeDispatcherManager()
+            val queuedDispatcherManager = mockk<com.bitwarden.core.data.manager.dispatcher.DispatcherManager> {
+                every { unconfined } returns pausedDispatcher
+                every { io } returns pausedDispatcher
+                every { main } returns baseDispatchers.main
+                every { default } returns pausedDispatcher
+            }
+            val localVaultDiskSource = mockk<VaultDiskSource>(relaxed = true)
+            val localPasswordHistoryDiskSource = mockk<PasswordHistoryDiskSource>(relaxed = true)
+            var currentUserState: UserStateJson? = SINGLE_USER_STATE_1
+            val localAuthDiskSource = mockk<AuthDiskSource>(relaxed = true) {
+                every { userState } answers { currentUserState }
+                every { userState = any() } answers { currentUserState = firstArg() }
+            }
+            val guardedLogoutManager = UserLogoutManagerImpl(
+                authDiskSource = localAuthDiskSource,
+                generatorDiskSource = generatorDiskSource,
+                passwordHistoryDiskSource = localPasswordHistoryDiskSource,
+                pushDiskSource = pushDiskSource,
+                settingsDiskSource = settingsDiskSource,
+                toastManager = toastManager,
+                vaultDiskSource = localVaultDiskSource,
+                vaultSdkSource = vaultSdkSource,
+                dispatcherManager = queuedDispatcherManager,
+                credentialExchangeRegistryManager = credentialExchangeRegistryManager,
+                userNotificationPolicyManager = userNotificationPolicyManager,
+                vaultKeyringFlowManager = vaultKeyringFlowManager,
+                vaultKeyringAccountStore = keyringStore,
+            )
+
+            // 1. User logs out of USER_ID_1 -> async deletion coroutine is queued on pausedDispatcher.
+            guardedLogoutManager.logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+
+            // 2. Before the queued logout deletion runs, USER_ID_1 is re-registered via Krotri.
+            keyringStore.advanceRegistrationEpoch(USER_ID_1.uppercase())
+            keyringStore.registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = USER_ID_1,
+                    issuer = "https://id.krotri.app",
+                    orgId = "org-1",
+                    kyUserId = "ky-1",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+            currentUserState = SINGLE_USER_STATE_1
+
+            // 3. Now let the old logout coroutine execute -> it must NOT wipe vault data or history.
+            testScheduler.advanceUntilIdle()
+            coVerify(exactly = 0) { localVaultDiskSource.deleteVaultData(userId = any()) }
+            coVerify(exactly = 0) {
+                localPasswordHistoryDiskSource.clearPasswordHistories(userId = any())
+            }
+        }
 
     private fun setupSoftLogoutStubs(userId: String) {
         every { settingsDiskSource.getVaultTimeoutInMinutes(userId = userId) } returns 360

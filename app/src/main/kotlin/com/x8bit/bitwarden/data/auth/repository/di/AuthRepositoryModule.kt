@@ -33,6 +33,7 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import dagger.Module
 import dagger.Provides
@@ -84,6 +85,7 @@ object AuthRepositoryModule {
         vaultKeyringAccountStore: VaultKeyringAccountStore,
         vaultKeyringFlowManager: VaultKeyringFlowManager,
         vaultUserKeyStore: VaultUserKeyStore,
+        vaultKeyringLifecycleGate: VaultKeyringLifecycleGate,
     ): AuthRepository = AuthRepositoryImpl(
         clock = clock,
         accountsService = accountsService,
@@ -118,5 +120,6 @@ object AuthRepositoryModule {
         vaultKeyringAccountStore = vaultKeyringAccountStore,
         vaultKeyringFlowManager = vaultKeyringFlowManager,
         vaultUserKeyStore = vaultUserKeyStore,
+        lifecycleGate = vaultKeyringLifecycleGate,
     )
 }

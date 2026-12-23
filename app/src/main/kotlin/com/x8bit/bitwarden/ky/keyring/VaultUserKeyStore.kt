@@ -24,6 +24,7 @@ import java.nio.file.StandardOpenOption
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.util.Base64
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -264,7 +265,9 @@ class VaultUserKeyStore(
     ): Boolean = synchronized(lock) {
         val pointer = readPointerLocked()
         if (pointer.malformed) return@synchronized false
-        if (pointer.vaultUserUuid != vaultUserUuid) return@synchronized false
+        if (!VaultKeyringUuid.equalsCanonical(pointer.vaultUserUuid, vaultUserUuid)) {
+            return@synchronized false
+        }
         if (issuer != null && pointer.issuer != issuer) return@synchronized false
         hasActiveRecordLocked(pointer) && keyStoreBackend.hasKey(pointer.alias)
     }
@@ -288,7 +291,7 @@ class VaultUserKeyStore(
         if (pointer.malformed || pointer.vaultUserUuid == null || pointer.issuer == null) {
             return@synchronized CacheOwnershipState.CORRUPT_OR_UNOWNED
         }
-        if (pointer.vaultUserUuid == vaultUserUuid) {
+        if (VaultKeyringUuid.equalsCanonical(pointer.vaultUserUuid, vaultUserUuid)) {
             CacheOwnershipState.OWNED_BY_USER
         } else {
             CacheOwnershipState.OWNED_BY_OTHER
@@ -388,6 +391,166 @@ class VaultUserKeyStore(
         }
     }
 
+    internal data class StagedSave(
+        val targetAlias: String,
+        val hasExisting: Boolean,
+        val previousPointerBytes: ByteArray?,
+        val stagedBytes: ByteArray,
+        val tmpFile: File,
+    )
+
+    /**
+     * Phase 1 of biometric cache commit, designed to run OUTSIDE `VaultKeyringLifecycleGate`:
+     * encrypts [userKey] with the authenticated Keystore [authenticatedCipher], encodes the
+     * bundle, and writes+fsyncs a unique staging file without holding the lifecycle gate or
+     * [lock].
+     */
+    internal fun stageSaveOutsideGate(
+        authenticatedCipher: Cipher,
+        userKey: ByteArray,
+        scope: VaultUserKeyRecordFormat.Scope,
+    ): StagedSave? {
+        require(userKey.size == VaultUserKeyRecordFormat.USER_KEY_BYTES) {
+            "User key must be ${VaultUserKeyRecordFormat.USER_KEY_BYTES} bytes"
+        }
+        if (!isDeviceSecure()) {
+            synchronized(lock) { wipeLocked() }
+            return null
+        }
+        val (targetAlias, hasExisting, previousPointerBytes) = synchronized(lock) {
+            val pointer = readPointerLocked()
+            val active = pointer.alias
+            val existing = hasActiveRecordLocked(pointer)
+            val target = pendingSaveAlias ?: active
+            pendingSaveAlias = null
+            val prevBytes = if (aliasPointerFile.isFile) {
+                runCatching { aliasPointerFile.readBytes() }.getOrNull()
+            } else {
+                null
+            }
+            Triple(target, existing, prevBytes)
+        }
+        val tmp = File(recordDir, "${aliasPointerFile.name}.${UUID.randomUUID()}.tmp")
+        return try {
+            val aad = scope.canonicalAad()
+            authenticatedCipher.updateAAD(aad)
+            val ctAndTag = authenticatedCipher.doFinal(userKey)
+            val iv = authenticatedCipher.iv
+            val record = VaultUserKeyRecordFormat.encode(iv, ctAndTag)
+            val stagedBytes = encodeBundle(targetAlias, scope, record)
+            if (atomicWriteOverrideForTest == null) {
+                recordDir.mkdirs()
+                FileOutputStream(tmp).use { out ->
+                    out.write(stagedBytes)
+                    out.fd.sync()
+                }
+            }
+            StagedSave(
+                targetAlias = targetAlias,
+                hasExisting = hasExisting,
+                previousPointerBytes = previousPointerBytes,
+                stagedBytes = stagedBytes,
+                tmpFile = tmp,
+            )
+        } catch (_: GeneralSecurityException) {
+            runCatching { tmp.delete() }
+            synchronized(lock) { cleanupStagingLocked(targetAlias, preserveActive = hasExisting) }
+            null
+        } catch (_: IOException) {
+            runCatching { tmp.delete() }
+            synchronized(lock) { cleanupStagingLocked(targetAlias, preserveActive = hasExisting) }
+            null
+        }
+    }
+
+    /**
+     * Phase 2 of biometric cache commit, designed to run INSIDE `VaultKeyringLifecycleGate`:
+     * performs only the atomic pointer rename (`Files.move`) serialized under [lock].
+     */
+    internal fun publishStagedSaveInsideGate(staged: StagedSave): Boolean = synchronized(lock) {
+        if (!isDeviceSecure()) {
+            runCatching { staged.tmpFile.delete() }
+            wipeLocked()
+            return@synchronized false
+        }
+        return@synchronized try {
+            val override = atomicWriteOverrideForTest
+            if (override != null) {
+                override(aliasPointerFile, staged.stagedBytes)
+                runCatching { staged.tmpFile.delete() }
+            } else {
+                Files.move(
+                    staged.tmpFile.toPath(),
+                    aliasPointerFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            }
+            true
+        } catch (_: GeneralSecurityException) {
+            runCatching { staged.tmpFile.delete() }
+            cleanupStagingLocked(staged.targetAlias, preserveActive = staged.hasExisting)
+            false
+        } catch (_: IOException) {
+            runCatching { staged.tmpFile.delete() }
+            cleanupStagingLocked(staged.targetAlias, preserveActive = staged.hasExisting)
+            false
+        }
+    }
+
+    /**
+     * Phase 3 of biometric cache commit, designed to run OUTSIDE `VaultKeyringLifecycleGate`:
+     * fsyncs the directory (rolling back only if the pointer file still holds our staged bytes, so
+     * a concurrent wipe can never be undone) and deletes the superseded Keystore alias and any
+     * legacy record files.
+     */
+    internal fun finishPublishedSaveOutsideGate(staged: StagedSave): Boolean {
+        try {
+            if (atomicWriteOverrideForTest == null) {
+                syncDirectory(recordDir)
+            }
+        } catch (_: IOException) {
+            synchronized(lock) {
+                val currentBytes = if (aliasPointerFile.isFile) {
+                    runCatching { aliasPointerFile.readBytes() }.getOrNull()
+                } else {
+                    null
+                }
+                if (currentBytes != null && currentBytes.contentEquals(staged.stagedBytes)) {
+                    restoreAfterFailedDirSync(
+                        target = aliasPointerFile,
+                        previousBytes = staged.previousPointerBytes,
+                    )
+                }
+                cleanupStagingLocked(staged.targetAlias, preserveActive = staged.hasExisting)
+            }
+            return false
+        }
+        synchronized(lock) {
+            val oldAlias = otherAlias(staged.targetAlias)
+            runCatching { keyStoreBackend.deleteKey(oldAlias) }
+            runCatching { primaryRecordFile.delete() }
+            runCatching { altRecordFile.delete() }
+            _changesFlow.update { it + 1L }
+        }
+        return true
+    }
+
+    /**
+     * Cleans up an unpublished [StagedSave] outside the lifecycle gate when eligibility changed
+     * while the biometric encryption or staging write ran.
+     */
+    internal fun abortStagedSaveOutsideGate(staged: StagedSave) {
+        runCatching { staged.tmpFile.delete() }
+        synchronized(lock) {
+            val pointer = readPointerLocked()
+            if (staged.targetAlias != pointer.alias || !hasActiveRecordLocked(pointer)) {
+                runCatching { keyStoreBackend.deleteKey(staged.targetAlias) }
+                runCatching { recordFileFor(staged.targetAlias).delete() }
+            }
+        }
+    }
+
     /**
      * Completes saving [userKey] using the authenticated [CryptoObject] [cipher] from
      * `BiometricPrompt.AuthenticationResult.cryptoObject.cipher`.
@@ -400,41 +563,16 @@ class VaultUserKeyStore(
         authenticatedCipher: Cipher,
         userKey: ByteArray,
         scope: VaultUserKeyRecordFormat.Scope,
-    ): Boolean = synchronized(lock) {
-        require(userKey.size == VaultUserKeyRecordFormat.USER_KEY_BYTES) {
-            "User key must be ${VaultUserKeyRecordFormat.USER_KEY_BYTES} bytes"
+    ): Boolean {
+        val staged = stageSaveOutsideGate(
+            authenticatedCipher = authenticatedCipher,
+            userKey = userKey,
+            scope = scope,
+        ) ?: return false
+        if (!publishStagedSaveInsideGate(staged)) {
+            return false
         }
-        if (!isDeviceSecure()) {
-            wipeLocked()
-            return@synchronized false
-        }
-        val pointer = readPointerLocked()
-        val currentActive = pointer.alias
-        val hasExisting = hasActiveRecordLocked(pointer)
-        val targetAlias = pendingSaveAlias ?: currentActive
-        pendingSaveAlias = null
-        return@synchronized try {
-            val aad = scope.canonicalAad()
-            authenticatedCipher.updateAAD(aad)
-            val ctAndTag = authenticatedCipher.doFinal(userKey)
-            val iv = authenticatedCipher.iv
-            val record = VaultUserKeyRecordFormat.encode(iv, ctAndTag)
-            // 1. Atomically commit alias, owner scope, and encrypted record in a single file swap.
-            atomicWrite(aliasPointerFile, encodeBundle(targetAlias, scope, record))
-            // 2. Remove superseded alias and any legacy separate record files after commit.
-            val oldAlias = otherAlias(targetAlias)
-            runCatching { keyStoreBackend.deleteKey(oldAlias) }
-            runCatching { primaryRecordFile.delete() }
-            runCatching { altRecordFile.delete() }
-            _changesFlow.update { it + 1L }
-            true
-        } catch (_: GeneralSecurityException) {
-            cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
-            false
-        } catch (_: IOException) {
-            cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
-            false
-        }
+        return finishPublishedSaveOutsideGate(staged)
     }
 
     /**
@@ -464,7 +602,9 @@ class VaultUserKeyStore(
             val issuerMatches = expectedIssuer == null ||
                 pointer.issuer == null ||
                 pointer.issuer == expectedIssuer
-            val ownerMatches = pointer.vaultUserUuid == expectedVaultUserUuid && issuerMatches
+            val ownerMatches =
+                VaultKeyringUuid.equalsCanonical(pointer.vaultUserUuid, expectedVaultUserUuid) &&
+                    issuerMatches
             if (!ownerMatches) {
                 return@synchronized PrepareResult.DifferentAccount
             }
@@ -517,7 +657,8 @@ class VaultUserKeyStore(
             wipeLocked()
             return@synchronized DecryptResult.Invalidated
         }
-        if ((pointer.vaultUserUuid != null && pointer.vaultUserUuid != scope.vaultUserUuid) ||
+        if ((pointer.vaultUserUuid != null &&
+                !VaultKeyringUuid.equalsCanonical(pointer.vaultUserUuid, scope.vaultUserUuid)) ||
             (pointer.issuer != null && pointer.issuer != scope.issuer)
         ) {
             // Pointer belongs to another account: refuse decryption without wiping the other
@@ -577,7 +718,7 @@ class VaultUserKeyStore(
         val ownerMatches = when {
             pointer.malformed -> true
             pointer.vaultUserUuid == null -> true
-            pointer.vaultUserUuid != vaultUserUuid -> false
+            !VaultKeyringUuid.equalsCanonical(pointer.vaultUserUuid, vaultUserUuid) -> false
             issuer != null && pointer.issuer != null && pointer.issuer != issuer -> false
             else -> true
         }
@@ -618,6 +759,7 @@ class VaultUserKeyStore(
     }
 
     internal var atomicWriteOverrideForTest: ((File, ByteArray) -> Unit)? = null
+    internal var syncDirectoryOverrideForTest: ((File) -> Unit)? = null
 
     private fun atomicWrite(target: File, bytes: ByteArray) {
         atomicWriteOverrideForTest?.let { override ->
@@ -625,7 +767,13 @@ class VaultUserKeyStore(
             return
         }
         recordDir.mkdirs()
+        val previousBytes = if (target.isFile) {
+            runCatching { target.readBytes() }.getOrNull()
+        } else {
+            null
+        }
         val tmp = File(recordDir, "${target.name}.tmp")
+        var moved = false
         try {
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
@@ -637,18 +785,46 @@ class VaultUserKeyStore(
                 StandardCopyOption.REPLACE_EXISTING,
                 StandardCopyOption.ATOMIC_MOVE,
             )
+            moved = true
             syncDirectory(recordDir)
         } catch (e: IOException) {
             runCatching { tmp.delete() }
+            if (moved) {
+                restoreAfterFailedDirSync(target = target, previousBytes = previousBytes)
+            }
             throw e
         }
     }
 
-    private fun syncDirectory(dir: File) {
+    private fun restoreAfterFailedDirSync(target: File, previousBytes: ByteArray?) {
+        if (previousBytes == null) {
+            runCatching { target.delete() }
+            return
+        }
+        val rollbackTmp = File(recordDir, "${target.name}.rollback.tmp")
         runCatching {
-            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { channel ->
-                channel.force(true)
+            FileOutputStream(rollbackTmp).use { out ->
+                out.write(previousBytes)
+                out.fd.sync()
             }
+            Files.move(
+                rollbackTmp.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        }.onFailure {
+            runCatching { rollbackTmp.delete() }
+        }
+    }
+
+    private fun syncDirectory(dir: File) {
+        syncDirectoryOverrideForTest?.let { override ->
+            override(dir)
+            return
+        }
+        FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { channel ->
+            channel.force(true)
         }
     }
 

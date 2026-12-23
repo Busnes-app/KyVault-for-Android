@@ -4,6 +4,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -64,11 +65,60 @@ object VaultKeyringJsonGuard {
     }
 
     /**
+     * Validated account identity claims extracted from a Vault JWT access token payload.
+     */
+    data class JwtAccountClaims(
+        val userId: String,
+        val email: String,
+        val isEmailVerified: Boolean?,
+        val name: String?,
+        val hasPremium: Boolean?,
+    )
+
+    /**
      * Extracts the non-blank `"sub"` string claim from a JWT [accessToken], enforcing payload
      * size limits, nesting depth limits, and duplicate-key rejection. Returns `null` if invalid.
      */
+    fun extractJwtSubjectOrNull(accessToken: String): String? =
+        parseJwtPayloadObjectOrNull(accessToken)?.let { obj ->
+            val sub = obj["sub"] as? JsonPrimitive ?: return null
+            if (!sub.isString) return null
+            sub.contentOrNull?.takeIf { it.isNotBlank() }
+        }
+
+    /**
+     * Parses validated [JwtAccountClaims] from a Vault JWT [accessToken], enforcing size limits,
+     * nesting depth limits, and duplicate-key rejection. Returns `null` if invalid or missing
+     * non-blank `"sub"` or `"email"`.
+     */
+    fun parseJwtAccountClaimsOrNull(accessToken: String): JwtAccountClaims? {
+        val obj = parseJwtPayloadObjectOrNull(accessToken) ?: return null
+        val userId = (obj["sub"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+        val email = (obj["email"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+        val isEmailVerified = (obj["email_verified"] as? JsonPrimitive)?.booleanOrNull
+        val name = (obj["name"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull
+        val hasPremium = (obj["premium"] as? JsonPrimitive)?.booleanOrNull
+        return JwtAccountClaims(
+            userId = userId,
+            email = email,
+            isEmailVerified = isEmailVerified,
+            name = name,
+            hasPremium = hasPremium,
+        )
+    }
+
     @Suppress("ReturnCount", "TooGenericExceptionCaught")
-    fun extractJwtSubjectOrNull(accessToken: String): String? {
+    private fun parseJwtPayloadObjectOrNull(accessToken: String): JsonObject? {
         if (accessToken.length > MAX_JWT_PAYLOAD_BYTES) return null
         val parts = accessToken.split('.')
         if (parts.size != JWT_SEGMENT_COUNT || parts.any { it.isEmpty() }) return null
@@ -81,10 +131,7 @@ object VaultKeyringJsonGuard {
         val payloadJson = String(payloadBytes, StandardCharsets.UTF_8)
         if (scanJson(payloadJson, MAX_JSON_NESTING_DEPTH, Json) != null) return null
         return try {
-            val obj = Json.parseToJsonElement(payloadJson) as? JsonObject ?: return null
-            val sub = obj["sub"] as? JsonPrimitive ?: return null
-            if (!sub.isString) return null
-            sub.contentOrNull?.takeIf { it.isNotBlank() }
+            Json.parseToJsonElement(payloadJson) as? JsonObject
         } catch (_: Exception) {
             null
         }

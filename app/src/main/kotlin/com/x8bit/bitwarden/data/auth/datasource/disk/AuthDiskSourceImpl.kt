@@ -17,6 +17,7 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.serializer.WrappedAccountCr
 import com.x8bit.bitwarden.data.auth.repository.util.toAccountCryptographicState
 import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.LegacySecureStorageMigrator
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.onSubscription
@@ -574,28 +575,65 @@ class AuthDiskSourceImpl(
     }
 
     override fun hasKeyringAccountProvenance(userId: String): Boolean = runCatching {
-        sharedPreferences.getBoolean(
-            provenancePrefKey(userId),
-            false,
-        )
+        val canonicalKey = provenancePrefKey(userId)
+        if (sharedPreferences.getBoolean(canonicalKey, false)) {
+            return@runCatching true
+        }
+        val legacyExactKey =
+            "bwPreferencesStorage:${KEYRING_ACCOUNT_PROVENANCE_KEY.appendIdentifier(userId)}"
+        if (legacyExactKey != canonicalKey &&
+            sharedPreferences.getBoolean(legacyExactKey, false)
+        ) {
+            return@runCatching true
+        }
+        findLegacyProvenanceKeys(userId).any { key ->
+            sharedPreferences.getBoolean(key, false)
+        }
     }.getOrDefault(false)
 
     override fun storeKeyringAccountProvenance(
         userId: String,
         isKeyring: Boolean,
-    ): Boolean = sharedPreferences
-        .edit()
-        .apply {
-            if (isKeyring) {
-                putBoolean(provenancePrefKey(userId), true)
-            } else {
-                remove(provenancePrefKey(userId))
+    ): Boolean {
+        val canonicalKey = provenancePrefKey(userId)
+        val legacyExactKey =
+            "bwPreferencesStorage:${KEYRING_ACCOUNT_PROVENANCE_KEY.appendIdentifier(userId)}"
+        val legacyKeys = runCatching { findLegacyProvenanceKeys(userId) }.getOrDefault(emptyList())
+        return sharedPreferences
+            .edit()
+            .apply {
+                if (isKeyring) {
+                    putBoolean(canonicalKey, true)
+                } else {
+                    remove(canonicalKey)
+                }
+                if (legacyExactKey != canonicalKey) {
+                    remove(legacyExactKey)
+                }
+                for (legacyKey in legacyKeys) {
+                    if (legacyKey != canonicalKey) {
+                        remove(legacyKey)
+                    }
+                }
             }
+            .commit()
+    }
+
+    private fun findLegacyProvenanceKeys(userId: String): List<String> {
+        val prefix = "bwPreferencesStorage:${KEYRING_ACCOUNT_PROVENANCE_KEY}_"
+        val canonicalKey = provenancePrefKey(userId)
+        return sharedPreferences.all.keys.filter { prefKey ->
+            prefKey != canonicalKey &&
+                prefKey.startsWith(prefix) &&
+                VaultKeyringUuid.equalsCanonical(prefKey.removePrefix(prefix), userId)
         }
-        .commit()
+    }
 
     private fun provenancePrefKey(userId: String): String =
-        "bwPreferencesStorage:${KEYRING_ACCOUNT_PROVENANCE_KEY.appendIdentifier(userId)}"
+        "bwPreferencesStorage:" +
+            KEYRING_ACCOUNT_PROVENANCE_KEY.appendIdentifier(
+                VaultKeyringUuid.canonicalize(userId),
+            )
 
     private fun isKeyringAccount(userId: String): Boolean =
         vaultKeyringAccountStore?.isKeyringAccount(userId) == true ||

@@ -976,6 +976,344 @@ class AuthRepositoryTest {
     }
 
     @Test
+    @Suppress("MaxLineLength")
+    fun `refreshAccessTokenSynchronously saves rotated tokens across vault lock and account switch and drops tokens on logout`() =
+        runTest {
+            val sharedGate = com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate()
+            val gatedRepository = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                identityService = identityService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                lifecycleGate = sharedGate,
+            )
+            val updatedAccountTokens = AccountTokensJson(
+                accessToken = ACCESS_TOKEN_2,
+                refreshToken = REFRESH_TOKEN_2,
+                expiresAtSec = FIXED_CLOCK.instant().epochSecond + ACCESS_TOKEN_2_EXPIRES_IN,
+            )
+
+            // 1. Plain vault lock during an in-flight refresh MUST still persist rotated tokens.
+            fakeAuthDiskSource.userState = MULTI_USER_STATE
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                sharedGate.withGate { sharedGate.bumpVaultLockedInsideGate(USER_ID_1) }
+                REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            }
+            val lockResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
+            assertEquals(REFRESH_TOKEN_RESPONSE_JSON.accessToken.asSuccess(), lockResult)
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, updatedAccountTokens)
+
+            // 2. Account switch during an in-flight refresh MUST still persist rotated tokens.
+            fakeAuthDiskSource.userState = MULTI_USER_STATE
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                sharedGate.requestAccountSwitch(USER_ID_1, USER_ID_2)
+                sharedGate.withGate {
+                    sharedGate.bumpAccountSwitchInsideGate(USER_ID_1, USER_ID_2)
+                    fakeAuthDiskSource.userState = MULTI_USER_STATE.copy(activeUserId = USER_ID_2)
+                }
+                REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            }
+            val switchResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
+            assertEquals(REFRESH_TOKEN_RESPONSE_JSON.accessToken.asSuccess(), switchResult)
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, updatedAccountTokens)
+
+            // 3. Logout / revocation of USER_ID_1 during an in-flight refresh MUST drop tokens.
+            fakeAuthDiskSource.userState = MULTI_USER_STATE
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                sharedGate.requestAccountInvalidation(USER_ID_1)
+                sharedGate.withGate {
+                    sharedGate.bumpAccountInvalidatedInsideGate(USER_ID_1)
+                    fakeAuthDiskSource.storeAccountTokens(USER_ID_1, null)
+                }
+                REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            }
+            val logoutResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
+            assertTrue(logoutResult.isFailure)
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, null)
+
+            // 4. Held refresh answer released after soft logout stores no tokens.
+            val refreshEntered = java.util.concurrent.CountDownLatch(1)
+            val releaseRefresh = java.util.concurrent.CountDownLatch(1)
+            fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                refreshEntered.countDown()
+                assertTrue(releaseRefresh.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            }
+            var heldResult: Result<String>? = null
+            val refreshThread = Thread {
+                heldResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
+            }
+            refreshThread.start()
+            assertTrue(refreshEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+            // Run soft logout while the refresh answer is held (account stays in userState,
+            // tokens are cleared, and session epoch advances).
+            sharedGate.requestAccountInvalidation(USER_ID_1)
+            sharedGate.withGate {
+                sharedGate.bumpAccountInvalidatedInsideGate(USER_ID_1)
+                fakeAuthDiskSource.storeAccountTokens(USER_ID_1, null)
+            }
+            releaseRefresh.countDown()
+            refreshThread.join(5_000L)
+            assertFalse(refreshThread.isAlive)
+            assertTrue(heldResult?.isFailure == true)
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, null)
+
+            // 5. Held refresh answer released after tokens were replaced keeps the newer tokens.
+            val replacedTokens = AccountTokensJson(
+                accessToken = "newer-access-token",
+                refreshToken = "newer-refresh-token",
+                expiresAtSec = FIXED_CLOCK.instant().epochSecond + ACCESS_TOKEN_2_EXPIRES_IN,
+            )
+            fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                sharedGate.withGate {
+                    fakeAuthDiskSource.storeAccountTokens(USER_ID_1, replacedTokens)
+                }
+                REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            }
+            val replacedResult = gatedRepository.refreshAccessTokenSynchronously(USER_ID_1)
+            assertTrue(replacedResult.isFailure)
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, replacedTokens)
+        }
+
+    @Test
+    @Suppress("MaxLineLength")
+    fun `refreshAccessTokenSynchronously ignores stale refresh failure after logout and re-sign-in for all error kinds`() =
+        runTest {
+            val sharedGate = com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate()
+            var keyringWrapPresent = true
+            val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { hasKeyringWrap(USER_ID_1) } answers { keyringWrapPresent }
+            }
+            val newSessionTokens = AccountTokensJson(
+                accessToken = ACCESS_TOKEN_2,
+                refreshToken = REFRESH_TOKEN_2,
+                expiresAtSec = FIXED_CLOCK.instant().epochSecond + ACCESS_TOKEN_2_EXPIRES_IN,
+            )
+
+            fun buildRepo(withKeyring: Boolean) = AuthRepositoryImpl(
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                identityService = identityService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = if (withKeyring) keyringAccountStore else null,
+                lifecycleGate = sharedGate,
+            )
+
+            val forbiddenThrowable = Throwable("HTTP 403")
+            val unauthorizedThrowable = Throwable("HTTP 401")
+            val rawRevokedThrowable = Throwable("HTTP 401 raw")
+            mockkStatic(Throwable::toBitwardenError)
+            try {
+                every { rawRevokedThrowable.toBitwardenError() } returns mockk<BitwardenError.Http> {
+                    every { code } returns 400
+                    every { responseBodyString } returns
+                        """{"error":"invalid_grant","ky_error":"device_revoked"}"""
+                }
+
+                // 1. Keyring account: old refresh waiting, logout + re-sign-in replaces tokens and
+                // bumps session epoch -> every error kind leaves new tokens and keyring key intact.
+                val keyringRepo = buildRepo(withKeyring = true)
+                val keyringErrorResponses: List<Result<RefreshTokenResponseJson>> = listOf(
+                    RefreshTokenResponseJson.Error(error = "invalid_grant").asSuccess(),
+                    RefreshTokenResponseJson.Error(
+                        error = "invalid_grant",
+                        kyError = "device_revoked",
+                    ).asSuccess(),
+                    RefreshTokenResponseJson.Forbidden(
+                        error = forbiddenThrowable,
+                        rawBody = """{"error":"access_denied"}""",
+                    ).asSuccess(),
+                    RefreshTokenResponseJson.Unauthorized(
+                        error = unauthorizedThrowable,
+                        rawBody = """{"error":"invalid_grant","ky_error":"device_revoked"}""",
+                    ).asSuccess(),
+                    RefreshTokenResponseJson.HttpError(
+                        statusCode = 400,
+                        error = unauthorizedThrowable,
+                        rawBody = """{"error":"invalid_grant","ky_error":"device_revoked"}""",
+                    ).asSuccess(),
+                    rawRevokedThrowable.asFailure(),
+                )
+
+                for (response in keyringErrorResponses) {
+                    keyringWrapPresent = true
+                    fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+                    fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                    every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                        // Simulate logout + fresh re-sign-in for the same user while refresh waits.
+                        sharedGate.requestAccountInvalidation(USER_ID_1)
+                        sharedGate.withGate {
+                            sharedGate.bumpAccountInvalidatedInsideGate(USER_ID_1)
+                            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, newSessionTokens)
+                        }
+                        response
+                    }
+
+                    val result = keyringRepo.refreshAccessTokenSynchronously(USER_ID_1)
+                    assertTrue(result.isFailure)
+                    fakeAuthDiskSource.assertAccountTokens(USER_ID_1, newSessionTokens)
+                    assertTrue(keyringWrapPresent)
+                }
+
+                verify(exactly = 0) {
+                    userLogoutManager.logout(userId = any(), reason = any())
+                    userLogoutManager.wipeTokensAndKeyringForTier2(userId = any(), reason = any())
+                    userLogoutManager.softLogout(userId = any(), reason = any())
+                }
+
+                // 2. Ordinary account: stale refresh failure after re-sign-in does NOT soft-logout.
+                val ordinaryRepo = buildRepo(withKeyring = false)
+                val ordinaryErrorResponses: List<Result<RefreshTokenResponseJson>> = listOf(
+                    RefreshTokenResponseJson.Error(error = "invalid_grant").asSuccess(),
+                    RefreshTokenResponseJson.Forbidden(
+                        error = forbiddenThrowable,
+                        rawBody = """{"error":"access_denied"}""",
+                    ).asSuccess(),
+                    RefreshTokenResponseJson.Unauthorized(
+                        error = unauthorizedThrowable,
+                        rawBody = """{"error":"invalid_grant"}""",
+                    ).asSuccess(),
+                )
+                for (response in ordinaryErrorResponses) {
+                    fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+                    fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                    every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } answers {
+                        sharedGate.requestAccountInvalidation(USER_ID_1)
+                        sharedGate.withGate {
+                            sharedGate.bumpAccountInvalidatedInsideGate(USER_ID_1)
+                            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, newSessionTokens)
+                        }
+                        response
+                    }
+
+                    val result = ordinaryRepo.refreshAccessTokenSynchronously(USER_ID_1)
+                    assertTrue(result.isFailure)
+                    fakeAuthDiskSource.assertAccountTokens(USER_ID_1, newSessionTokens)
+                }
+                verify(exactly = 0) {
+                    userLogoutManager.softLogout(userId = any(), reason = any())
+                }
+
+                // 3. Without re-sign-in (current session & refresh token unchanged), tiers act as before.
+                fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
+                fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } returns
+                    RefreshTokenResponseJson.Error(
+                        error = "invalid_grant",
+                        kyError = "device_revoked",
+                    ).asSuccess()
+                assertTrue(keyringRepo.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+                verify(exactly = 1) {
+                    userLogoutManager.logout(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.InvalidGrant,
+                    )
+                }
+
+                fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } returns
+                    RefreshTokenResponseJson.Forbidden(
+                        error = forbiddenThrowable,
+                        rawBody = """{"error":"access_denied"}""",
+                    ).asSuccess()
+                assertTrue(keyringRepo.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+                verify(exactly = 1) {
+                    userLogoutManager.wipeTokensAndKeyringForTier2(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.RefreshForbidden,
+                    )
+                }
+
+                fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } returns
+                    RefreshTokenResponseJson.Unauthorized(
+                        error = unauthorizedThrowable,
+                        rawBody = """{"error":"invalid_grant"}""",
+                    ).asSuccess()
+                assertTrue(keyringRepo.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+                verify(exactly = 1) {
+                    userLogoutManager.wipeTokensAndKeyringForTier2(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.RefreshUnauthorized,
+                    )
+                }
+
+                fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                every { identityService.refreshTokenSynchronously(REFRESH_TOKEN) } returns
+                    RefreshTokenResponseJson.Error(error = "invalid_grant").asSuccess()
+                assertTrue(ordinaryRepo.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+                verify(exactly = 1) {
+                    userLogoutManager.softLogout(
+                        userId = USER_ID_1,
+                        reason = LogoutReason.InvalidGrant,
+                    )
+                }
+            } finally {
+                unmockkStatic(Throwable::toBitwardenError)
+            }
+        }
+
+    @Test
     fun `createNewSsoUser when no active user returns failure`() = runTest {
         fakeAuthDiskSource.userState = null
 

@@ -5,11 +5,14 @@ import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.core.data.util.asSuccess
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -25,9 +28,11 @@ class KeyRotationManagerTest {
         coEvery { getUserEncryptionKey(userId = USER_ID) } returns USER_ENCRYPTION_KEY.asSuccess()
     }
 
+    private val lifecycleGate = VaultKeyringLifecycleGate()
     private val keyRotationManager: KeyRotationManager = KeyRotationManagerImpl(
         authDiskSource = fakeAuthDiskSource,
         vaultSdkSource = vaultSdkSource,
+        lifecycleGate = lifecycleGate,
     )
 
     //region rotateAuthenticatorSyncKey
@@ -143,6 +148,42 @@ class KeyRotationManagerTest {
             )
         }
 
+    @Test
+    fun `rotateAuthenticatorSyncKey keeps key absent when session ends before write`() =
+        runTest {
+            val rotationEnteredSdk = CompletableDeferred<Unit>()
+            val releaseRotation = CompletableDeferred<Unit>()
+            coEvery { vaultSdkSource.getUserEncryptionKey(userId = USER_ID) } coAnswers {
+                rotationEnteredSdk.complete(Unit)
+                releaseRotation.await()
+                USER_ENCRYPTION_KEY.asSuccess()
+            }
+            fakeAuthDiskSource.storeAuthenticatorSyncUnlockKey(
+                userId = USER_ID,
+                authenticatorSyncUnlockKey = AUTHENTICATOR_SYNC_KEY,
+            )
+
+            val job = launch {
+                keyRotationManager.rotateAuthenticatorSyncKey(userId = USER_ID)
+            }
+            rotationEnteredSdk.await()
+
+            lifecycleGate.withGate {
+                lifecycleGate.bumpAccountInvalidatedInsideGate(USER_ID)
+                fakeAuthDiskSource.storeAuthenticatorSyncUnlockKey(
+                    userId = USER_ID,
+                    authenticatorSyncUnlockKey = null,
+                )
+            }
+            releaseRotation.complete(Unit)
+            job.join()
+
+            fakeAuthDiskSource.assertAuthenticatorSyncKey(
+                userId = USER_ID,
+                authenticatorSyncKey = null,
+            )
+        }
+
     //endregion rotateAuthenticatorSyncKey
 
     //region rotateAutoUnlockKey
@@ -248,6 +289,42 @@ class KeyRotationManagerTest {
             fakeAuthDiskSource.assertUserAutoUnlockKey(
                 userId = USER_ID,
                 userAutoUnlockKey = AUTO_UNLOCK_KEY,
+            )
+        }
+
+    @Test
+    fun `rotateAutoUnlockKey keeps key absent when session ends before write`() =
+        runTest {
+            val rotationEnteredSdk = CompletableDeferred<Unit>()
+            val releaseRotation = CompletableDeferred<Unit>()
+            coEvery { vaultSdkSource.getUserEncryptionKey(userId = USER_ID) } coAnswers {
+                rotationEnteredSdk.complete(Unit)
+                releaseRotation.await()
+                USER_ENCRYPTION_KEY.asSuccess()
+            }
+            fakeAuthDiskSource.storeUserAutoUnlockKey(
+                userId = USER_ID,
+                userAutoUnlockKey = AUTO_UNLOCK_KEY,
+            )
+
+            val job = launch {
+                keyRotationManager.rotateAutoUnlockKey(userId = USER_ID)
+            }
+            rotationEnteredSdk.await()
+
+            lifecycleGate.withGate {
+                lifecycleGate.bumpAccountInvalidatedInsideGate(USER_ID)
+                fakeAuthDiskSource.storeUserAutoUnlockKey(
+                    userId = USER_ID,
+                    userAutoUnlockKey = null,
+                )
+            }
+            releaseRotation.complete(Unit)
+            job.join()
+
+            fakeAuthDiskSource.assertUserAutoUnlockKey(
+                userId = USER_ID,
+                userAutoUnlockKey = null,
             )
         }
 
