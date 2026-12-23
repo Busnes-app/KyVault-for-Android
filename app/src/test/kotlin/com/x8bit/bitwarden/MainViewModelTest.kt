@@ -137,7 +137,7 @@ class MainViewModelTest : BaseViewModelTest() {
         every { activeUserId } returns DEFAULT_USER_STATE.activeUserId
         every { userStateFlow } returns mutableUserStateFlow
         every { switchAccount(any()) } returns SwitchAccountResult.NoChange
-        coEvery { validateEmailToken(any(), any()) } returns EmailTokenResult.Success
+        coEvery { validateEmailToken(any(), any(), any()) } returns EmailTokenResult.Success
         every { setWebAuthResult(webAuthResult = any()) } just runs
         every { setSsoCallbackResult(result = any()) } just runs
         every { setDuoCallbackTokenResult(tokenResult = any()) } just runs
@@ -596,6 +596,7 @@ class MainViewModelTest : BaseViewModelTest() {
                 authRepository.validateEmailToken(
                     email = intentEmail,
                     token = token,
+                    environment = any(),
                 )
             } returns EmailTokenResult.Expired
 
@@ -626,7 +627,11 @@ class MainViewModelTest : BaseViewModelTest() {
             )
             every { authRepository.activeUserId } returns null
             coEvery {
-                authRepository.validateEmailToken(email = intentEmail, token = token)
+                authRepository.validateEmailToken(
+                    email = intentEmail,
+                    token = token,
+                    environment = any(),
+                )
             } returns EmailTokenResult.Error(message = null, error = Throwable("Fail!"))
 
             viewModel.trySendAction(MainAction.ReceiveFirstIntent(intent = mockIntent))
@@ -656,7 +661,11 @@ class MainViewModelTest : BaseViewModelTest() {
 
             val expectedMessage = "expectedMessage"
             coEvery {
-                authRepository.validateEmailToken(email = intentEmail, token = token)
+                authRepository.validateEmailToken(
+                    email = intentEmail,
+                    token = token,
+                    environment = any(),
+                )
             } returns EmailTokenResult.Error(message = expectedMessage, error = null)
 
             viewModel.trySendAction(MainAction.ReceiveFirstIntent(intent = mockIntent))

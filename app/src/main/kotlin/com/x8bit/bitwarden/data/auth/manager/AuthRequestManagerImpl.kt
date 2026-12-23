@@ -6,6 +6,9 @@ import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.core.data.util.flatMap
 import com.bitwarden.data.manager.appstate.AppStateManager
 import com.bitwarden.data.manager.appstate.model.AppForegroundState
+import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.baseApiUrlOrNull
+import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
 import com.bitwarden.network.model.AuthRequestTypeJson
 import com.bitwarden.network.service.AuthRequestsService
 import com.bitwarden.network.service.NewAuthRequestService
@@ -58,9 +61,9 @@ class AuthRequestManagerImpl(
     private val pushManager: PushManager,
     private val appStateManager: AppStateManager,
 ) : AuthRequestManager {
-    private val activeUserId: String? get() = authDiskSource.userState?.activeUserId
-
-    override fun getAuthRequestsWithUpdates(): Flow<AuthRequestsUpdatesResult> = merge(
+    override fun getAuthRequestsWithUpdates(
+        userId: String,
+    ): Flow<AuthRequestsUpdatesResult> = merge(
         // Reads immediately, then on the polling interval.
         flow {
             while (currentCoroutineContext().isActive) {
@@ -70,11 +73,11 @@ class AuthRequestManagerImpl(
         },
         pushManager
             .passwordlessRequestFlow
-            .filter { it.userId == activeUserId }
+            .filter { it.userId == userId }
             .map { },
     )
         .map {
-            when (val result = getAuthRequests()) {
+            when (val result = getAuthRequests(userId = userId)) {
                 is AuthRequestsResult.Error -> AuthRequestsUpdatesResult.Error(error = result.error)
                 is AuthRequestsResult.Success -> {
                     AuthRequestsUpdatesResult.Update(authRequests = result.authRequests)
@@ -86,10 +89,27 @@ class AuthRequestManagerImpl(
     override fun createAuthRequestWithUpdates(
         email: String,
         authRequestType: AuthRequestType,
+        environment: Environment,
     ): Flow<CreateAuthRequestResult> = flow {
+        // An SSO request belongs to the account that is active now. Every later step uses that
+        // account, its token and its server, also if another account becomes active meanwhile.
+        val requestAccount = authDiskSource
+            .userState
+            ?.takeIf { authRequestType.isSso }
+            ?.activeAccount
+        val requestUserId = requestAccount?.profile?.userId
+        val requestEnvironment = if (authRequestType.isSso) {
+            requestAccount?.settings?.environmentUrlData.toEnvironmentUrlsOrDefault()
+                .takeIf { requestAccount != null }
+        } else {
+            environment
+        }
+        val baseApiUrl = requestEnvironment?.baseApiUrlOrNull
         val initialResult = createNewAuthRequestIfNecessary(
             email = email,
             authRequestType = authRequestType.toAuthRequestTypeJson(),
+            baseApiUrl = baseApiUrl,
+            userId = requestUserId,
         )
             .getOrElse {
                 emit(CreateAuthRequestResult.Error(error = it))
@@ -109,6 +129,8 @@ class AuthRequestManagerImpl(
                     requestId = authRequest.id,
                     accessCode = initialResult.accessCode,
                     isSso = authRequestType.isSso,
+                    baseApiUrl = baseApiUrl,
+                    userId = requestUserId,
                 )
                 .map { request ->
                     request.toAuthRequest(
@@ -123,7 +145,7 @@ class AuthRequestManagerImpl(
                     onSuccess = { updateAuthRequest ->
                         when {
                             updateAuthRequest.requestApproved -> {
-                                clearPendingAuthRequest()
+                                clearPendingAuthRequest(userId = requestUserId)
                                 isComplete = true
                                 emit(
                                     CreateAuthRequestResult.Success(
@@ -136,7 +158,7 @@ class AuthRequestManagerImpl(
 
                             !updateAuthRequest.requestApproved &&
                                 updateAuthRequest.responseDate != null -> {
-                                clearPendingAuthRequest()
+                                clearPendingAuthRequest(userId = requestUserId)
                                 isComplete = true
                                 emit(CreateAuthRequestResult.Declined)
                             }
@@ -145,7 +167,7 @@ class AuthRequestManagerImpl(
                                 .creationDate
                                 .plusMillis(PASSWORDLESS_NOTIFICATION_TIMEOUT_MILLIS)
                                 .isBefore(clock.instant()) -> {
-                                clearPendingAuthRequest()
+                                clearPendingAuthRequest(userId = requestUserId)
                                 isComplete = true
                                 emit(CreateAuthRequestResult.Expired)
                             }
@@ -160,8 +182,8 @@ class AuthRequestManagerImpl(
         }
     }
 
-    private fun clearPendingAuthRequest() {
-        activeUserId?.let {
+    private fun clearPendingAuthRequest(userId: String?) {
+        userId?.let {
             authDiskSource.storePendingAuthRequest(
                 userId = it,
                 pendingAuthRequest = null,
@@ -171,6 +193,7 @@ class AuthRequestManagerImpl(
 
     @Suppress("LongMethod")
     private fun getAuthRequest(
+        userId: String,
         initialRequest: suspend () -> AuthRequestUpdatesResult,
     ): Flow<AuthRequestUpdatesResult> = flow {
         val initialResult = initialRequest()
@@ -181,9 +204,12 @@ class AuthRequestManagerImpl(
         while (currentCoroutineContext().isActive && !isComplete) {
             delay(PASSWORDLESS_APPROVER_INTERVAL_MILLIS.milliseconds)
             authRequestsService
-                .getAuthRequest(requestId = initialResult.authRequest.id)
+                .getAuthRequest(requestId = initialResult.authRequest.id, userId = userId)
                 .flatMap { request ->
-                    getFingerprintPhrase(publicKey = request.publicKey).map { fingerprint ->
+                    getFingerprintPhrase(
+                        publicKey = request.publicKey,
+                        userId = userId,
+                    ).map { fingerprint ->
                         val isRequestApproved: Boolean
                         val responseDate: Instant?
                         if (fingerprint == initialAuthRequest.fingerprint) {
@@ -240,8 +266,9 @@ class AuthRequestManagerImpl(
 
     override fun getAuthRequestByFingerprintFlow(
         fingerprint: String,
-    ): Flow<AuthRequestUpdatesResult> = getAuthRequest {
-        when (val authRequestsResult = getAuthRequests()) {
+        userId: String,
+    ): Flow<AuthRequestUpdatesResult> = getAuthRequest(userId = userId) {
+        when (val authRequestsResult = getAuthRequests(userId = userId)) {
             is AuthRequestsResult.Error -> {
                 AuthRequestUpdatesResult.Error(error = authRequestsResult.error)
             }
@@ -260,12 +287,16 @@ class AuthRequestManagerImpl(
 
     override fun getAuthRequestByIdFlow(
         requestId: String,
-    ): Flow<AuthRequestUpdatesResult> = getAuthRequest {
+        userId: String,
+    ): Flow<AuthRequestUpdatesResult> = getAuthRequest(userId = userId) {
         authRequestsService
-            .getAuthRequest(requestId)
+            .getAuthRequest(requestId = requestId, userId = userId)
             .mapCatching { response ->
                 response.toAuthRequest(
-                    fingerprint = getFingerprintPhrase(response.publicKey).getOrThrow(),
+                    fingerprint = getFingerprintPhrase(
+                        publicKey = response.publicKey,
+                        userId = userId,
+                    ).getOrThrow(),
                     publicKey = response.publicKey,
                     responseDate = response.responseDate,
                     isRequestApproved = response.requestApproved ?: false,
@@ -277,12 +308,15 @@ class AuthRequestManagerImpl(
             )
     }
 
-    override suspend fun getAuthRequestIfApproved(requestId: String): Result<AuthRequest> =
+    override suspend fun getAuthRequestIfApproved(
+        requestId: String,
+        userId: String,
+    ): Result<AuthRequest> =
         authRequestsService
-            .getAuthRequest(requestId)
+            .getAuthRequest(requestId = requestId, userId = userId)
             .flatMap { request ->
                 if (request.requestApproved == true) {
-                    getFingerprintPhrase(request.publicKey).map { fingerprint ->
+                    getFingerprintPhrase(request.publicKey, userId).map { fingerprint ->
                         request.toAuthRequest(
                             fingerprint = fingerprint,
                             publicKey = request.publicKey,
@@ -295,12 +329,15 @@ class AuthRequestManagerImpl(
                 }
             }
 
-    override suspend fun getAuthRequests(): AuthRequestsResult =
+    override suspend fun getAuthRequests(userId: String): AuthRequestsResult =
         authRequestsService
-            .getAuthRequests()
+            .getAuthRequests(userId = userId)
             .map { response ->
                 response.authRequests.mapNotNull { request ->
-                    getFingerprintPhrase(request.publicKey).getOrNull()?.let { fingerprint ->
+                    getFingerprintPhrase(
+                        publicKey = request.publicKey,
+                        userId = userId,
+                    ).getOrNull()?.let { fingerprint ->
                         request.toAuthRequest(
                             fingerprint = fingerprint,
                             publicKey = request.publicKey,
@@ -316,12 +353,16 @@ class AuthRequestManagerImpl(
             )
 
     override suspend fun updateAuthRequest(
+        userId: String,
         requestId: String,
         masterPasswordHash: String?,
         publicKey: String,
         isApproved: Boolean,
     ): AuthRequestResult {
-        val userId = activeUserId ?: return AuthRequestResult.Error(error = NoActiveUserException())
+        if (authDiskSource.userState?.accounts?.containsKey(userId) != true) {
+            // The account was removed while its request was open.
+            return AuthRequestResult.Error(error = NoActiveUserException())
+        }
         return vaultSdkSource
             .getAuthRequestKey(
                 publicKey = publicKey,
@@ -329,6 +370,7 @@ class AuthRequestManagerImpl(
             )
             .flatMap {
                 authRequestsService.updateAuthRequest(
+                    userId = userId,
                     requestId = requestId,
                     key = it,
                     deviceId = authDiskSource.uniqueAppId,
@@ -358,13 +400,19 @@ class AuthRequestManagerImpl(
     private suspend fun createNewAuthRequestIfNecessary(
         email: String,
         authRequestType: AuthRequestTypeJson,
+        baseApiUrl: String?,
+        userId: String?,
     ): Result<NewAuthRequestData> {
         return if (authRequestType == AuthRequestTypeJson.ADMIN_APPROVAL) {
+            if (userId == null) return NoActiveUserException().asFailure()
             authDiskSource
-                .getPendingAuthRequest(requireNotNull(activeUserId))
+                .getPendingAuthRequest(userId)
                 ?.let { pendingAuthRequest ->
                     authRequestsService
-                        .getAuthRequest(pendingAuthRequest.requestId)
+                        .getAuthRequest(
+                            requestId = pendingAuthRequest.requestId,
+                            userId = userId,
+                        )
                         .map { request ->
                             NewAuthRequestData(
                                 authRequest = request.toAuthRequest(
@@ -380,11 +428,18 @@ class AuthRequestManagerImpl(
                         }
                         .getOrNull()
                 }
-                ?: createNewAuthRequest(email = email, authRequestType = authRequestType)
+                ?: createNewAuthRequest(
+                    email = email,
+                    authRequestType = authRequestType,
+                    baseApiUrl = baseApiUrl,
+                    userId = userId,
+                )
         } else {
             createNewAuthRequest(
                 email = email,
                 authRequestType = authRequestType,
+                baseApiUrl = baseApiUrl,
+                userId = userId,
             )
         }
     }
@@ -396,6 +451,8 @@ class AuthRequestManagerImpl(
     private suspend fun createNewAuthRequest(
         email: String,
         authRequestType: AuthRequestTypeJson,
+        baseApiUrl: String?,
+        userId: String?,
     ): Result<NewAuthRequestData> =
         authSdkSource
             .getNewAuthRequest(email)
@@ -408,11 +465,17 @@ class AuthRequestManagerImpl(
                         accessCode = authRequestResponse.accessCode,
                         fingerprint = authRequestResponse.fingerprint,
                         authRequestType = authRequestType,
+                        baseApiUrl = baseApiUrl,
+                        userId = userId,
                     )
                     .onSuccess {
-                        if (authRequestType == AuthRequestTypeJson.ADMIN_APPROVAL) {
+                        // Nothing is kept for an account that was removed while the server answered.
+                        if (authRequestType == AuthRequestTypeJson.ADMIN_APPROVAL &&
+                            userId != null &&
+                            authDiskSource.userState?.accounts?.containsKey(userId) == true
+                        ) {
                             authDiskSource.storePendingAuthRequest(
-                                userId = requireNotNull(activeUserId),
+                                userId = userId,
                                 pendingAuthRequest = PendingAuthRequestJson(
                                     requestId = it.id,
                                     requestPrivateKey = authRequestResponse.privateKey,
@@ -441,8 +504,9 @@ class AuthRequestManagerImpl(
 
     private suspend fun getFingerprintPhrase(
         publicKey: String,
+        userId: String,
     ): Result<String> {
-        val profile = authDiskSource.userState?.activeAccount?.profile
+        val profile = authDiskSource.userState?.accounts?.get(userId)?.profile
             ?: return NoActiveUserException().asFailure()
         return authSdkSource.getUserFingerprint(
             email = profile.email,

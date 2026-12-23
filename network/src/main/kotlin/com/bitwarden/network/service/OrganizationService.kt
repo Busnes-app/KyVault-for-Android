@@ -34,10 +34,11 @@ interface OrganizationService {
 
     /**
      * Request organization verified domain details for an [email] needed for SSO
-     * requests.
+     * requests, using the API server at [baseApiUrl] where the sign-in started.
      */
     suspend fun getVerifiedOrganizationDomainSsoDetails(
         email: String,
+        baseApiUrl: String?,
     ): Result<VerifiedOrganizationDomainSsoDetailsResponse>
 
     /**

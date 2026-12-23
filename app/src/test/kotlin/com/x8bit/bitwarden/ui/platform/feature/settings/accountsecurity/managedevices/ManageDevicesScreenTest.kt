@@ -57,7 +57,7 @@ class ManageDevicesScreenTest : BitwardenComposeTest() {
         ) {
             ManageDevicesScreen(
                 onNavigateBack = { onNavigateBackCalled = true },
-                onNavigateToLoginApproval = { fingerprint ->
+                onNavigateToLoginApproval = { fingerprint, _ ->
                     navigateToLoginApprovalFingerprint = fingerprint
                 },
                 viewModel = viewModel,
@@ -79,7 +79,7 @@ class ManageDevicesScreenTest : BitwardenComposeTest() {
     @Test
     fun `on NavigateToLoginApproval should call onNavigateToLoginApproval with fingerprint`() {
         val fingerprint = "mock-fingerprint"
-        mutableEventFlow.tryEmit(ManageDevicesEvent.NavigateToLoginApproval(fingerprint))
+        mutableEventFlow.tryEmit(ManageDevicesEvent.NavigateToLoginApproval(fingerprint, "userId"))
         assertEquals(fingerprint, navigateToLoginApprovalFingerprint)
     }
 
@@ -237,6 +237,7 @@ private val DEFAULT_DEVICE_ITEM = ManageDevicesState.ViewState.Content.DeviceIte
 )
 
 private val DEFAULT_STATE = ManageDevicesState(
+    userId = "userId",
     authRequests = persistentListOf(),
     devices = persistentListOf(),
     viewState = ManageDevicesState.ViewState.Loading,

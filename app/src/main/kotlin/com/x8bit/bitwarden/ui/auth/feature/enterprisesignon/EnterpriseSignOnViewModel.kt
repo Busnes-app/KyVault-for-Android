@@ -4,8 +4,10 @@ import android.net.Uri
 import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import com.bitwarden.data.repository.util.baseIdentityUrl
-import com.bitwarden.data.repository.util.baseWebVaultUrlOrDefault
+import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.baseIdentityUrlOrNull
+import com.bitwarden.data.repository.util.baseWebVaultUrlOrNull
+import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.manager.intent.model.AuthTabData
 import com.bitwarden.ui.platform.resource.BitwardenString
@@ -23,6 +25,7 @@ import com.x8bit.bitwarden.data.platform.util.ssoAuthTabData
 import com.x8bit.bitwarden.data.platform.util.toUriOrNull
 import com.x8bit.bitwarden.data.tools.generator.repository.GeneratorRepository
 import com.x8bit.bitwarden.data.tools.generator.repository.utils.generateRandomString
+import com.x8bit.bitwarden.ky.signin.getOrSaveSignInEnvironment
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -47,7 +50,7 @@ private const val RANDOM_STRING_LENGTH = 64
 class EnterpriseSignOnViewModel @AssistedInject constructor(
     @Assisted private val route: AuthGraph.EnterpriseSignOnRoute,
     private val authRepository: AuthRepository,
-    private val environmentRepository: EnvironmentRepository,
+    environmentRepository: EnvironmentRepository,
     private val generatorRepository: GeneratorRepository,
     private val networkConnectionManager: NetworkConnectionManager,
     private val savedStateHandle: SavedStateHandle,
@@ -79,6 +82,13 @@ class EnterpriseSignOnViewModel @AssistedInject constructor(
         set(value) {
             savedStateHandle[KEY_SSO_DATA] = value
         }
+
+    /**
+     * The server this sign-in started on, used for every step until the account is stored.
+     */
+    private val environment: Environment = savedStateHandle.getOrSaveSignInEnvironment {
+        route.environmentUrlData?.toEnvironmentUrls() ?: environmentRepository.environment
+    }
 
     private var savedSsoCallbackResult: SsoCallbackResult?
         get() = savedStateHandle[KEY_SSO_CALLBACK_RESULT]
@@ -184,12 +194,15 @@ class EnterpriseSignOnViewModel @AssistedInject constructor(
             }
 
             is LoginResult.EncryptionKeyMigrationRequired -> {
-                val vaultUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
-
+                val vaultUrl = environment.baseWebVaultUrlOrNull
                 showError(
-                    message = BitwardenString
-                        .this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
-                        .asText(vaultUrl.toUriOrNull()?.host ?: vaultUrl),
+                    message = if (vaultUrl == null) {
+                        BitwardenString.environment_page_incomplete_urls_error.asText()
+                    } else {
+                        BitwardenString
+                            .this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
+                            .asText(vaultUrl.toUriOrNull()?.host ?: vaultUrl)
+                    },
                 )
             }
 
@@ -322,7 +335,11 @@ class EnterpriseSignOnViewModel @AssistedInject constructor(
         showLoading()
 
         viewModelScope.launch {
-            when (val prevalidateSso = authRepository.prevalidateSso(organizationIdentifier)) {
+            val prevalidateSso = authRepository.prevalidateSso(
+                organizationIdentifier = organizationIdentifier,
+                environment = environment,
+            )
+            when (prevalidateSso) {
                 is PrevalidateSsoResult.Failure -> {
                     sendAction(
                         action = EnterpriseSignOnAction.Internal.OnSsoPrevalidationFailure(
@@ -361,6 +378,7 @@ class EnterpriseSignOnViewModel @AssistedInject constructor(
                             ssoCodeVerifier = ssoData.codeVerifier,
                             ssoRedirectUri = ssoData.redirectUri,
                             organizationIdentifier = state.orgIdentifierInput,
+                            environment = environment,
                         )
                         sendAction(EnterpriseSignOnAction.Internal.OnLoginResult(result))
                     }
@@ -382,6 +400,7 @@ class EnterpriseSignOnViewModel @AssistedInject constructor(
         viewModelScope.launch {
             val result = authRepository.getVerifiedOrganizationDomainSsoDetails(
                 email = state.emailAddress,
+                environment = environment,
             )
             sendAction(
                 EnterpriseSignOnAction.Internal.OnVerifiedOrganizationDomainSsoDetailsReceive(
@@ -397,7 +416,6 @@ class EnterpriseSignOnViewModel @AssistedInject constructor(
     ) {
         val codeVerifier = generatorRepository.generateRandomString(RANDOM_STRING_LENGTH)
 
-        val environment = environmentRepository.environment
         val authTabData = environment.ssoAuthTabData
         // Save this for later so that we can validate the SSO callback response
         val generatedSsoState = generatorRepository
@@ -410,8 +428,15 @@ class EnterpriseSignOnViewModel @AssistedInject constructor(
                 )
             }
 
+        val identityBaseUrl = environment.baseIdentityUrlOrNull
+        if (identityBaseUrl == null) {
+            showError(
+                message = BitwardenString.environment_page_incomplete_urls_error.asText(),
+            )
+            return
+        }
         val uri = generateUriForSso(
-            identityBaseUrl = environment.baseIdentityUrl,
+            identityBaseUrl = identityBaseUrl,
             redirectUrl = authTabData.callbackUrl,
             organizationIdentifier = organizationIdentifier,
             token = prevalidateSsoResult.token,

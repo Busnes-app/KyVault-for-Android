@@ -166,7 +166,9 @@ class AboutViewModel @Inject constructor(
     private fun handleWebVaultClick() {
         sendEvent(
             AboutEvent.NavigateToWebVault(
-                vaultUrl = environmentRepository.environment.baseWebVaultUrlOrDefault,
+                vaultUrl = environmentRepository
+                    .activeAccountEnvironment
+                    .baseWebVaultUrlOrDefault,
             ),
         )
     }

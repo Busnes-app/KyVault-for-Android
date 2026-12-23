@@ -4,6 +4,8 @@ import com.bitwarden.core.WrappedAccountCryptographicState
 import com.bitwarden.core.data.manager.model.FlagKey
 import com.bitwarden.core.data.util.flatMap
 import com.bitwarden.crypto.Kdf
+import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.baseApiUrlOrNull
 import com.bitwarden.network.model.AccountKeysJson
 import com.bitwarden.network.model.KdfTypeJson
 import com.bitwarden.network.model.KeyConnectorKeyRequestJson
@@ -83,6 +85,7 @@ class KeyConnectorManagerImpl(
         kdfMemory: Int?,
         kdfParallelism: Int?,
         organizationIdentifier: String,
+        environment: Environment,
     ): Result<MigrateNewUserToKeyConnectorResult> =
         if (featureFlagManager.getFeatureFlag(FlagKey.V2EncryptionKeyConnector)) {
             authSdkSource
@@ -91,6 +94,7 @@ class KeyConnectorManagerImpl(
                     accessToken = accessToken,
                     keyConnectorUrl = url,
                     ssoOrganizationIdentifier = organizationIdentifier,
+                    environment = environment,
                 )
                 .map {
                     MigrateNewUserToKeyConnectorResult(
@@ -113,6 +117,7 @@ class KeyConnectorManagerImpl(
                 kdfMemory = kdfMemory,
                 kdfParallelism = kdfParallelism,
                 organizationIdentifier = organizationIdentifier,
+                environment = environment,
             )
         }
 
@@ -126,6 +131,7 @@ class KeyConnectorManagerImpl(
         kdfMemory: Int?,
         kdfParallelism: Int?,
         organizationIdentifier: String,
+        environment: Environment,
     ): Result<MigrateNewUserToKeyConnectorResult> =
         authSdkSource
             .makeKeyConnectorKeys()
@@ -151,6 +157,7 @@ class KeyConnectorManagerImpl(
                                 kdfParallelism = kdfParallelism,
                                 organizationIdentifier = organizationIdentifier,
                             ),
+                            baseApiUrl = environment.baseApiUrlOrNull,
                         )
                     }
                     .map {

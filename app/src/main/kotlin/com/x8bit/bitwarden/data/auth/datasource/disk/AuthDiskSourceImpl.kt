@@ -533,12 +533,25 @@ class AuthDiskSourceImpl(
     ): Flow<String?> = getMutablePersistentPinProtectedUserKeyEnvelopeFlow(userId = userId)
         .onSubscription { emit(getPersistentPinProtectedUserKeyEnvelope(userId = userId)) }
 
-    override fun getTwoFactorToken(email: String): String? =
-        getString(key = TWO_FACTOR_TOKEN_KEY.appendIdentifier(email))
+    /**
+     * A remembered token is only valid on the server that gave it out, so it is kept per server.
+     */
+    private fun twoFactorTokenKey(email: String, identityUrl: String): String =
+        TWO_FACTOR_TOKEN_KEY.appendIdentifier("${email}_$identityUrl")
 
-    override fun storeTwoFactorToken(email: String, twoFactorToken: String?) {
+    override fun getTwoFactorToken(email: String, identityUrl: String): String? {
+        // An earlier build stored a token without its server. It is never used, only removed.
+        putString(key = TWO_FACTOR_TOKEN_KEY.appendIdentifier(email), value = null)
+        return getString(key = twoFactorTokenKey(email = email, identityUrl = identityUrl))
+    }
+
+    override fun storeTwoFactorToken(
+        email: String,
+        identityUrl: String,
+        twoFactorToken: String?,
+    ) {
         putString(
-            key = TWO_FACTOR_TOKEN_KEY.appendIdentifier(email),
+            key = twoFactorTokenKey(email = email, identityUrl = identityUrl),
             value = twoFactorToken,
         )
     }

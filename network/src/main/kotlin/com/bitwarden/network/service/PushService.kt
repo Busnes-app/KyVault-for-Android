@@ -10,6 +10,7 @@ interface PushService {
      * Updates the user's push token.
      */
     suspend fun putDeviceToken(
+        userId: String,
         body: PushTokenRequest,
     ): Result<Unit>
 }

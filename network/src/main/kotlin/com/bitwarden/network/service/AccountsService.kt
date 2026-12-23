@@ -50,22 +50,29 @@ interface AccountsService {
     suspend fun verifyOneTimePasscode(passcode: String): Result<Unit>
 
     /**
-     * Request a password hint.
+     * Request a password hint from the API server at [baseApiUrl], where the sign-in started.
      */
-    suspend fun requestPasswordHint(email: String): Result<PasswordHintResponseJson>
+    suspend fun requestPasswordHint(
+        email: String,
+        baseApiUrl: String?,
+    ): Result<PasswordHintResponseJson>
 
     /**
-     * Resend the email with the two-factor verification code.
+     * Resend the email with the two-factor verification code, using the API server at [baseApiUrl]
+     * where the sign-in started.
      */
     suspend fun resendVerificationCodeEmail(
         body: ResendEmailRequestJson,
+        baseApiUrl: String?,
     ): Result<VerificationCodeResponseJson>
 
     /**
-     * Resend the email with the verification code for new devices
+     * Resend the email with the verification code for new devices, using the API server at
+     * [baseApiUrl] where the sign-in started.
      */
     suspend fun resendNewDeviceOtp(
         body: ResendNewDeviceOtpRequestJson,
+        baseApiUrl: String?,
     ): Result<VerificationOtpResponseJson>
 
     /**
@@ -82,6 +89,7 @@ interface AccountsService {
     suspend fun setKeyConnectorKey(
         accessToken: String,
         body: KeyConnectorKeyRequestJson,
+        baseApiUrl: String?,
     ): Result<Unit>
 
     /**

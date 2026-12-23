@@ -1,5 +1,6 @@
 package com.x8bit.bitwarden.data.platform.datasource.sdk
 
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.sdk.Client
 import com.x8bit.bitwarden.data.platform.manager.SdkClientManager
 import timber.log.Timber
@@ -24,15 +25,29 @@ abstract class BaseSdkSource(
     ): Client = sdkClientManager.getOrCreateClient(userId = userId)
 
     /**
-     * Helper function to retrieve a new [Client] and use it in the given [block].
+     * Helper function to retrieve a new [Client] and use it in the given [block]. The [block] must
+     * not make network requests.
      */
     protected suspend fun <T> useClient(
+        block: suspend Client.() -> T,
+    ): T = sdkClientManager.singleUseClient(
+        environment = null,
+        block = block,
+    )
+
+    /**
+     * Helper function to retrieve a new [Client] for network requests to the given [environment]
+     * and use it in the given [block].
+     */
+    protected suspend fun <T> useClient(
+        environment: Environment,
         userId: String? = null,
         accessToken: String? = null,
         block: suspend Client.() -> T,
     ): T = sdkClientManager.singleUseClient(
         userId = userId,
         accessToken = accessToken,
+        environment = environment,
         block = block,
     )
 

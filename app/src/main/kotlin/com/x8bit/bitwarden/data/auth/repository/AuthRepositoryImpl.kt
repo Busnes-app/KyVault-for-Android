@@ -17,8 +17,12 @@ import com.bitwarden.core.data.util.flatMap
 import com.bitwarden.crypto.HashPurpose
 import com.bitwarden.crypto.Kdf
 import com.bitwarden.data.datasource.disk.ConfigDiskSource
+import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.baseApiUrlOrNull
+import com.bitwarden.data.repository.util.baseIdentityUrlOrNull
 import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
+import com.bitwarden.network.exception.MissingBaseUrlException
 import com.bitwarden.network.model.AccountKeysJson
 import com.bitwarden.network.model.CreateAccountKeysResponseJson
 import com.bitwarden.network.model.DeleteAccountResponseJson
@@ -144,6 +148,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.time.Clock
 import javax.inject.Singleton
@@ -187,7 +193,7 @@ internal class AuthRepositoryImpl(
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
-    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+    private val lifecycleGate: VaultKeyringLifecycleGate,
 ) : AuthRepository,
     AuthRequestManager by authRequestManager,
     AuthStateManager by authStateManager,
@@ -209,11 +215,13 @@ internal class AuthRepositoryImpl(
      */
     private val ioScope = CoroutineScope(dispatcherManager.io)
 
+    private val signInMutex = Mutex()
+
     /**
      * The auth information to make the identity token request will need to be
      * cached to make the request again in the case of two-factor authentication.
      */
-    private var identityTokenAuthModel: IdentityTokenAuthModel? = null
+    private var identityTokenAuthModel: StartedOn<IdentityTokenAuthModel>? = null
 
     /**
      * The device auth information to unlock the vault when logging in with device in the case
@@ -224,18 +232,20 @@ internal class AuthRepositoryImpl(
     /**
      * The information necessary to resend the verification code email for two-factor login.
      */
-    private var resendEmailRequestJson: ResendEmailRequestJson? = null
+    private var resendEmailRequestJson: StartedOn<ResendEmailRequestJson>? = null
 
     /**
      * The information necessary to resend the verification code email for new devices.
      */
-    private var resendNewDeviceOtpRequestJson: ResendNewDeviceOtpRequestJson? = null
+    private var resendNewDeviceOtpRequestJson: StartedOn<ResendNewDeviceOtpRequestJson>? = null
 
     private var organizationIdentifier: String? = null
 
-    private var keyConnectorResponse: GetTokenResponseJson.Success? = null
+    private var keyConnectorResponse: StartedOn<GetTokenResponseJson.Success>? = null
 
     override var twoFactorResponse: GetTokenResponseJson.TwoFactorRequired? = null
+
+    override val pendingLoginEnvironment: Environment? get() = identityTokenAuthModel?.environment
 
     override val ssoOrganizationIdentifier: String? get() = organizationIdentifier
     override val activeUserId: String? get() = authDiskSource.userState?.activeUserId
@@ -548,11 +558,12 @@ internal class AuthRepositoryImpl(
     override suspend fun login(
         email: String,
         password: String,
+        environment: Environment,
     ): LoginResult = if (featureFlagManager.getFeatureFlag(key = FlagKey.SdkPreLogin)) {
-        authSdkSource.preLogin(email = email)
+        authSdkSource.preLogin(email = email, environment = environment)
     } else {
         identityService
-            .preLogin(email = email)
+            .preLogin(email = email, baseIdentityUrl = environment.baseIdentityUrlOrNull)
             .map { PasswordPreloginResponse(salt = email, kdf = it.kdfParams.toSdkParams()) }
     }
         .flatMap {
@@ -565,6 +576,7 @@ internal class AuthRepositoryImpl(
         }
         .map { passwordHash ->
             loginCommon(
+                environment = environment,
                 email = email,
                 password = password,
                 authModel = IdentityTokenAuthModel.MasterPassword(
@@ -577,7 +589,10 @@ internal class AuthRepositoryImpl(
             onFailure = { throwable ->
                 when {
                     throwable.isSslHandShakeError() -> LoginResult.CertificateError
-                    else -> LoginResult.Error(error = throwable)
+                    else -> LoginResult.Error(
+                        errorMessage = throwable.incompleteEnvironmentMessageOrNull(),
+                        error = throwable,
+                    )
                 }
             },
             onSuccess = { it },
@@ -590,8 +605,10 @@ internal class AuthRepositoryImpl(
         asymmetricalKey: String,
         requestPrivateKey: String,
         masterPasswordHash: String?,
+        environment: Environment,
     ): LoginResult =
         loginCommon(
+            environment = environment,
             email = email,
             authModel = IdentityTokenAuthModel.AuthRequest(
                 username = email,
@@ -614,9 +631,10 @@ internal class AuthRepositoryImpl(
     ): LoginResult = identityTokenAuthModel
         ?.let {
             loginCommon(
+                environment = it.environment,
                 email = email,
                 password = password,
-                authModel = it,
+                authModel = it.value,
                 twoFactorData = twoFactorData,
                 deviceData = twoFactorDeviceData,
                 orgIdentifier = orgIdentifier,
@@ -632,9 +650,10 @@ internal class AuthRepositoryImpl(
     ): LoginResult = identityTokenAuthModel
         ?.let {
             loginCommon(
+                environment = it.environment,
                 email = email,
                 password = password,
-                authModel = it,
+                authModel = it.value,
                 newDeviceOtp = newDeviceOtp,
                 deviceData = twoFactorDeviceData,
                 orgIdentifier = orgIdentifier,
@@ -650,7 +669,8 @@ internal class AuthRepositoryImpl(
             error = MissingPropertyException("Key Connector Response"),
         )
         return handleLoginCommonSuccess(
-            loginResponse = response,
+            environment = response.environment,
+            loginResponse = response.value,
             email = email,
             orgIdentifier = orgIdentifier,
             password = null,
@@ -669,7 +689,9 @@ internal class AuthRepositoryImpl(
         ssoCodeVerifier: String,
         ssoRedirectUri: String,
         organizationIdentifier: String,
+        environment: Environment,
     ): LoginResult = loginCommon(
+        environment = environment,
         email = email,
         authModel = IdentityTokenAuthModel.SingleSignOn(
             ssoCode = ssoCode,
@@ -691,7 +713,10 @@ internal class AuthRepositoryImpl(
         } ?: return IllegalStateException("Must be logged in.").asFailure()
         var refreshTierHandled = false
         return identityService
-            .refreshTokenSynchronously(refreshToken)
+            .refreshTokenSynchronously(
+                userId = userId,
+                refreshToken = refreshToken,
+            )
             .flatMap { refreshTokenResponse ->
                 // Check to make sure the user is still logged in after making the request
                 authDiskSource
@@ -938,7 +963,10 @@ internal class AuthRepositoryImpl(
     override suspend fun resendVerificationCodeEmail(): ResendEmailResult =
         resendEmailRequestJson
             ?.let { jsonRequest ->
-                accountsService.resendVerificationCodeEmail(body = jsonRequest).fold(
+                accountsService.resendVerificationCodeEmail(
+                    body = jsonRequest.value,
+                    baseApiUrl = jsonRequest.environment.baseApiUrlOrNull,
+                ).fold(
                     onFailure = { ResendEmailResult.Error(message = it.message, error = it) },
                     onSuccess = {
                         when (it) {
@@ -961,7 +989,10 @@ internal class AuthRepositoryImpl(
     override suspend fun resendNewDeviceOtp(): ResendEmailResult =
         resendNewDeviceOtpRequestJson
             ?.let { jsonRequest ->
-                accountsService.resendNewDeviceOtp(body = jsonRequest).fold(
+                accountsService.resendNewDeviceOtp(
+                    body = jsonRequest.value,
+                    baseApiUrl = jsonRequest.environment.baseApiUrlOrNull,
+                ).fold(
                     onFailure = { ResendEmailResult.Error(message = null, error = it) },
                     onSuccess = {
                         when (it) {
@@ -1041,6 +1072,7 @@ internal class AuthRepositoryImpl(
         emailVerificationToken: String,
         shouldCheckDataBreaches: Boolean,
         isMasterPasswordStrong: Boolean,
+        environment: Environment,
     ): RegisterResult {
         if (shouldCheckDataBreaches) {
             haveIBeenPwnedService
@@ -1069,6 +1101,7 @@ internal class AuthRepositoryImpl(
                     masterPassword = masterPassword,
                     masterPasswordHint = masterPasswordHint,
                     emailVerificationToken = emailVerificationToken,
+                    environment = environment,
                 )
                 .fold(
                     onSuccess = { RegisterResult.Success },
@@ -1098,6 +1131,7 @@ internal class AuthRepositoryImpl(
                         masterPasswordAuthenticationHash = registerKeyResponse.masterPasswordHash,
                         masterKeyWrappedUserKey = registerKeyResponse.encryptedUserKey,
                     ),
+                    baseIdentityUrl = environment.baseIdentityUrlOrNull,
                 )
             }
             .fold(
@@ -1117,8 +1151,14 @@ internal class AuthRepositoryImpl(
             )
     }
 
-    override suspend fun passwordHintRequest(email: String): PasswordHintResult {
-        return accountsService.requestPasswordHint(email).fold(
+    override suspend fun passwordHintRequest(
+        email: String,
+        environment: Environment,
+    ): PasswordHintResult {
+        return accountsService.requestPasswordHint(
+            email = email,
+            baseApiUrl = environment.baseApiUrlOrNull,
+        ).fold(
             onSuccess = {
                 when (it) {
                     is PasswordHintResponseJson.Error -> PasswordHintResult.Error(
@@ -1480,9 +1520,11 @@ internal class AuthRepositoryImpl(
 
     override suspend fun getVerifiedOrganizationDomainSsoDetails(
         email: String,
+        environment: Environment,
     ): VerifiedOrganizationDomainSsoDetailsResult = organizationService
         .getVerifiedOrganizationDomainSsoDetails(
             email = email,
+            baseApiUrl = environment.baseApiUrlOrNull,
         )
         .fold(
             onSuccess = {
@@ -1495,9 +1537,11 @@ internal class AuthRepositoryImpl(
 
     override suspend fun prevalidateSso(
         organizationIdentifier: String,
+        environment: Environment,
     ): PrevalidateSsoResult = identityService
         .prevalidateSso(
             organizationIdentifier = organizationIdentifier,
+            baseIdentityUrl = environment.baseIdentityUrlOrNull,
         )
         .fold(
             onSuccess = { response ->
@@ -1516,7 +1560,12 @@ internal class AuthRepositoryImpl(
                     }
                 }
             },
-            onFailure = { PrevalidateSsoResult.Failure(error = it) },
+            onFailure = {
+                PrevalidateSsoResult.Failure(
+                    message = it.incompleteEnvironmentMessageOrNull(),
+                    error = it,
+                )
+            },
         )
 
     override fun setSsoCallbackResult(result: SsoCallbackResult) {
@@ -1541,11 +1590,15 @@ internal class AuthRepositoryImpl(
                 },
             )
 
-    override suspend fun getIsKnownDevice(emailAddress: String): KnownDeviceResult =
+    override suspend fun getIsKnownDevice(
+        emailAddress: String,
+        environment: Environment,
+    ): KnownDeviceResult =
         devicesService
             .getIsKnownDevice(
                 emailAddress = emailAddress,
                 deviceId = authDiskSource.uniqueAppId,
+                baseApiUrl = environment.baseApiUrlOrNull,
             )
             .fold(
                 onFailure = { KnownDeviceResult.Error(error = it) },
@@ -1662,14 +1715,16 @@ internal class AuthRepositoryImpl(
         email: String,
         name: String,
         receiveMarketingEmails: Boolean,
+        environment: Environment,
     ): SendVerificationEmailResult =
         identityService
             .sendVerificationEmail(
-                SendVerificationEmailRequestJson(
+                body = SendVerificationEmailRequestJson(
                     email = email,
                     name = name.takeUnless { it.isBlank() },
                     receiveMarketingEmails = receiveMarketingEmails,
                 ),
+                baseIdentityUrl = environment.baseIdentityUrlOrNull,
             )
             .fold(
                 onSuccess = {
@@ -1689,13 +1744,18 @@ internal class AuthRepositoryImpl(
                 onFailure = { SendVerificationEmailResult.Error(errorMessage = null, error = it) },
             )
 
-    override suspend fun validateEmailToken(email: String, token: String): EmailTokenResult {
+    override suspend fun validateEmailToken(
+        email: String,
+        token: String,
+        environment: Environment,
+    ): EmailTokenResult {
         return identityService
             .verifyEmailRegistrationToken(
                 body = VerifyEmailTokenRequestJson(
                     email = email,
                     token = token,
                 ),
+                baseIdentityUrl = environment.baseIdentityUrlOrNull,
             )
             .fold(
                 onSuccess = {
@@ -1746,10 +1806,16 @@ internal class AuthRepositoryImpl(
             }
 
     /**
-     * Get the remembered two-factor token associated with the user's email, if applicable.
+     * Get the two-factor token that the server of [environment] gave out for the user's email, if
+     * applicable.
      */
-    private fun getRememberedTwoFactorData(email: String): TwoFactorDataModel? =
-        authDiskSource.getTwoFactorToken(email = email)?.let { twoFactorToken ->
+    private fun getRememberedTwoFactorData(
+        email: String,
+        environment: Environment,
+    ): TwoFactorDataModel? = environment
+        .baseIdentityUrlOrNull
+        ?.let { authDiskSource.getTwoFactorToken(email = email, identityUrl = it) }
+        ?.let { twoFactorToken ->
             TwoFactorDataModel(
                 code = twoFactorToken,
                 method = TwoFactorAuthMethod.REMEMBER.value.toString(),
@@ -1757,14 +1823,37 @@ internal class AuthRepositoryImpl(
             )
         }
 
+    /**
+     * Stores or, when [twoFactorToken] is null, removes the two-factor token of the server of
+     * [environment].
+     */
+    private fun storeRememberedTwoFactorToken(
+        email: String,
+        environment: Environment,
+        twoFactorToken: String?,
+    ) {
+        environment.baseIdentityUrlOrNull?.let {
+            authDiskSource.storeTwoFactorToken(
+                email = email,
+                identityUrl = it,
+                twoFactorToken = twoFactorToken,
+            )
+        }
+    }
+
     //region LoginCommon
 
     /**
      * A helper function to extract the common logic of logging in through
      * any of the available methods.
+     *
+     * [environment] is the server this sign-in started on. The currently selected server can change
+     * while a sign-in is running (for example when the active account times out), so the token
+     * request, every follow-up step, and the stored account all use this one.
      */
-    @Suppress("LongMethod", "MaxLineLength")
+    @Suppress("LongMethod", "LongParameterList", "MaxLineLength")
     private suspend fun loginCommon(
+        environment: Environment,
         email: String,
         password: String? = null,
         authModel: IdentityTokenAuthModel,
@@ -1775,15 +1864,22 @@ internal class AuthRepositoryImpl(
     ): LoginResult = identityService
         .getToken(
             uniqueAppId = authDiskSource.uniqueAppId,
-            deeplinkScheme = environmentRepository.environment.appLinksScheme,
+            deeplinkScheme = environment.appLinksScheme,
             email = email,
             authModel = authModel,
-            twoFactorData = twoFactorData ?: getRememberedTwoFactorData(email),
+            baseIdentityUrl = environment.baseIdentityUrlOrNull,
+            twoFactorData = twoFactorData
+                ?: getRememberedTwoFactorData(email = email, environment = environment),
             newDeviceOtp = newDeviceOtp,
         )
         .fold(
             onFailure = { throwable ->
                 when {
+                    throwable.incompleteEnvironmentMessageOrNull() != null -> LoginResult.Error(
+                        errorMessage = throwable.incompleteEnvironmentMessageOrNull(),
+                        error = throwable,
+                    )
+
                     throwable.isSslHandShakeError() -> LoginResult.CertificateError
                     configDiskSource.serverConfig?.isOfficialBitwardenServer == false -> {
                         LoginResult.UnofficialServerError
@@ -1795,6 +1891,7 @@ internal class AuthRepositoryImpl(
             onSuccess = { loginResponse ->
                 when (loginResponse) {
                     is GetTokenResponseJson.TwoFactorRequired -> handleLoginCommonTwoFactorRequired(
+                        environment = environment,
                         loginResponse = loginResponse,
                         email = email,
                         authModel = authModel,
@@ -1802,6 +1899,7 @@ internal class AuthRepositoryImpl(
                     )
 
                     is GetTokenResponseJson.Success -> handleLoginCommonSuccess(
+                        environment = environment,
                         loginResponse = loginResponse,
                         email = email,
                         password = password,
@@ -1814,6 +1912,7 @@ internal class AuthRepositoryImpl(
                         when (loginResponse.invalidType) {
                             is GetTokenResponseJson.Invalid.InvalidType.NewDeviceVerification ->
                                 handleLoginCommonNewDeviceVerification(
+                                    environment = environment,
                                     email = email,
                                     authModel = authModel,
                                     error = loginResponse.errorMessage,
@@ -1855,24 +1954,48 @@ internal class AuthRepositoryImpl(
     }
 
     /**
+     * One sign-in at a time from the moment the server accepted it, so that an attempt that fails
+     * never takes back what another one stored. A token refresh does not wait here: an attempt can
+     * need one itself, and an account that is signed in keeps its tokens until the attempt succeeds.
+     */
+    private suspend fun <T> signInTransaction(block: suspend () -> T): T =
+        signInMutex.withLock { userStateManager.userStateTransaction(block) }
+
+    /**
+     * Whether the account is already on this device with another server than [environment].
+     */
+    private fun isStoredForAnotherServer(userId: String, environment: Environment): Boolean {
+        val stored = authDiskSource
+            .userState
+            ?.accounts
+            ?.get(userId)
+            ?.settings
+            ?.let { it.environmentUrlData.toEnvironmentUrlsOrDefault() }
+            ?: return false
+        return stored.baseIdentityUrlOrNull != environment.baseIdentityUrlOrNull ||
+            stored.baseApiUrlOrNull != environment.baseApiUrlOrNull
+    }
+
+    /**
      * A helper method that processes the [GetTokenResponseJson.Success] when logging in.
      */
     @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
     private suspend fun handleLoginCommonSuccess(
+        environment: Environment,
         loginResponse: GetTokenResponseJson.Success,
         email: String,
         password: String?,
         deviceData: DeviceDataModel?,
         orgIdentifier: String?,
         userConfirmedKeyConnector: Boolean,
-    ): LoginResult = userStateManager.userStateTransaction {
+    ): LoginResult = signInTransaction {
         val passwordPolicyInfo = loginResponse.masterPasswordPolicyOptions?.toPolicyInformation()
         val passwordPassesPolicy = if (password != null && passwordPolicyInfo != null) {
             passwordPassesPolicy(password = password, policyInfo = passwordPolicyInfo)
         } else {
             true
         }
-        val environmentUrlData = environmentRepository.environment.environmentUrlData
+        val environmentUrlData = environment.environmentUrlData
         val userStateJson = loginResponse.toUserState(
             previousUserState = authDiskSource.userState,
             environmentUrlData = environmentUrlData,
@@ -1880,24 +2003,43 @@ internal class AuthRepositoryImpl(
         )
         val profile = userStateJson.activeAccount.profile
         val userId = profile.userId
+        // Before anything changes: the open vault, its client and its tokens belong to that server.
+        if (isStoredForAnotherServer(userId = userId, environment = environment)) {
+            return@signInTransaction LoginResult.Error(
+                errorMessage = ACCOUNT_ON_ANOTHER_SERVER_ERROR_MESSAGE,
+                error = IllegalStateException("The account is stored for another server."),
+            )
+        }
+        val accountTokens = AccountTokensJson(
+            accessToken = loginResponse.accessToken,
+            refreshToken = loginResponse.refreshToken,
+            expiresAtSec = clock.instant().epochSecond + loginResponse.expiresInSeconds,
+        )
+        val wasVaultUnlocked = vaultRepository.isVaultUnlocked(userId = userId)
+        var isTokenStoredForUnlock = false
         val blockedBeforeTokens = withAccountCreationLockIfAvailable {
             if (isKeyringOrCorruptedAccount(userId)) {
                 true
             } else {
                 vaultKeyringAccountStore?.beginOrdinaryLogin(userId)
-                authDiskSource.storeAccountTokens(
-                    userId = userId,
-                    accountTokens = AccountTokensJson(
-                        accessToken = loginResponse.accessToken,
-                        refreshToken = loginResponse.refreshToken,
-                        expiresAtSec = clock.instant().epochSecond + loginResponse.expiresInSeconds,
-                    ),
-                )
+                lifecycleGate.withGate {
+                    val isSignedIn = authDiskSource.userState?.accounts?.get(userId) != null &&
+                        authDiskSource.getAccountTokens(userId = userId)?.isLoggedIn == true
+                    // The unlock below can need tokens. An account that is signed in has its own,
+                    // and may refresh them meanwhile.
+                    if (!isSignedIn) {
+                        isTokenStoredForUnlock = true
+                        authDiskSource.storeAccountTokens(
+                            userId = userId,
+                            accountTokens = accountTokens,
+                        )
+                    }
+                }
                 false
             }
         }
         if (blockedBeforeTokens) {
-            return@userStateTransaction LoginResult.Error(
+            return@signInTransaction LoginResult.Error(
                 errorMessage = "This account uses Krotri sign-in on this device. " +
                     "Please sign in with your Krotri account.",
                 error = IllegalStateException(
@@ -1906,11 +2048,23 @@ internal class AuthRepositoryImpl(
             )
         }
 
+        var isAccountStored = false
+        var isClientCreated = false
         try {
+            // The account is not stored until after the unlock, so until then the SDK client cannot
+            // look up its server.
+            authSdkSource
+                .prepareClient(userId = userId, environment = environment)
+                .onSuccess { isClientCreated = it }
+                .onFailure {
+                    return@signInTransaction LoginResult.Error(
+                        errorMessage = it.incompleteEnvironmentMessageOrNull(),
+                        error = it,
+                    )
+                }
             checkForVaultUnlockError(
                 onVaultUnlockError = { vaultUnlockError ->
-                    authDiskSource.storeAccountTokens(userId = profile.userId, accountTokens = null)
-                    return@userStateTransaction vaultUnlockError.toLoginErrorResult()
+                    return@signInTransaction vaultUnlockError.toLoginErrorResult()
                 },
             ) {
                 val keyConnectorUrl = loginResponse
@@ -1936,12 +2090,8 @@ internal class AuthRepositoryImpl(
                     // If a new KeyConnector user is logging in for the first time,
                     // we should ask him to confirm the domain
                     if (isNewKeyConnectorUser && isNotConfirmed) {
-                        authDiskSource.storeAccountTokens(
-                            userId = profile.userId,
-                            accountTokens = null,
-                        )
-                        keyConnectorResponse = loginResponse
-                        return@userStateTransaction LoginResult.ConfirmKeyConnectorDomain(
+                        keyConnectorResponse = StartedOn(environment, loginResponse)
+                        return@signInTransaction LoginResult.ConfirmKeyConnectorDomain(
                             domain = keyConnectorUrl,
                         )
                     }
@@ -1951,6 +2101,7 @@ internal class AuthRepositoryImpl(
                         keyConnectorUrl = keyConnectorUrl,
                         orgIdentifier = orgIdentifier,
                         loginResponse = loginResponse,
+                        environment = environment,
                     )
                 } else {
                     unlockVaultWithPasswordOnLoginSuccess(
@@ -1963,7 +2114,6 @@ internal class AuthRepositoryImpl(
 
             val blockedBeforeUserState = withAccountCreationLockIfAvailable {
                 if (isKeyringOrCorruptedAccount(userId)) {
-                    authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
                     true
                 } else {
                     lifecycleGate.withGate {
@@ -1981,15 +2131,21 @@ internal class AuthRepositoryImpl(
                         } else {
                             lifecycleGate.setActiveUserInsideGate(latestUserStateJson.activeUserId)
                         }
+                        if (!isTokenStoredForUnlock) {
+                            authDiskSource.storeAccountTokens(
+                                userId = userId,
+                                accountTokens = accountTokens,
+                            )
+                        }
                         settingsRepository.hasUserLoggedInOrCreatedAccount = true
                         authDiskSource.userState = latestUserStateJson
+                        isAccountStored = true
                     }
                     false
                 }
             }
             if (blockedBeforeUserState) {
-                vaultSdkSource.clearCrypto(userId = userId)
-                return@userStateTransaction LoginResult.Error(
+                return@signInTransaction LoginResult.Error(
                     errorMessage = "This account uses Krotri sign-in on this device. " +
                         "Please sign in with your Krotri account.",
                     error = IllegalStateException(
@@ -1998,6 +2154,18 @@ internal class AuthRepositoryImpl(
                 )
             }
         } finally {
+            if (!isAccountStored) {
+                if (isTokenStoredForUnlock) {
+                    authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+                }
+                if (!wasVaultUnlocked && vaultRepository.isVaultUnlocked(userId = userId)) {
+                    // Opened by this attempt.
+                    vaultRepository.lockVault(userId = userId, isUserInitiated = false)
+                } else if (!wasVaultUnlocked && isClientCreated) {
+                    // A client created for this sign-in must not stay behind for a later one.
+                    vaultSdkSource.clearCrypto(userId = userId)
+                }
+            }
             vaultKeyringAccountStore?.endOrdinaryLogin(userId)
         }
         password?.let {
@@ -2028,7 +2196,11 @@ internal class AuthRepositoryImpl(
         // remember it, then the API response will return a token that will be used in place
         // of the two-factor code on the next login attempt.
         loginResponse.twoFactorToken?.let {
-            authDiskSource.storeTwoFactorToken(email = email, twoFactorToken = it)
+            storeRememberedTwoFactorToken(
+                email = email,
+                environment = environment,
+                twoFactorToken = it,
+            )
         }
 
         // Set the current organization identifier for use in JIT provisioning.
@@ -2056,23 +2228,31 @@ internal class AuthRepositoryImpl(
      * A helper method that processes the [GetTokenResponseJson.TwoFactorRequired] when logging in.
      */
     private fun handleLoginCommonTwoFactorRequired(
+        environment: Environment,
         loginResponse: GetTokenResponseJson.TwoFactorRequired,
         email: String,
         authModel: IdentityTokenAuthModel,
         deviceData: DeviceDataModel?,
     ): LoginResult {
         // Cache the data necessary for the remaining two-factor auth flow.
-        identityTokenAuthModel = authModel
+        identityTokenAuthModel = StartedOn(environment, authModel)
         twoFactorResponse = loginResponse
         twoFactorDeviceData = deviceData
-        resendEmailRequestJson = ResendEmailRequestJson(
-            email = email,
-            passwordHash = authModel.password,
-            ssoToken = loginResponse.ssoToken,
+        resendEmailRequestJson = StartedOn(
+            environment = environment,
+            value = ResendEmailRequestJson(
+                email = email,
+                passwordHash = authModel.password,
+                ssoToken = loginResponse.ssoToken,
+            ),
         )
 
         // If this error was received, it also means any cached two-factor token is invalid.
-        authDiskSource.storeTwoFactorToken(email = email, twoFactorToken = null)
+        storeRememberedTwoFactorToken(
+            email = email,
+            environment = environment,
+            twoFactorToken = null,
+        )
         return LoginResult.TwoFactorRequired
     }
 
@@ -2081,14 +2261,18 @@ internal class AuthRepositoryImpl(
      * [GetTokenResponseJson.Invalid.InvalidType.NewDeviceVerification] when logging in.
      */
     private fun handleLoginCommonNewDeviceVerification(
+        environment: Environment,
         email: String,
         authModel: IdentityTokenAuthModel,
         error: String?,
     ): LoginResult {
-        identityTokenAuthModel = authModel
-        resendNewDeviceOtpRequestJson = ResendNewDeviceOtpRequestJson(
-            email = email,
-            passwordHash = authModel.password,
+        identityTokenAuthModel = StartedOn(environment, authModel)
+        resendNewDeviceOtpRequestJson = StartedOn(
+            environment = environment,
+            value = ResendNewDeviceOtpRequestJson(
+                email = email,
+                passwordHash = authModel.password,
+            ),
         )
 
         return LoginResult.NewDeviceVerification(error)
@@ -2103,6 +2287,7 @@ internal class AuthRepositoryImpl(
         keyConnectorUrl: String,
         orgIdentifier: String,
         loginResponse: GetTokenResponseJson.Success,
+        environment: Environment,
     ): VaultUnlockResult? {
         val key = loginResponse.key
         val privateKey = loginResponse.privateKeyOrNull()
@@ -2136,6 +2321,7 @@ internal class AuthRepositoryImpl(
                     kdfMemory = loginResponse.kdfMemory,
                     kdfParallelism = loginResponse.kdfParallelism,
                     organizationIdentifier = orgIdentifier,
+                    environment = environment,
                 )
                 .map { keyConnector ->
                     val accountCryptographicState = keyConnector.accountCryptographicState
@@ -2267,7 +2453,10 @@ internal class AuthRepositoryImpl(
                 .getPendingAuthRequest(userId = userId)
                 ?: return null
             authRequestManager
-                .getAuthRequestIfApproved(pendingRequest.requestId)
+                .getAuthRequestIfApproved(
+                    requestId = pendingRequest.requestId,
+                    userId = userId,
+                )
                 .getOrNull()
                 ?.let { request ->
                     // For approved requests the key will always be present.
@@ -2363,3 +2552,23 @@ internal class AuthRepositoryImpl(
 private fun GetTokenResponseJson.Success.privateKeyOrNull(): String? =
     this.accountKeys?.publicKeyEncryptionKeyPair?.wrappedPrivateKey
         ?: this.privateKey
+
+/**
+ * Data kept between the steps of one sign-in, tied to the server the sign-in started on.
+ */
+private data class StartedOn<T>(
+    val environment: Environment,
+    val value: T,
+)
+
+private const val ACCOUNT_ON_ANOTHER_SERVER_ERROR_MESSAGE: String =
+    "This account is already on this device with another server. " +
+        "Remove the account from this device first, then sign in again."
+
+private const val INCOMPLETE_ENVIRONMENT_ERROR_MESSAGE: String =
+    "Enter a Server URL, or fill in all custom service URLs (Web Vault, API, Identity, and Icons)."
+
+private fun Throwable.incompleteEnvironmentMessageOrNull(): String? =
+    INCOMPLETE_ENVIRONMENT_ERROR_MESSAGE.takeIf {
+        generateSequence(this) { it.cause }.any { it is MissingBaseUrlException }
+    }

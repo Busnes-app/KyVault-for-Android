@@ -23,7 +23,7 @@ class AuthRequestsServiceTest : BaseServiceTest() {
     fun `getAuthRequests when request response is Failure should return Failure`() = runTest {
         val response = MockResponse().setResponseCode(400)
         server.enqueue(response)
-        val actual = service.getAuthRequests()
+        val actual = service.getAuthRequests(userId = "userId")
         assertTrue(actual.isFailure)
     }
 
@@ -46,7 +46,7 @@ class AuthRequestsServiceTest : BaseServiceTest() {
             """
         val response = MockResponse().setBody(json).setResponseCode(200)
         server.enqueue(response)
-        val actual = service.getAuthRequests()
+        val actual = service.getAuthRequests(userId = "userId")
         assertTrue(actual.isSuccess)
     }
 
@@ -55,6 +55,7 @@ class AuthRequestsServiceTest : BaseServiceTest() {
         val response = MockResponse().setResponseCode(400)
         server.enqueue(response)
         val actual = service.updateAuthRequest(
+            userId = "accountId",
             requestId = "userId",
             deviceId = "deviceId",
             key = "secureKey",
@@ -69,6 +70,7 @@ class AuthRequestsServiceTest : BaseServiceTest() {
         val response = MockResponse().setBody(AUTH_REQUEST_RESPONSE_JSON).setResponseCode(200)
         server.enqueue(response)
         val actual = service.updateAuthRequest(
+            userId = "accountId",
             requestId = "userId",
             deviceId = "deviceId",
             key = "secureKey",

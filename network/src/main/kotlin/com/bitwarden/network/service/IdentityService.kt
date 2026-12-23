@@ -20,8 +20,14 @@ interface IdentityService {
 
     /**
      * Make pre login request to get KDF params.
+     *
+     * @param email user's email address.
+     * @param baseIdentityUrl identity server this sign-in started on, or `null` if it has none.
      */
-    suspend fun preLogin(email: String): Result<PreLoginResponseJson>
+    suspend fun preLogin(
+        email: String,
+        baseIdentityUrl: String?,
+    ): Result<PreLoginResponseJson>
 
     /**
      * Make request to get an access token.
@@ -31,6 +37,7 @@ interface IdentityService {
      * @param email user's email address.
      * @param authModel information necessary to authenticate with any
      * of the available login methods.
+     * @param baseIdentityUrl identity server this sign-in started on, or `null` if it has none.
      * @param twoFactorData the two-factor data, if applicable.
      */
     @Suppress("LongParameterList")
@@ -39,6 +46,7 @@ interface IdentityService {
         deeplinkScheme: String,
         email: String,
         authModel: IdentityTokenAuthModel,
+        baseIdentityUrl: String?,
         twoFactorData: TwoFactorDataModel? = null,
         newDeviceOtp: String? = null,
     ): Result<GetTokenResponseJson>
@@ -47,35 +55,47 @@ interface IdentityService {
      * Prevalidates the organization identifier used in an SSO request.
      *
      * @param organizationIdentifier The SSO organization identifier.
+     * @param baseIdentityUrl identity server this sign-in started on, or `null` if it has none.
      */
     suspend fun prevalidateSso(
         organizationIdentifier: String,
+        baseIdentityUrl: String?,
     ): Result<PrevalidateSsoResponseJson>
 
     /**
-     * Synchronously makes a request to get refresh the access token.
+     * Synchronously makes a request to refresh the access token for [userId].
      *
+     * @param userId The account ID whose server must receive the refresh request.
      * @param refreshToken The refresh token needed to obtain a new token.
      */
-    fun refreshTokenSynchronously(refreshToken: String): Result<RefreshTokenResponseJson>
+    fun refreshTokenSynchronously(
+        userId: String,
+        refreshToken: String,
+    ): Result<RefreshTokenResponseJson>
 
     /**
-     * Send a verification email.
+     * Send a verification email from the identity server at [baseIdentityUrl].
      */
     suspend fun sendVerificationEmail(
         body: SendVerificationEmailRequestJson,
+        baseIdentityUrl: String?,
     ): Result<SendVerificationEmailResponseJson>
 
     /**
-     * Register a new account to Bitwarden using email verification flow.
+     * Register a new account to Bitwarden using email verification flow, on the identity server at
+     * [baseIdentityUrl].
      */
-    suspend fun registerFinish(body: RegisterFinishRequestJson): Result<RegisterResponseJson>
+    suspend fun registerFinish(
+        body: RegisterFinishRequestJson,
+        baseIdentityUrl: String?,
+    ): Result<RegisterResponseJson>
 
     /**
      * Makes request to verify email registration token. If the token provided is
-     * still valid will return success.
+     * still valid will return success. It is sent to the identity server at [baseIdentityUrl].
      */
     suspend fun verifyEmailRegistrationToken(
         body: VerifyEmailTokenRequestJson,
+        baseIdentityUrl: String?,
     ): Result<VerifyEmailTokenResponseJson>
 }

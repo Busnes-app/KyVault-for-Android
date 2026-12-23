@@ -1,5 +1,6 @@
 package com.bitwarden.network.api
 
+import com.bitwarden.network.interceptor.AuthenticatedUserIdTag
 import com.bitwarden.network.model.AuthRequestRequestJson
 import com.bitwarden.network.model.AuthRequestUpdateRequestJson
 import com.bitwarden.network.model.AuthRequestsResponseJson
@@ -10,6 +11,7 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Tag
 
 /**
  * Defines authenticated raw calls under the /auth-requests API.
@@ -23,6 +25,7 @@ internal interface AuthenticatedAuthRequestsApi {
     suspend fun createAdminAuthRequest(
         @Header("Device-Identifier") deviceIdentifier: String,
         @Body body: AuthRequestRequestJson,
+        @Tag userIdTag: AuthenticatedUserIdTag?,
     ): NetworkResult<AuthRequestsResponseJson.AuthRequest>
 
     /**
@@ -32,13 +35,16 @@ internal interface AuthenticatedAuthRequestsApi {
     suspend fun updateAuthRequest(
         @Path("id") userId: String,
         @Body body: AuthRequestUpdateRequestJson,
+        @Tag userIdTag: AuthenticatedUserIdTag?,
     ): NetworkResult<AuthRequestsResponseJson.AuthRequest>
 
     /**
      * Gets a list of auth requests for this device.
      */
     @GET("/auth-requests")
-    suspend fun getAuthRequests(): NetworkResult<AuthRequestsResponseJson>
+    suspend fun getAuthRequests(
+        @Tag userIdTag: AuthenticatedUserIdTag,
+    ): NetworkResult<AuthRequestsResponseJson>
 
     /**
      * Retrieves an existing authentication request by ID.
@@ -46,5 +52,6 @@ internal interface AuthenticatedAuthRequestsApi {
     @GET("/auth-requests/{requestId}")
     suspend fun getAuthRequest(
         @Path("requestId") requestId: String,
+        @Tag userIdTag: AuthenticatedUserIdTag?,
     ): NetworkResult<AuthRequestsResponseJson.AuthRequest>
 }

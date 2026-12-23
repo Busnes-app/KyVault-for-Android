@@ -261,7 +261,7 @@ fun List<LoginUriView>?.toLoginIconData(
         return IconData.Local(BitwardenDrawable.ic_ios)
     }
 
-    if (isIconLoadingDisabled) {
+    if (isIconLoadingDisabled || baseIconUrl.isBlank()) {
         return IconData.Local(defaultIconRes)
     }
 

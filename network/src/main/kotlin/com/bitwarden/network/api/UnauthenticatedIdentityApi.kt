@@ -1,5 +1,7 @@
 package com.bitwarden.network.api
 
+import com.bitwarden.network.interceptor.AuthenticatedUserIdTag
+import com.bitwarden.network.interceptor.ExplicitBaseUrlTag
 import com.bitwarden.network.model.GetTokenResponseJson
 import com.bitwarden.network.model.NetworkResult
 import com.bitwarden.network.model.PreLoginRequestJson
@@ -18,6 +20,7 @@ import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Query
+import retrofit2.http.Tag
 
 /**
  * Defines raw calls under the /identity API.
@@ -45,11 +48,13 @@ internal interface UnauthenticatedIdentityApi {
         @Field(value = "authRequest") authRequestId: String?,
         @Field(value = "newDeviceOtp") newDeviceOtp: String?,
         @Field(value = "deeplinkScheme") deeplinkScheme: String,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<GetTokenResponseJson.Success>
 
     @GET("/sso/prevalidate")
     suspend fun prevalidateSso(
         @Query("domainHint") organizationIdentifier: String,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<PrevalidateSsoResponseJson.Success>
 
     /**
@@ -62,23 +67,30 @@ internal interface UnauthenticatedIdentityApi {
         @Field(value = "client_id") clientId: String,
         @Field(value = "refresh_token") refreshToken: String,
         @Field(value = "grant_type") grantType: String,
+        @Tag userIdTag: AuthenticatedUserIdTag,
     ): Call<RefreshTokenResponseJson.Success>
 
     @POST("/accounts/prelogin")
-    suspend fun preLogin(@Body body: PreLoginRequestJson): NetworkResult<PreLoginResponseJson>
+    suspend fun preLogin(
+        @Body body: PreLoginRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
+    ): NetworkResult<PreLoginResponseJson>
 
     @POST("/accounts/register/finish")
     suspend fun registerFinish(
         @Body body: RegisterFinishRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<RegisterResponseJson.Success>
 
     @POST("/accounts/register/send-verification-email")
     suspend fun sendVerificationEmail(
         @Body body: SendVerificationEmailRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<JsonPrimitive?>
 
     @POST("/accounts/register/verification-email-clicked")
     suspend fun verifyEmailToken(
         @Body body: VerifyEmailTokenRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<Unit>
 }

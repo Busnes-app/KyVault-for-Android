@@ -132,12 +132,11 @@ class EnvironmentViewModelTest : BaseViewModelTest() {
             fakeEnvironmentRepository.environment = KyBrandConfig.defaultEnvironment()
             val viewModel = createViewModel()
 
-            viewModel.eventFlow.test {
-                viewModel.trySendAction(EnvironmentAction.SaveClick)
-                assertEquals(EnvironmentEvent.NavigateBack, awaitItem())
-            }
-
             if (KyBrandConfig.isKrotriBrand) {
+                viewModel.eventFlow.test {
+                    viewModel.trySendAction(EnvironmentAction.SaveClick)
+                    assertEquals(EnvironmentEvent.NavigateBack, awaitItem())
+                }
                 assertEquals(
                     KyBrandConfig.defaultEnvironment(),
                     fakeEnvironmentRepository.environment,
@@ -151,10 +150,15 @@ class EnvironmentViewModelTest : BaseViewModelTest() {
                     fakeEnvironmentRepository.environment.baseIdentityUrl,
                 )
             } else {
+                viewModel.trySendAction(EnvironmentAction.SaveClick)
                 assertEquals(
-                    Environment.SelfHosted(
-                        environmentUrlData = EnvironmentUrlDataJson(base = ""),
+                    EnvironmentState.DialogState.Error(
+                        message = BitwardenString.environment_page_incomplete_urls_error.asText(),
                     ),
+                    viewModel.stateFlow.value.dialog,
+                )
+                assertEquals(
+                    KyBrandConfig.defaultEnvironment(),
                     fakeEnvironmentRepository.environment,
                 )
             }
@@ -268,7 +272,7 @@ class EnvironmentViewModelTest : BaseViewModelTest() {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `SaveClick should emit NavigateBack, send a snackbar to the ENVIRONMENT SAVED relay, and update the environment when some URLs are valid and others are null`() =
+    fun `SaveClick shows incomplete error dialog when serverUrl is blank and not all custom service URLs are filled`() =
         runTest {
             assertEquals(
                 Environment.Prod.Us,
@@ -276,7 +280,6 @@ class EnvironmentViewModelTest : BaseViewModelTest() {
             )
 
             val viewModel = createViewModel()
-            // Update to valid absolute URL
             listOf(
                 EnvironmentAction.WebVaultServerUrlChange(
                     webVaultServerUrl = "http://web-vault-url",
@@ -284,35 +287,97 @@ class EnvironmentViewModelTest : BaseViewModelTest() {
             )
                 .forEach { viewModel.trySendAction(it) }
 
+            viewModel.trySendAction(EnvironmentAction.SaveClick)
+
+            assertEquals(
+                EnvironmentState.DialogState.Error(
+                    message = BitwardenString.environment_page_incomplete_urls_error.asText(),
+                ),
+                viewModel.stateFlow.value.dialog,
+            )
+            assertEquals(
+                Environment.Prod.Us,
+                fakeEnvironmentRepository.environment,
+            )
+        }
+
+    @Test
+    fun `SaveClick succeeds when only serverUrl is provided`() = runTest {
+        val viewModel = createViewModel()
+        viewModel.trySendAction(
+            EnvironmentAction.ServerUrlChange(serverUrl = "https://vault.example.com"),
+        )
+
+        viewModel.eventFlow.test {
+            viewModel.trySendAction(EnvironmentAction.SaveClick)
+            assertEquals(EnvironmentEvent.NavigateBack, awaitItem())
+        }
+        assertEquals(
+            Environment.SelfHosted(
+                environmentUrlData = EnvironmentUrlDataJson(base = "https://vault.example.com"),
+            ),
+            fakeEnvironmentRepository.environment,
+        )
+    }
+
+    @Test
+    fun `SaveClick succeeds when serverUrl is blank and all four custom service URLs are provided`() =
+        runTest {
+            val viewModel = createViewModel()
+            listOf(
+                EnvironmentAction.WebVaultServerUrlChange("https://vault.example.com"),
+                EnvironmentAction.ApiServerUrlChange("https://api.example.com"),
+                EnvironmentAction.IdentityServerUrlChange("https://identity.example.com"),
+                EnvironmentAction.IconsServerUrlChange("https://icons.example.com"),
+            ).forEach { viewModel.trySendAction(it) }
+
             viewModel.eventFlow.test {
                 viewModel.trySendAction(EnvironmentAction.SaveClick)
-                assertEquals(
-                    EnvironmentEvent.NavigateBack,
-                    awaitItem(),
-                )
-                // All the updated URLs should be prefixed with "https://" or "http://"
-                assertEquals(
-                    Environment.SelfHosted(
-                        environmentUrlData = EnvironmentUrlDataJson(
-                            base = "",
-                            api = null,
-                            identity = null,
-                            icon = null,
-                            notifications = null,
-                            webVault = "http://web-vault-url",
-                            events = null,
-                            keyUri = null,
-                        ),
+                assertEquals(EnvironmentEvent.NavigateBack, awaitItem())
+            }
+            assertEquals(
+                Environment.SelfHosted(
+                    environmentUrlData = EnvironmentUrlDataJson(
+                        base = "",
+                        webVault = "https://vault.example.com",
+                        api = "https://api.example.com",
+                        identity = "https://identity.example.com",
+                        icon = "https://icons.example.com",
                     ),
-                    fakeEnvironmentRepository.environment,
-                )
+                ),
+                fakeEnvironmentRepository.environment,
+            )
+        }
+
+    @Test
+    fun `existing incomplete self-hosted settings load for editing and can be completed`() =
+        runTest {
+            fakeEnvironmentRepository.environment = Environment.SelfHosted(
+                environmentUrlData = EnvironmentUrlDataJson(
+                    base = "",
+                    api = "https://api.example.com",
+                ),
+            )
+            val viewModel = createViewModel()
+            assertEquals("", viewModel.stateFlow.value.serverUrl)
+            assertEquals("https://api.example.com", viewModel.stateFlow.value.apiServerUrl)
+
+            viewModel.trySendAction(
+                EnvironmentAction.ServerUrlChange("https://vault.example.com"),
+            )
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(EnvironmentAction.SaveClick)
+                assertEquals(EnvironmentEvent.NavigateBack, awaitItem())
             }
-            verify(exactly = 1) {
-                snackbarRelayManager.sendSnackbarData(
-                    data = BitwardenSnackbarData(message = BitwardenString.environment_saved.asText()),
-                    relay = SnackbarRelay.ENVIRONMENT_SAVED,
-                )
-            }
+            assertEquals(
+                Environment.SelfHosted(
+                    environmentUrlData = EnvironmentUrlDataJson(
+                        base = "https://vault.example.com",
+                        api = "https://api.example.com",
+                    ),
+                ),
+                fakeEnvironmentRepository.environment,
+            )
         }
 
     @Test
@@ -861,28 +926,37 @@ class EnvironmentViewModelTest : BaseViewModelTest() {
                 ),
             )
 
-            viewModel.eventFlow.test {
+            if (KyBrandConfig.isKrotriBrand) {
+                viewModel.eventFlow.test {
+                    viewModel.trySendAction(EnvironmentAction.SaveClick)
+                    assertEquals(
+                        EnvironmentEvent.NavigateBack,
+                        awaitItem(),
+                    )
+                }
+
+                assertEquals(
+                    Environment.SelfHosted(
+                        environmentUrlData = EnvironmentUrlDataJson(
+                            base = KyBrandConfig.hostedVaultOrigin,
+                            keyUri = "cert://KEY_CHAIN/mockAlias",
+                        ),
+                    ),
+                    fakeEnvironmentRepository.environment,
+                )
+            } else {
                 viewModel.trySendAction(EnvironmentAction.SaveClick)
                 assertEquals(
-                    EnvironmentEvent.NavigateBack,
-                    awaitItem(),
+                    EnvironmentState.DialogState.Error(
+                        message = BitwardenString.environment_page_incomplete_urls_error.asText(),
+                    ),
+                    viewModel.stateFlow.value.dialog,
+                )
+                assertEquals(
+                    Environment.Prod.Us,
+                    fakeEnvironmentRepository.environment,
                 )
             }
-
-            val expectedBase = if (KyBrandConfig.isKrotriBrand) {
-                KyBrandConfig.hostedVaultOrigin
-            } else {
-                ""
-            }
-            assertEquals(
-                Environment.SelfHosted(
-                    environmentUrlData = EnvironmentUrlDataJson(
-                        base = expectedBase,
-                        keyUri = "cert://KEY_CHAIN/mockAlias",
-                    ),
-                ),
-                fakeEnvironmentRepository.environment,
-            )
         }
 
     //region Helper methods

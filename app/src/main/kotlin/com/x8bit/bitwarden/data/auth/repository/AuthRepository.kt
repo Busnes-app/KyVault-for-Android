@@ -1,5 +1,6 @@
 package com.x8bit.bitwarden.data.auth.repository
 
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.network.model.GetTokenResponseJson
 import com.bitwarden.network.model.TwoFactorDataModel
 import com.x8bit.bitwarden.data.auth.manager.AuthRequestManager
@@ -96,6 +97,12 @@ interface AuthRepository :
     var twoFactorResponse: GetTokenResponseJson.TwoFactorRequired?
 
     /**
+     * The server of the sign-in that is waiting for a two-factor or new device code, or `null` if
+     * there is none.
+     */
+    val pendingLoginEnvironment: Environment?
+
+    /**
      * The currently persisted saved email address (or `null` if not set).
      */
     var rememberedEmailAddress: String?
@@ -149,17 +156,19 @@ interface AuthRepository :
     ): LoginResult
 
     /**
-     * Attempt to login with the given email and password. Updated access token will be reflected
-     * in [authStateFlow].
+     * Attempt to login with the given email and password on the given [environment]. Updated access
+     * token will be reflected in [authStateFlow].
      */
     suspend fun login(
         email: String,
         password: String,
+        environment: Environment,
     ): LoginResult
 
     /**
-     * Attempt to login with the given email and auth request ID and access code. The updated
-     * access token will be reflected in [authStateFlow].
+     * Attempt to login with the given email and auth request ID and access code on the
+     * [environment] where the auth request was created. The updated access token will be reflected
+     * in [authStateFlow].
      */
     @Suppress("LongParameterList")
     suspend fun login(
@@ -169,6 +178,7 @@ interface AuthRepository :
         asymmetricalKey: String,
         requestPrivateKey: String,
         masterPasswordHash: String?,
+        environment: Environment,
     ): LoginResult
 
     /**
@@ -184,7 +194,8 @@ interface AuthRepository :
     ): LoginResult
 
     /**
-     * Attempt to login using a SSO flow. Updated access token will be reflected in [authStateFlow].
+     * Attempt to login using a SSO flow that started on the given [environment]. Updated access
+     * token will be reflected in [authStateFlow].
      */
     @Suppress("LongParameterList")
     suspend fun login(
@@ -193,6 +204,7 @@ interface AuthRepository :
         ssoCodeVerifier: String,
         ssoRedirectUri: String,
         organizationIdentifier: String,
+        environment: Environment,
     ): LoginResult
 
     /**
@@ -253,7 +265,7 @@ interface AuthRepository :
     fun switchAccount(userId: String): SwitchAccountResult
 
     /**
-     * Attempt to register a new account with the given parameters.
+     * Attempt to register a new account with the given parameters on the given [environment].
      */
     @Suppress("LongParameterList")
     suspend fun register(
@@ -263,6 +275,7 @@ interface AuthRepository :
         emailVerificationToken: String,
         shouldCheckDataBreaches: Boolean,
         isMasterPasswordStrong: Boolean,
+        environment: Environment,
     ): RegisterResult
 
     /**
@@ -270,6 +283,7 @@ interface AuthRepository :
      */
     suspend fun passwordHintRequest(
         email: String,
+        environment: Environment,
     ): PasswordHintResult
 
     /**
@@ -314,17 +328,20 @@ interface AuthRepository :
     fun setWebAuthResult(webAuthResult: WebAuthResult)
 
     /**
-     * Get the verified organization domain SSO details for the given [email].
+     * Get the verified organization domain SSO details for the given [email] from the given
+     * [environment].
      */
     suspend fun getVerifiedOrganizationDomainSsoDetails(
         email: String,
+        environment: Environment,
     ): VerifiedOrganizationDomainSsoDetailsResult
 
     /**
-     * Prevalidates the organization identifier used in an SSO request.
+     * Prevalidates the organization identifier used in an SSO request on the given [environment].
      */
     suspend fun prevalidateSso(
         organizationIdentifier: String,
+        environment: Environment,
     ): PrevalidateSsoResult
 
     /**
@@ -343,9 +360,12 @@ interface AuthRepository :
     suspend fun getDevices(): GetDevicesResult
 
     /**
-     * Get a [Boolean] indicating whether this is a known device.
+     * Get a [Boolean] indicating whether this is a known device on the given [environment].
      */
-    suspend fun getIsKnownDevice(emailAddress: String): KnownDeviceResult
+    suspend fun getIsKnownDevice(
+        emailAddress: String,
+        environment: Environment,
+    ): KnownDeviceResult
 
     /**
      * Attempts to get the number of times the given [password] has been breached.
@@ -369,6 +389,7 @@ interface AuthRepository :
         email: String,
         name: String,
         receiveMarketingEmails: Boolean,
+        environment: Environment,
     ): SendVerificationEmailResult
 
     /**
@@ -377,5 +398,6 @@ interface AuthRepository :
     suspend fun validateEmailToken(
         email: String,
         token: String,
+        environment: Environment,
     ): EmailTokenResult
 }

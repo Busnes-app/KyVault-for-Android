@@ -20,6 +20,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 private const val MISSING_PROVIDER_MESSAGE: String = "Refresh token provider is missing!"
+private const val MISSING_ACCOUNT_TOKEN_MESSAGE: String = "The account is signed out."
 private const val EXPIRATION_OFFSET_MINUTES: Long = 5L
 
 /**
@@ -52,7 +53,12 @@ internal class AuthTokenManager(
             .header(name = HEADER_KEY_AUTHORIZATION)
             ?.substringAfter(delimiter = HEADER_VALUE_BEARER_PREFIX)
             ?: return null
-        return when (val userId = parseJwtTokenDataOrNull(accessToken)?.userId) {
+        val userId = response
+            .request
+            .tag(AuthenticatedUserIdTag::class.java)
+            ?.userId
+            ?: parseJwtTokenDataOrNull(accessToken)?.userId
+        return when (userId) {
             null -> {
                 // We are unable to get the user ID, let's just let the 401 pass through.
                 null
@@ -72,6 +78,10 @@ internal class AuthTokenManager(
                                     name = HEADER_KEY_AUTHORIZATION,
                                     value = "$HEADER_VALUE_BEARER_PREFIX$newAccessToken",
                                 )
+                                .tag(
+                                    AuthenticatedUserIdTag::class.java,
+                                    AuthenticatedUserIdTag(userId = userId),
+                                )
                                 .build()
                         },
                     )
@@ -81,7 +91,10 @@ internal class AuthTokenManager(
 
     @Throws(IOException::class)
     override fun intercept(chain: Interceptor.Chain): Response {
-        val token = getAccessToken() ?: run {
+        val requestedUserId = chain.request().tag(AuthenticatedUserIdTag::class.java)?.userId
+        val (userId, token) = getAccessTokenWithUserId(requestedUserId) ?: run {
+            // A request that belongs to one account is never sent as another account or as nobody.
+            if (requestedUserId != null) throw IOException(MISSING_ACCOUNT_TOKEN_MESSAGE)
             Timber.w("Auth token is missing! Proceeding without token.")
             return chain.proceed(chain.request())
         }
@@ -92,16 +105,30 @@ internal class AuthTokenManager(
                 name = HEADER_KEY_AUTHORIZATION,
                 value = "${HEADER_VALUE_BEARER_PREFIX}$token",
             )
+            .tag(
+                AuthenticatedUserIdTag::class.java,
+                AuthenticatedUserIdTag(userId = userId),
+            )
             .build()
         return chain.proceed(request)
     }
 
     @Synchronized
     @Throws(IOException::class)
-    private fun getAccessToken(): String? = authTokenProvider
-        .getAuthTokenDataOrNull()
+    private fun getAccessTokenWithUserId(
+        requestedUserId: String?,
+    ): Pair<String, String>? = requestedUserId
+        .let { id ->
+            if (id == null) {
+                authTokenProvider.getAuthTokenDataOrNull()
+            } else {
+                authTokenProvider.getAuthTokenDataOrNull(userId = id)
+            }
+        }
         ?.let { authTokenData ->
-            getAccessToken(authTokenData = authTokenData).getOrElse { throw it.toIoException() }
+            val token = getAccessToken(authTokenData = authTokenData)
+                .getOrElse { throw it.toIoException() }
+            authTokenData.userId to token
         }
 
     @Synchronized

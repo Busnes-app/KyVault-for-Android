@@ -6,6 +6,7 @@ import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
 import com.bitwarden.core.data.manager.model.FlagKey
 import com.bitwarden.core.data.manager.toast.ToastManager
 import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.ui.platform.base.BaseViewModelTest
 import com.bitwarden.ui.platform.resource.BitwardenPlurals
 import com.bitwarden.ui.platform.resource.BitwardenString
@@ -60,7 +61,9 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
     private val mutableUserStateFlow = MutableStateFlow<UserState?>(null)
     private val mockAuthRepository = mockk<AuthRepository> {
         every { userStateFlow } returns mutableUserStateFlow
-        coEvery { login(email = any(), password = any()) } returns LoginResult.Success
+        coEvery {
+            login(email = any(), password = any(), environment = Environment.Prod.Us)
+        } returns LoginResult.Success
         coEvery {
             register(
                 email = any(),
@@ -69,6 +72,7 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
                 emailVerificationToken = any(),
                 shouldCheckDataBreaches = any(),
                 isMasterPasswordStrong = any(),
+                environment = Environment.Prod.Us,
             )
         } returns RegisterResult.Success
         every { setOnboardingStatus(status = any()) } just runs
@@ -139,6 +143,7 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
                     emailVerificationToken = TOKEN,
                     shouldCheckDataBreaches = false,
                     isMasterPasswordStrong = true,
+                    environment = Environment.Prod.Us,
                 )
             } returns RegisterResult.Success
             val viewModel = createCompleteRegistrationViewModel(VALID_INPUT_STATE)
@@ -168,6 +173,7 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
                 emailVerificationToken = TOKEN,
                 shouldCheckDataBreaches = false,
                 isMasterPasswordStrong = true,
+                environment = Environment.Prod.Us,
             )
         } returns RegisterResult.Error(errorMessage = "mock_error", error = error)
         val viewModel = createCompleteRegistrationViewModel(VALID_INPUT_STATE)
@@ -199,6 +205,26 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
             mockAuthRepository.login(
                 email = EMAIL,
                 password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
+        }
+    }
+
+    @Test
+    fun `login after register should use the server the account was registered on`() = runTest {
+        coEvery {
+            mockAuthRepository.register(any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            fakeEnvironmentRepository.environment = Environment.Prod.Eu
+            RegisterResult.Success
+        }
+        val viewModel = createCompleteRegistrationViewModel(VALID_INPUT_STATE)
+        viewModel.trySendAction(CompleteRegistrationAction.CallToActionClick)
+        coVerify(exactly = 1) {
+            mockAuthRepository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
             )
         }
     }
@@ -244,6 +270,7 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
                 mockAuthRepository.login(
                     email = EMAIL,
                     password = PASSWORD,
+                    environment = Environment.Prod.Us,
                 )
             } returns LoginResult.TwoFactorRequired
 
@@ -267,6 +294,7 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
                 emailVerificationToken = TOKEN,
                 shouldCheckDataBreaches = false,
                 isMasterPasswordStrong = true,
+                environment = Environment.Prod.Us,
             )
         } returns RegisterResult.Error(errorMessage = null, error = null)
         val viewModel = createCompleteRegistrationViewModel(VALID_INPUT_STATE)
@@ -279,6 +307,7 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
                 emailVerificationToken = TOKEN,
                 shouldCheckDataBreaches = false,
                 isMasterPasswordStrong = true,
+                environment = Environment.Prod.Us,
             )
         }
     }
@@ -295,6 +324,7 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
                         emailVerificationToken = TOKEN,
                         shouldCheckDataBreaches = true,
                         isMasterPasswordStrong = true,
+                        environment = Environment.Prod.Us,
                     )
                 } returns RegisterResult.DataBreachFound
             }
@@ -333,6 +363,7 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
                         emailVerificationToken = TOKEN,
                         shouldCheckDataBreaches = true,
                         isMasterPasswordStrong = false,
+                        environment = Environment.Prod.Us,
                     )
                 } returns RegisterResult.DataBreachAndWeakPassword
             }
@@ -365,6 +396,7 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
                         emailVerificationToken = TOKEN,
                         shouldCheckDataBreaches = true,
                         isMasterPasswordStrong = false,
+                        environment = Environment.Prod.Us,
                     )
                 } returns RegisterResult.WeakPassword
             }

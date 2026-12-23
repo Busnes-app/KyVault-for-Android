@@ -26,7 +26,9 @@ class GeneratorSdkSourceTest {
     }
     private val sdkClientManager = mockk<SdkClientManager> {
         val slot = slot<suspend Client.() -> String>()
-        coEvery { singleUseClient(block = capture(slot)) } coAnswers { slot.captured(client) }
+        coEvery {
+            singleUseClient(environment = null, block = capture(slot))
+        } coAnswers { slot.captured(client) }
     }
     private val generatorSdkSource: GeneratorSdkSource = GeneratorSdkSourceImpl(
         dispatcherManager = FakeDispatcherManager(),

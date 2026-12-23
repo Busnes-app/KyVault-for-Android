@@ -52,7 +52,9 @@ class ManageDevicesViewModelTest : BaseViewModelTest() {
     private val mutableAuthRequestsWithUpdatesFlow =
         bufferedMutableSharedFlow<AuthRequestsUpdatesResult>()
     private val authRepository = mockk<AuthRepository> {
-        every { getAuthRequestsWithUpdates() } returns mutableAuthRequestsWithUpdatesFlow
+        // Another account may become active while the screen is open.
+        every { activeUserId } returnsMany listOf(USER_ID, "otherUserId")
+        every { getAuthRequestsWithUpdates(USER_ID) } returns mutableAuthRequestsWithUpdatesFlow
         coEvery { getDevices() } returns GetDevicesResult.Success(emptyList())
     }
     private val mutablePullToRefreshStateFlow = MutableStateFlow(false)
@@ -119,7 +121,7 @@ class ManageDevicesViewModelTest : BaseViewModelTest() {
         viewModel.trySendAction(ManageDevicesAction.LifecycleResume)
 
         // getAuthRequestsWithUpdates called twice: once on init, once on resume
-        verify(exactly = 2) { authRepository.getAuthRequestsWithUpdates() }
+        verify(exactly = 2) { authRepository.getAuthRequestsWithUpdates(USER_ID) }
     }
 
     @Test
@@ -140,7 +142,7 @@ class ManageDevicesViewModelTest : BaseViewModelTest() {
                 AuthRequestsUpdatesResult.Update(authRequests = emptyList()),
             )
 
-            verify(exactly = 2) { authRepository.getAuthRequestsWithUpdates() }
+            verify(exactly = 2) { authRepository.getAuthRequestsWithUpdates(USER_ID) }
             coVerify(exactly = 2) { authRepository.getDevices() }
             assertEquals(EMPTY_CONTENT_STATE, viewModel.stateFlow.value)
         }
@@ -152,7 +154,7 @@ class ManageDevicesViewModelTest : BaseViewModelTest() {
         viewModel.eventFlow.test {
             viewModel.trySendAction(ManageDevicesAction.PendingRequestRowClick(fingerprint))
             assertEquals(
-                ManageDevicesEvent.NavigateToLoginApproval(fingerprint),
+                ManageDevicesEvent.NavigateToLoginApproval(fingerprint, USER_ID),
                 awaitItem(),
             )
         }
@@ -378,7 +380,9 @@ class ManageDevicesViewModelTest : BaseViewModelTest() {
     )
 }
 
+private const val USER_ID = "userId"
 private val DEFAULT_STATE = ManageDevicesState(
+    userId = USER_ID,
     authRequests = persistentListOf(),
     devices = persistentListOf(),
     viewState = ManageDevicesState.ViewState.Loading,

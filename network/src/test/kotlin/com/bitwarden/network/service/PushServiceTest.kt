@@ -24,6 +24,7 @@ class PushServiceTest : BaseServiceTest() {
         val pushToken = UUID.randomUUID().toString()
         server.enqueue(MockResponse())
         val result = pushService.putDeviceToken(
+            userId = "userId",
             body = PushTokenRequest(
                 pushToken = pushToken,
             ),

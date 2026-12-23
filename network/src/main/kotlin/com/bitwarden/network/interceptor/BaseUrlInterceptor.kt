@@ -1,25 +1,34 @@
 package com.bitwarden.network.interceptor
 
+import com.bitwarden.network.exception.MissingBaseUrlException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 
 /**
- * An [Interceptor] that optionally takes the current base URL of a request and replaces it with
- * the currently set base URL from the [baseUrlProvider].
+ * An [Interceptor] that takes the current base URL of a request and replaces it with the base URL
+ * resolved by [baseUrlProvider]. When [requireBaseUrl] is true, a missing or invalid base URL fails
+ * the request with [MissingBaseUrlException] instead of proceeding to the placeholder Retrofit host.
  */
 internal class BaseUrlInterceptor(
-    private val baseUrlProvider: () -> String?,
+    private val requireBaseUrl: Boolean = false,
+    private val baseUrlProvider: (Request) -> String?,
 ) : Interceptor {
-
-    private val baseHttpUrl: HttpUrl? get() = baseUrlProvider()?.toHttpUrlOrNull()
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
 
-        // If no base URL is set, we can simply skip
-        val base = baseHttpUrl ?: return chain.proceed(request = request)
+        val base = baseUrlProvider(request)?.toHttpUrlOrNull()
+        if (base == null) {
+            if (requireBaseUrl) {
+                throw MissingBaseUrlException(
+                    message = "Server URL is not configured for this environment.",
+                )
+            }
+            return chain.proceed(request = request)
+        }
 
         // Update the base URL used.
         return chain.proceed(

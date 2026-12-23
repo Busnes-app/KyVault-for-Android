@@ -40,6 +40,13 @@ class TrustedDeviceViewModelTest : BaseViewModelTest() {
     private val environmentRepo: FakeEnvironmentRepository = FakeEnvironmentRepository()
 
     @Test
+    fun `the label should be the server of the signed-in account`() {
+        environmentRepo.storedAccountEnvironment = Environment.Prod.Eu
+
+        assertEquals("bitwarden.eu", createViewModel().stateFlow.value.environmentLabel)
+    }
+
+    @Test
     fun `on init should logout when Uninitialized`() {
         mutableAuthStateFlow.value = AuthState.Uninitialized
         createViewModel()

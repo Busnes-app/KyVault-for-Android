@@ -5,6 +5,10 @@ import com.bitwarden.core.ClientSettings
 import com.bitwarden.core.DeviceType
 import com.bitwarden.core.StateBridgeForeignImpl
 import com.bitwarden.data.datasource.disk.ConfigDiskSource
+import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.baseApiUrlOrNull
+import com.bitwarden.data.repository.util.baseIdentityUrlOrNull
+import com.bitwarden.network.exception.MissingBaseUrlException
 import com.bitwarden.network.model.BitwardenServiceClientConfig
 import com.bitwarden.sdk.Repositories
 import com.bitwarden.sdk.ServerCommunicationConfigRepository
@@ -58,16 +62,36 @@ class SdkRepositoryFactoryImpl(
             authDiskSource = authDiskSource,
         )
 
-    override fun getClientSettings(): ClientSettings =
-        ClientSettings(
-            identityUrl = serviceClientConfig.baseUrlsProvider.getBaseIdentityUrl(),
-            apiUrl = serviceClientConfig.baseUrlsProvider.getBaseApiUrl(),
+    override fun getClientSettings(
+        userId: String?,
+        environment: Environment?,
+    ): ClientSettings {
+        val hasStoredAccount = userId != null &&
+            authDiskSource.userState?.accounts?.containsKey(userId) == true
+        val identityUrl = if (environment != null) {
+            environment.baseIdentityUrlOrNull ?: throw MissingBaseUrlException()
+        } else if (hasStoredAccount) {
+            serviceClientConfig.baseUrlsProvider.getBaseIdentityUrl(userId = userId)
+        } else {
+            serviceClientConfig.baseUrlsProvider.getBaseIdentityUrl()
+        }
+        val apiUrl = if (environment != null) {
+            environment.baseApiUrlOrNull ?: throw MissingBaseUrlException()
+        } else if (hasStoredAccount) {
+            serviceClientConfig.baseUrlsProvider.getBaseApiUrl(userId = userId)
+        } else {
+            serviceClientConfig.baseUrlsProvider.getBaseApiUrl()
+        }
+        return ClientSettings(
+            identityUrl = identityUrl.orEmpty(),
+            apiUrl = apiUrl.orEmpty(),
             userAgent = serviceClientConfig.clientData.userAgent,
             deviceType = DeviceType.ANDROID,
             deviceIdentifier = serviceClientConfig.appIdProvider.uniqueAppId,
             bitwardenClientVersion = serviceClientConfig.clientData.clientVersion,
             bitwardenPackageType = null,
         )
+    }
 
     override fun getServerCommunicationConfigRepository(): ServerCommunicationConfigRepository =
         ServerCommunicationConfigRepositoryImpl(

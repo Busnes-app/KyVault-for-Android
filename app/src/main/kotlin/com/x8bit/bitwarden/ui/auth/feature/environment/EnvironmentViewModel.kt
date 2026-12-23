@@ -9,6 +9,7 @@ import com.bitwarden.core.data.manager.BuildInfoManager
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.manager.file.FileManager
 import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.isCompleteSelfHostedConfiguration
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.base.util.isValidUri
 import com.bitwarden.ui.platform.base.util.orNullIfBlank
@@ -164,6 +165,22 @@ class EnvironmentViewModel @Inject constructor(
             updatedApiServerUrl == null &&
             updatedIdentityServerUrl == null &&
             updatedIconsServerUrl == null
+        val customEnvironmentData = EnvironmentUrlDataJson(
+            base = updatedServerUrl,
+            api = updatedApiServerUrl,
+            identity = updatedIdentityServerUrl,
+            icon = updatedIconsServerUrl,
+            webVault = updatedWebVaultServerUrl,
+            keyUri = state.keyUri,
+        )
+        if (!(KyBrandConfig.isKrotriBrand && allUrlsBlank) &&
+            !customEnvironmentData.isCompleteSelfHostedConfiguration
+        ) {
+            showErrorDialog(
+                message = BitwardenString.environment_page_incomplete_urls_error.asText(),
+            )
+            return
+        }
         environmentRepository.environment = if (KyBrandConfig.isKrotriBrand && allUrlsBlank) {
             Environment.SelfHosted(
                 environmentUrlData = KyBrandConfig.defaultEnvironment().environmentUrlData.copy(
@@ -172,14 +189,7 @@ class EnvironmentViewModel @Inject constructor(
             )
         } else {
             Environment.SelfHosted(
-                environmentUrlData = EnvironmentUrlDataJson(
-                    base = updatedServerUrl,
-                    api = updatedApiServerUrl,
-                    identity = updatedIdentityServerUrl,
-                    icon = updatedIconsServerUrl,
-                    webVault = updatedWebVaultServerUrl,
-                    keyUri = state.keyUri,
-                ),
+                environmentUrlData = customEnvironmentData,
             )
         }
 

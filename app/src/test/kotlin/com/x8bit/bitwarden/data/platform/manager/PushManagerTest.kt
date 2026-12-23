@@ -54,7 +54,7 @@ class PushManagerTest {
     private val pushDiskSource: PushDiskSource = PushDiskSourceImpl(FakeSharedPreferences())
 
     private val pushService: PushService = mockk {
-        coEvery { putDeviceToken(any()) } returns Unit.asSuccess()
+        coEvery { putDeviceToken(any(), any()) } returns Unit.asSuccess()
     }
 
     private val mockFeatureFlagManager = mockk<FeatureFlagManager>(relaxed = true) {
@@ -852,7 +852,7 @@ class PushManagerTest {
                     )
                     pushManager.registerPushTokenIfNecessary(newToken)
 
-                    coVerify(exactly = 0) { pushService.putDeviceToken(any()) }
+                    coVerify(exactly = 0) { pushService.putDeviceToken(any(), any()) }
                     assertEquals(newToken, pushDiskSource.registeredPushToken)
                     // Assert the last registration value has not changed
                     assertEquals(
@@ -875,7 +875,7 @@ class PushManagerTest {
                     )
                     pushManager.registerStoredPushTokenIfNecessary()
 
-                    coVerify(exactly = 0) { pushService.putDeviceToken(any()) }
+                    coVerify(exactly = 0) { pushService.putDeviceToken(any(), any()) }
                     assertEquals(newToken, pushDiskSource.registeredPushToken)
                     // Assert the last registration value has not changed
                     assertEquals(
@@ -895,7 +895,7 @@ class PushManagerTest {
                     pushManager.registerPushTokenIfNecessary(newToken)
 
                     coVerify(exactly = 1) {
-                        pushService.putDeviceToken(PushTokenRequest(newToken))
+                        pushService.putDeviceToken(userId, PushTokenRequest(newToken))
                     }
                     assertEquals(
                         clock.instant().epochSecond,
@@ -917,7 +917,7 @@ class PushManagerTest {
                     pushManager.registerStoredPushTokenIfNecessary()
 
                     coVerify(exactly = 1) {
-                        pushService.putDeviceToken(PushTokenRequest(newToken))
+                        pushService.putDeviceToken(userId, PushTokenRequest(newToken))
                     }
                     assertEquals(
                         clock.instant().epochSecond,
@@ -937,7 +937,7 @@ class PushManagerTest {
                     @BeforeEach
                     fun setUp() {
                         coEvery {
-                            pushService.putDeviceToken(any())
+                            pushService.putDeviceToken(any(), any())
                         } returns Unit.asSuccess()
                     }
 
@@ -947,7 +947,7 @@ class PushManagerTest {
                         pushManager.registerPushTokenIfNecessary(newToken)
 
                         coVerify(exactly = 1) {
-                            pushService.putDeviceToken(PushTokenRequest(newToken))
+                            pushService.putDeviceToken(userId, PushTokenRequest(newToken))
                         }
                         assertEquals(
                             clock.instant().epochSecond,
@@ -964,7 +964,7 @@ class PushManagerTest {
                         pushManager.registerStoredPushTokenIfNecessary()
 
                         coVerify(exactly = 1) {
-                            pushService.putDeviceToken(PushTokenRequest(newToken))
+                            pushService.putDeviceToken(userId, PushTokenRequest(newToken))
                         }
                         assertEquals(
                             clock.instant().epochSecond,
@@ -980,7 +980,7 @@ class PushManagerTest {
                     @BeforeEach
                     fun setUp() {
                         coEvery {
-                            pushService.putDeviceToken(any())
+                            pushService.putDeviceToken(any(), any())
                         } returns Throwable().asFailure()
                     }
 
@@ -989,7 +989,7 @@ class PushManagerTest {
                         pushManager.registerPushTokenIfNecessary(newToken)
 
                         coVerify(exactly = 1) {
-                            pushService.putDeviceToken(PushTokenRequest(newToken))
+                            pushService.putDeviceToken(userId, PushTokenRequest(newToken))
                         }
                         assertNull(pushDiskSource.getLastPushTokenRegistrationDate(userId))
                         assertEquals(newToken, pushDiskSource.registeredPushToken)
@@ -1002,7 +1002,7 @@ class PushManagerTest {
                         pushManager.registerStoredPushTokenIfNecessary()
 
                         coVerify(exactly = 1) {
-                            pushService.putDeviceToken(PushTokenRequest(newToken))
+                            pushService.putDeviceToken(userId, PushTokenRequest(newToken))
                         }
                         assertNull(pushDiskSource.getLastPushTokenRegistrationDate(userId))
                         assertEquals(newToken, pushDiskSource.registeredPushToken)

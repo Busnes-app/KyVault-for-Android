@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.ui.platform.base.util.EventsEffect
 import com.bitwarden.ui.platform.base.util.standardHorizontalMargin
 import com.bitwarden.ui.platform.components.account.BitwardenAccountSwitcher
@@ -59,9 +60,9 @@ import kotlinx.collections.immutable.persistentListOf
 @Suppress("LongMethod")
 fun LoginScreen(
     onNavigateBack: () -> Unit,
-    onNavigateToMasterPasswordHint: (String) -> Unit,
-    onNavigateToEnterpriseSignOn: (String) -> Unit,
-    onNavigateToLoginWithDevice: (emailAddress: String) -> Unit,
+    onNavigateToMasterPasswordHint: (String, EnvironmentUrlDataJson) -> Unit,
+    onNavigateToEnterpriseSignOn: (String, EnvironmentUrlDataJson) -> Unit,
+    onNavigateToLoginWithDevice: (String, EnvironmentUrlDataJson) -> Unit,
     onNavigateToTwoFactorLogin: (String, String?, Boolean) -> Unit,
     viewModel: LoginViewModel,
     keyboardController: SoftwareKeyboardController? = LocalSoftwareKeyboardController.current,
@@ -71,15 +72,15 @@ fun LoginScreen(
         when (event) {
             LoginEvent.NavigateBack -> onNavigateBack()
             is LoginEvent.NavigateToMasterPasswordHint -> {
-                onNavigateToMasterPasswordHint(event.emailAddress)
+                onNavigateToMasterPasswordHint(event.emailAddress, event.environmentUrlData)
             }
 
             is LoginEvent.NavigateToEnterpriseSignOn -> {
-                onNavigateToEnterpriseSignOn(event.emailAddress)
+                onNavigateToEnterpriseSignOn(event.emailAddress, event.environmentUrlData)
             }
 
             is LoginEvent.NavigateToLoginWithDevice -> {
-                onNavigateToLoginWithDevice(event.emailAddress)
+                onNavigateToLoginWithDevice(event.emailAddress, event.environmentUrlData)
             }
 
             is LoginEvent.NavigateToTwoFactorLogin -> {

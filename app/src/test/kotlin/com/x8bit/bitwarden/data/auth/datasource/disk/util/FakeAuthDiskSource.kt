@@ -46,7 +46,7 @@ class FakeAuthDiskSource : AuthDiskSource {
     private val storedShouldTrustDevice = mutableMapOf<String, Boolean?>()
     private val storedInvalidUnlockAttempts = mutableMapOf<String, Int?>()
     private val storedLocalUserDataKeys = mutableMapOf<String, String?>()
-    private val storedTwoFactorTokens = mutableMapOf<String, String?>()
+    private val storedTwoFactorTokens = mutableMapOf<Pair<String, String>, String?>()
     private val storedUserAutoUnlockKeys = mutableMapOf<String, String?>()
     private val storedPinProtectedUserKeys = mutableMapOf<String, Pair<String?, Boolean>>()
     private val storedEncryptedPins = mutableMapOf<String, String?>()
@@ -235,10 +235,15 @@ class FakeAuthDiskSource : AuthDiskSource {
         storedV2EncryptedMigrationsGracePeriodStarts[userId] = gracePeriodStart
     }
 
-    override fun getTwoFactorToken(email: String): String? = storedTwoFactorTokens[email]
+    override fun getTwoFactorToken(email: String, identityUrl: String): String? =
+        storedTwoFactorTokens[email to identityUrl]
 
-    override fun storeTwoFactorToken(email: String, twoFactorToken: String?) {
-        storedTwoFactorTokens[email] = twoFactorToken
+    override fun storeTwoFactorToken(
+        email: String,
+        identityUrl: String,
+        twoFactorToken: String?,
+    ) {
+        storedTwoFactorTokens[email to identityUrl] = twoFactorToken
     }
 
     override fun getUserAutoUnlockKey(userId: String): String? =
@@ -551,8 +556,8 @@ class FakeAuthDiskSource : AuthDiskSource {
     /**
      * Assert that the [twoFactorToken] was stored successfully using the [email].
      */
-    fun assertTwoFactorToken(email: String, twoFactorToken: String?) {
-        assertEquals(twoFactorToken, storedTwoFactorTokens[email])
+    fun assertTwoFactorToken(email: String, identityUrl: String, twoFactorToken: String?) {
+        assertEquals(twoFactorToken, storedTwoFactorTokens[email to identityUrl])
     }
 
     /**

@@ -3,6 +3,8 @@ package com.x8bit.bitwarden.ui.auth.feature.loginwithdevice
 import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.components.snackbar.model.BitwardenSnackbarData
 import com.bitwarden.ui.platform.manager.snackbar.SnackbarRelayManager
@@ -12,6 +14,8 @@ import com.bitwarden.ui.util.asText
 import com.x8bit.bitwarden.data.auth.manager.model.CreateAuthRequestResult
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.LoginResult
+import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
+import com.x8bit.bitwarden.ky.signin.getOrSaveSignInEnvironment
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import com.x8bit.bitwarden.ui.auth.feature.loginwithdevice.model.LoginWithDeviceType
 import com.x8bit.bitwarden.ui.auth.feature.loginwithdevice.util.toAuthRequestType
@@ -38,6 +42,7 @@ private const val KEY_STATE = "state"
 class LoginWithDeviceViewModel @AssistedInject constructor(
     @Assisted route: AuthGraph.LoginWithDeviceRoute,
     private val authRepository: AuthRepository,
+    environmentRepository: EnvironmentRepository,
     private val snackbarRelayManager: SnackbarRelayManager<SnackbarRelay>,
     savedStateHandle: SavedStateHandle,
 ) : BaseViewModel<LoginWithDeviceState, LoginWithDeviceEvent, LoginWithDeviceAction>(
@@ -59,6 +64,13 @@ class LoginWithDeviceViewModel @AssistedInject constructor(
          * Creates a [LoginWithDeviceViewModel] for the given [route].
          */
         fun create(route: AuthGraph.LoginWithDeviceRoute): LoginWithDeviceViewModel
+    }
+
+    /**
+     * The server this sign-in started on, used for every request until the account is stored.
+     */
+    private val environment: Environment = savedStateHandle.getOrSaveSignInEnvironment {
+        route.environmentUrlData?.toEnvironmentUrls() ?: environmentRepository.environment
     }
 
     private var authJob: Job = Job().apply { complete() }
@@ -272,6 +284,7 @@ class LoginWithDeviceViewModel @AssistedInject constructor(
                         asymmetricalKey = loginData.asymmetricalKey,
                         requestPrivateKey = loginData.privateKey,
                         masterPasswordHash = loginData.masterPasswordHash,
+                        environment = environment,
                     )
                 }
 
@@ -294,6 +307,7 @@ class LoginWithDeviceViewModel @AssistedInject constructor(
             .createAuthRequestWithUpdates(
                 email = state.emailAddress,
                 authRequestType = state.loginWithDeviceType.toAuthRequestType(),
+                environment = environment,
             )
             .map { LoginWithDeviceAction.Internal.NewAuthRequestResultReceive(it) }
             .onEach(::sendAction)

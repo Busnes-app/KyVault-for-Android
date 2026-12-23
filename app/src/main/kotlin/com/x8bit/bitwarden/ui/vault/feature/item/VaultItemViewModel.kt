@@ -116,7 +116,7 @@ class VaultItemViewModel @AssistedInject constructor(
         cipherType = route.cipherType,
         viewState = VaultItemState.ViewState.Loading,
         dialog = null,
-        baseIconUrl = environmentRepository.environment.baseIconUrl,
+        baseIconUrl = environmentRepository.activeAccountEnvironment.baseIconUrl,
         isIconLoadingDisabled = settingsRepository.isIconLoadingDisabled,
         hasPremium = authRepository.userStateFlow.value?.activeAccount?.isPremium == true,
     ),
@@ -841,7 +841,7 @@ class VaultItemViewModel @AssistedInject constructor(
         if (premiumStateManager.isInAppUpgradeAvailable()) {
             sendEvent(VaultItemEvent.NavigateToPlanModal)
         } else {
-            val baseUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
+            val baseUrl = environmentRepository.activeAccountEnvironment.baseWebVaultUrlOrDefault
             val uri = "$baseUrl/#/settings/subscription/premium?callToAction=upgradeToPremium"
             sendEvent(VaultItemEvent.NavigateToUri(uri = uri))
         }
@@ -1572,7 +1572,7 @@ class VaultItemViewModel @AssistedInject constructor(
             canRestore = this.data?.canRestore == true,
             canAssignToCollections = this.data?.canAssociateToCollections == true,
             canEdit = this.data?.canEdit == true,
-            baseIconUrl = environmentRepository.environment.baseIconUrl,
+            baseIconUrl = environmentRepository.activeAccountEnvironment.baseIconUrl,
             isIconLoadingDisabled = settingsRepository.isIconLoadingDisabled,
             relatedLocations = this.data?.relatedLocations.orEmpty().toImmutableList(),
             hasOrganizations = this.data?.hasOrganizations == true,

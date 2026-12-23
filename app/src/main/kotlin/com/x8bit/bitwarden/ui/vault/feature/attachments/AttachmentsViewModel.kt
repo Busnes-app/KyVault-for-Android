@@ -195,7 +195,7 @@ class AttachmentsViewModel @AssistedInject constructor(
         if (premiumStateManager.isInAppUpgradeAvailable()) {
             sendEvent(AttachmentsEvent.NavigateToPlanModal)
         } else {
-            val baseUrl = environmentRepo.environment.baseWebVaultUrlOrDefault
+            val baseUrl = environmentRepo.activeAccountEnvironment.baseWebVaultUrlOrDefault
             sendEvent(
                 AttachmentsEvent.NavigateToUri(
                     uri = "$baseUrl/#/settings/subscription/premium?callToAction=upgradeToPremium",

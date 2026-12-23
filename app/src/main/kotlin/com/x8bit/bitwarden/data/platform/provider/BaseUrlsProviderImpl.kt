@@ -1,9 +1,9 @@
 package com.x8bit.bitwarden.data.platform.provider
 
 import com.bitwarden.data.repository.model.Environment
-import com.bitwarden.data.repository.util.baseApiUrl
-import com.bitwarden.data.repository.util.baseEventsUrl
-import com.bitwarden.data.repository.util.baseIdentityUrl
+import com.bitwarden.data.repository.util.baseApiUrlOrNull
+import com.bitwarden.data.repository.util.baseEventsUrlOrNull
+import com.bitwarden.data.repository.util.baseIdentityUrlOrNull
 import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.bitwarden.network.interceptor.BaseUrlsProvider
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
@@ -18,7 +18,7 @@ class BaseUrlsProviderImpl(
     private val authDiskSource: AuthDiskSource? = null,
 ) : BaseUrlsProvider {
 
-    private fun currentEnvironment(): Environment {
+    private fun currentPreAuthEnvironment(): Environment {
         val preAuthUrlData = environmentDiskSource.preAuthEnvironmentUrlData
         return when {
             preAuthUrlData != null -> preAuthUrlData.toEnvironmentUrls()
@@ -28,11 +28,25 @@ class BaseUrlsProviderImpl(
         }
     }
 
-    override fun getBaseApiUrl(): String = currentEnvironment().baseApiUrl
+    private fun accountEnvironmentOrNull(userId: String): Environment? {
+        val account = authDiskSource?.userState?.accounts?.get(userId) ?: return null
+        return account.settings.environmentUrlData?.toEnvironmentUrls() ?: Environment.Prod.Us
+    }
 
-    override fun getBaseIdentityUrl(): String = currentEnvironment().baseIdentityUrl
+    override fun getBaseApiUrl(): String? = currentPreAuthEnvironment().baseApiUrlOrNull
 
-    override fun getBaseEventsUrl(): String = currentEnvironment().baseEventsUrl
+    override fun getBaseApiUrl(userId: String): String? =
+        accountEnvironmentOrNull(userId)?.baseApiUrlOrNull
+
+    override fun getBaseIdentityUrl(): String? = currentPreAuthEnvironment().baseIdentityUrlOrNull
+
+    override fun getBaseIdentityUrl(userId: String): String? =
+        accountEnvironmentOrNull(userId)?.baseIdentityUrlOrNull
+
+    override fun getBaseEventsUrl(): String? = currentPreAuthEnvironment().baseEventsUrlOrNull
+
+    override fun getBaseEventsUrl(userId: String): String? =
+        accountEnvironmentOrNull(userId)?.baseEventsUrlOrNull
 
     override fun getBaseFillAssistUrl(): String? = environmentDiskSource.fillAssistRulesUrl
 }

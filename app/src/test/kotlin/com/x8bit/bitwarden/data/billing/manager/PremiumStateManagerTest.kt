@@ -364,6 +364,16 @@ class PremiumStateManagerTest {
     }
 
     @Test
+    fun `isSelfHosted should follow the open account and not the server selected for another`() {
+        fakeEnvironmentRepository.storedAccountEnvironment = Environment.Prod.Us
+        fakeEnvironmentRepository.environment = Environment.SelfHosted(
+            environmentUrlData = EnvironmentUrlDataJson(base = "https://vault.example.com"),
+        )
+
+        assertFalse(createManager().isSelfHosted)
+    }
+
+    @Test
     fun `isSelfHosted should return true on self-hosted environment when flag is disabled`() {
         fakeEnvironmentRepository.environment = Environment.SelfHosted(
             environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,

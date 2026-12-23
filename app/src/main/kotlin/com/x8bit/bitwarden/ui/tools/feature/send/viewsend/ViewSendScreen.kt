@@ -284,6 +284,7 @@ private fun ViewStateContent(
             BitwardenFilledButton(
                 label = stringResource(id = BitwardenString.copy),
                 onClick = onCopyClick,
+                isEnabled = state.shareLink != null,
                 icon = rememberVectorPainter(id = BitwardenDrawable.ic_copy_small),
                 cardStyle = CardStyle.Middle(hasDivider = false),
                 cardInsets = PaddingValues(top = 16.dp, bottom = 6.dp, start = 16.dp, end = 16.dp),
@@ -295,6 +296,7 @@ private fun ViewStateContent(
             BitwardenOutlinedButton(
                 label = stringResource(id = BitwardenString.share),
                 onClick = onShareClick,
+                isEnabled = state.shareLink != null,
                 icon = rememberVectorPainter(id = BitwardenDrawable.ic_share_small),
                 isExternalLink = true,
                 cardStyle = CardStyle.Bottom,
@@ -411,7 +413,7 @@ private fun DeleteButton(
  */
 @Composable
 private fun ShareLinkSection(
-    shareLink: String,
+    shareLink: String?,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -432,11 +434,11 @@ private fun ShareLinkSection(
         )
         Spacer(modifier = Modifier.height(height = 4.dp))
         Text(
-            text = shareLink,
+            text = shareLink ?: stringResource(id = BitwardenString.send_link_unavailable),
             style = BitwardenTheme.typography.bodyMedium,
             color = BitwardenTheme.colorScheme.text.secondary,
             overflow = TextOverflow.Ellipsis,
-            maxLines = 1,
+            maxLines = if (shareLink == null) Int.MAX_VALUE else 1,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(tag = "ViewSendShareLinkText"),

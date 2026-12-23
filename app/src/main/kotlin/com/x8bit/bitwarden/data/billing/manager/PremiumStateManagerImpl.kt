@@ -180,15 +180,18 @@ class PremiumStateManagerImpl(
 
     override val isSelfHostedFlow: StateFlow<Boolean> =
         combine(
+            authDiskSource.userStateFlow,
             environmentRepository.environmentStateFlow,
             featureFlagManager.getFeatureFlagFlow(FlagKey.DebugDisableSelfHostPremiumCheck),
-        ) { environment, isDebugBypassEnabled ->
-            environment is Environment.SelfHosted && !isDebugBypassEnabled
+        ) { _, _, isDebugBypassEnabled ->
+            environmentRepository.activeAccountEnvironment is Environment.SelfHosted &&
+                !isDebugBypassEnabled
         }
             .stateIn(
                 scope = unconfinedScope,
                 started = SharingStarted.Eagerly,
-                initialValue = environmentRepository.environment is Environment.SelfHosted &&
+                initialValue = environmentRepository.activeAccountEnvironment is
+                    Environment.SelfHosted &&
                     !featureFlagManager.getFeatureFlag(FlagKey.DebugDisableSelfHostPremiumCheck),
             )
 

@@ -200,7 +200,8 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
         coEvery { getCipher(any()) } returns GetCipherResult.Success(createMockCipherView(1))
     }
     private val environmentRepository: EnvironmentRepository = mockk {
-        every { environment } returns Environment.Prod.Us
+        every { environment } returns Environment.Prod.Eu
+        every { activeAccountEnvironment } returns Environment.Prod.Us
         every { environmentStateFlow } returns mockk()
     }
 
@@ -6820,7 +6821,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
             viewState = viewState,
             vaultFilterType = vaultRepository.vaultFilterType,
             baseWebSendUrl = Environment.Prod.Us.baseWebSendUrl,
-            baseIconUrl = environmentRepository.environment.baseIconUrl,
+            baseIconUrl = environmentRepository.activeAccountEnvironment.baseIconUrl,
             isIconLoadingDisabled = settingsRepository.isIconLoadingDisabled,
             isPullToRefreshSettingEnabled = false,
             dialogState = dialogState,

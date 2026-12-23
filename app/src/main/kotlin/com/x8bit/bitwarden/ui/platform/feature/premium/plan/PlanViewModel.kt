@@ -336,7 +336,8 @@ class PlanViewModel @AssistedInject constructor(
     // region Premium user handlers
 
     private fun handleManagePlanClick() {
-        val webVaultBaseUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
+        val webVaultBaseUrl =
+            environmentRepository.activeAccountEnvironment.baseWebVaultUrlOrDefault
         sendEvent(PlanEvent.LaunchUri(url = "$webVaultBaseUrl/#/settings/subscription/premium"))
     }
 

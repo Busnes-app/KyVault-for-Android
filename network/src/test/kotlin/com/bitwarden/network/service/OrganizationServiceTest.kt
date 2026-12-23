@@ -97,7 +97,10 @@ class OrganizationServiceTest : BaseServiceTest() {
                     .setBody(ORGANIZATION_VERIFIED_DOMAIN_SSO_DETAILS_JSON),
             )
             val result =
-                organizationService.getVerifiedOrganizationDomainSsoDetails("example@bitwarden.com")
+                organizationService.getVerifiedOrganizationDomainSsoDetails(
+                    "example@bitwarden.com",
+                    baseApiUrl = null,
+                )
             assertEquals(ORGANIZATION_VERIFIED_DOMAIN_SSO_DETAILS_RESPONSE.asSuccess(), result)
         }
 
@@ -107,7 +110,10 @@ class OrganizationServiceTest : BaseServiceTest() {
         runTest {
             server.enqueue(MockResponse().setResponseCode(400))
             val result =
-                organizationService.getVerifiedOrganizationDomainSsoDetails("example@bitwarden.com")
+                organizationService.getVerifiedOrganizationDomainSsoDetails(
+                    "example@bitwarden.com",
+                    baseApiUrl = null,
+                )
             assertTrue(result.isFailure)
         }
 

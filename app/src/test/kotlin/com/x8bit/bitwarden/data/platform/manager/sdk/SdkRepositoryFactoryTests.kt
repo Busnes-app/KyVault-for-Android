@@ -3,12 +3,18 @@ package com.x8bit.bitwarden.data.platform.manager.sdk
 import com.bitwarden.core.ClientSettings
 import com.bitwarden.core.DeviceType
 import com.bitwarden.data.datasource.disk.ConfigDiskSource
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.network.exception.MissingBaseUrlException
 import com.bitwarden.network.interceptor.BaseUrlsProvider
 import com.bitwarden.network.model.BitwardenServiceClientConfig
 import com.bitwarden.network.provider.AppIdProvider
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.platform.datasource.disk.CookieDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
+import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -16,13 +22,16 @@ import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import org.junit.jupiter.api.assertThrows
 
 class SdkRepositoryFactoryTests {
 
     private val vaultDiskSource: VaultDiskSource = mockk()
     private val cookieDiskSource: CookieDiskSource = mockk()
     private val configDiskSource: ConfigDiskSource = mockk()
-    private val authDiskSource: AuthDiskSource = mockk()
+    private val authDiskSource: AuthDiskSource = mockk {
+        every { userState } returns null
+    }
     private val serviceClientConfig: BitwardenServiceClientConfig = BitwardenServiceClientConfig(
         clientData = BitwardenServiceClientConfig.ClientData(
             userAgent = USER_AGENT,
@@ -34,8 +43,12 @@ class SdkRepositoryFactoryTests {
         },
         baseUrlsProvider = object : BaseUrlsProvider {
             override fun getBaseApiUrl(): String = BASE_API_URL
+            override fun getBaseApiUrl(userId: String): String = "https://$userId.example/api"
             override fun getBaseIdentityUrl(): String = BASE_IDENTITY_URL
+            override fun getBaseIdentityUrl(userId: String): String =
+                "https://$userId.example/identity"
             override fun getBaseEventsUrl(): String = BASE_EVENTS_URL
+            override fun getBaseEventsUrl(userId: String): String = "https://$userId.example/events"
             override fun getBaseFillAssistUrl(): String? = null
         },
         authTokenProvider = mockk(),
@@ -124,8 +137,66 @@ class SdkRepositoryFactoryTests {
                 bitwardenClientVersion = CLIENT_VERSION,
                 bitwardenPackageType = null,
             ),
-            sdkRepoFactory.getClientSettings(),
+            sdkRepoFactory.getClientSettings(userId = null, environment = null),
         )
+    }
+
+    @Test
+    fun `getClientSettings with stored userId uses that account server URLs`() {
+        every { authDiskSource.userState } returns UserStateJson(
+            activeUserId = "user-a",
+            accounts = mapOf(
+                "user-a" to AccountJson(
+                    profile = mockk(),
+                    tokens = mockk(),
+                    settings = AccountJson.Settings(
+                        environmentUrlData = EnvironmentUrlDataJson(base = "https://user-a.example"),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(
+            ClientSettings(
+                identityUrl = "https://user-a.example/identity",
+                apiUrl = "https://user-a.example/api",
+                userAgent = USER_AGENT,
+                deviceType = DeviceType.ANDROID,
+                deviceIdentifier = UNIQUE_APP_ID,
+                bitwardenClientVersion = CLIENT_VERSION,
+                bitwardenPackageType = null,
+            ),
+            sdkRepoFactory.getClientSettings(userId = "user-a", environment = null),
+        )
+    }
+
+    @Test
+    fun `getClientSettings with an environment uses it instead of the selected server`() {
+        val clientSettings = sdkRepoFactory.getClientSettings(
+            userId = null,
+            environment = Environment.SelfHosted(
+                environmentUrlData = EnvironmentUrlDataJson(base = "https://started.example"),
+            ),
+        )
+
+        assertEquals("https://started.example/identity", clientSettings.identityUrl)
+        assertEquals("https://started.example/api", clientSettings.apiUrl)
+    }
+
+    @Test
+    fun `getClientSettings with an environment without API or identity URL throws`() {
+        listOf(
+            EnvironmentUrlDataJson(base = ""),
+            EnvironmentUrlDataJson(base = "", api = "https://api.started.example"),
+            EnvironmentUrlDataJson(base = "", identity = "https://identity.started.example"),
+        )
+            .forEach {
+                assertThrows<MissingBaseUrlException> {
+                    sdkRepoFactory.getClientSettings(
+                        userId = null,
+                        environment = Environment.SelfHosted(environmentUrlData = it),
+                    )
+                }
+            }
     }
 
     @Test

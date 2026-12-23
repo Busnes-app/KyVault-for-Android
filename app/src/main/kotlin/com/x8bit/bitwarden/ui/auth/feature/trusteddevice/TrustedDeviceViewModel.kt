@@ -43,7 +43,7 @@ class TrustedDeviceViewModel @Inject constructor(
             TrustedDeviceState(
                 dialogState = null,
                 emailAddress = account?.email.orEmpty(),
-                environmentLabel = environmentRepository.environment.label,
+                environmentLabel = environmentRepository.activeAccountEnvironment.label,
                 isRemembered = true,
                 showContinueButton = trustedDevice
                     ?.let { !it.hasAdminApproval && !account.hasMasterPassword }

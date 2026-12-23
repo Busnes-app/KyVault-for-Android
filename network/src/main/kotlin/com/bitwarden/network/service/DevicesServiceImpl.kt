@@ -2,6 +2,7 @@ package com.bitwarden.network.service
 
 import com.bitwarden.network.api.AuthenticatedDevicesApi
 import com.bitwarden.network.api.UnauthenticatedDevicesApi
+import com.bitwarden.network.interceptor.ExplicitBaseUrlTag
 import com.bitwarden.network.model.DevicesResponseJson
 import com.bitwarden.network.model.TrustedDeviceKeysRequestJson
 import com.bitwarden.network.model.TrustedDeviceKeysResponseJson
@@ -21,10 +22,12 @@ internal class DevicesServiceImpl(
     override suspend fun getIsKnownDevice(
         emailAddress: String,
         deviceId: String,
+        baseApiUrl: String?,
     ): Result<Boolean> = unauthenticatedDevicesApi
         .getIsKnownDevice(
             emailAddress = emailAddress.base64UrlEncode(),
             deviceId = deviceId,
+            baseUrlTag = ExplicitBaseUrlTag(baseApiUrl),
         )
         .toResult()
 

@@ -183,8 +183,8 @@ class VaultItemListingViewModel @AssistedInject constructor(
             accountSummaries = accountSummaries,
             viewState = VaultItemListingState.ViewState.Loading,
             vaultFilterType = vaultRepository.vaultFilterType,
-            baseWebSendUrl = environmentRepository.environment.baseWebSendUrl,
-            baseIconUrl = environmentRepository.environment.baseIconUrl,
+            baseWebSendUrl = environmentRepository.activeAccountEnvironment.baseWebSendUrl,
+            baseIconUrl = environmentRepository.activeAccountEnvironment.baseIconUrl,
             isIconLoadingDisabled = settingsRepository.isIconLoadingDisabled,
             isPullToRefreshSettingEnabled = settingsRepository.getPullToRefreshEnabledFlow().value,
             dialogState = providerCreateCredentialRequest
@@ -692,7 +692,7 @@ class VaultItemListingViewModel @AssistedInject constructor(
         if (premiumStateManager.isInAppUpgradeAvailable()) {
             sendEvent(VaultItemListingEvent.NavigateToPlanModal)
         } else {
-            val baseUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
+            val baseUrl = environmentRepository.activeAccountEnvironment.baseWebVaultUrlOrDefault
             val url = "$baseUrl/#/settings/subscription/premium?callToAction=upgradeToPremium"
             sendEvent(VaultItemListingEvent.NavigateToUrl(url = url))
         }

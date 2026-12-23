@@ -3,6 +3,7 @@ package com.x8bit.bitwarden.ui.tools.feature.send.viewsend
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -280,6 +281,19 @@ class ViewSendScreenTest : BitwardenComposeTest() {
         verify(exactly = 1) {
             viewModel.trySendAction(ViewSendAction.CopyClick)
         }
+    }
+
+    @Test
+    fun `a missing link should be explained and disable copy and share`() {
+        mutableStateFlow.update {
+            it.copy(viewState = DEFAULT_CONTENT_VIEW_STATE.copy(shareLink = null))
+        }
+        composeTestRule
+            .onNodeWithText(text = "no web vault address", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText(text = "Copy").performScrollTo().assertIsNotEnabled()
+        composeTestRule.onNodeWithText(text = "Share").performScrollTo().assertIsNotEnabled()
     }
 
     @Test

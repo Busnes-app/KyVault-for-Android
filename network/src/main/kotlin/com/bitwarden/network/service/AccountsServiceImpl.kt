@@ -4,6 +4,7 @@ import com.bitwarden.network.api.AuthenticatedAccountsApi
 import com.bitwarden.network.api.AuthenticatedKeyConnectorApi
 import com.bitwarden.network.api.UnauthenticatedAccountsApi
 import com.bitwarden.network.api.UnauthenticatedKeyConnectorApi
+import com.bitwarden.network.interceptor.ExplicitBaseUrlTag
 import com.bitwarden.network.model.CreateAccountKeysRequest
 import com.bitwarden.network.model.CreateAccountKeysResponseJson
 import com.bitwarden.network.model.DeleteAccountRequestJson
@@ -99,9 +100,13 @@ internal class AccountsServiceImpl(
 
     override suspend fun requestPasswordHint(
         email: String,
+        baseApiUrl: String?,
     ): Result<PasswordHintResponseJson> =
         unauthenticatedAccountsApi
-            .passwordHintRequest(PasswordHintRequestJson(email))
+            .passwordHintRequest(
+                body = PasswordHintRequestJson(email),
+                baseUrlTag = ExplicitBaseUrlTag(baseApiUrl),
+            )
             .toResult()
             .map { PasswordHintResponseJson.Success }
             .recoverCatching { throwable ->
@@ -116,9 +121,10 @@ internal class AccountsServiceImpl(
 
     override suspend fun resendVerificationCodeEmail(
         body: ResendEmailRequestJson,
+        baseApiUrl: String?,
     ): Result<VerificationCodeResponseJson> =
         unauthenticatedAccountsApi
-            .resendVerificationCodeEmail(body = body)
+            .resendVerificationCodeEmail(body = body, baseUrlTag = ExplicitBaseUrlTag(baseApiUrl))
             .toResult()
             .map { VerificationCodeResponseJson.Success }
             .recoverCatching { throwable ->
@@ -133,9 +139,10 @@ internal class AccountsServiceImpl(
 
     override suspend fun resendNewDeviceOtp(
         body: ResendNewDeviceOtpRequestJson,
+        baseApiUrl: String?,
     ): Result<VerificationOtpResponseJson> =
         unauthenticatedAccountsApi
-            .resendNewDeviceOtp(body = body)
+            .resendNewDeviceOtp(body = body, baseUrlTag = ExplicitBaseUrlTag(baseApiUrl))
             .toResult()
             .map { VerificationOtpResponseJson.Success }
             .recoverCatching { throwable ->
@@ -162,11 +169,13 @@ internal class AccountsServiceImpl(
     override suspend fun setKeyConnectorKey(
         accessToken: String,
         body: KeyConnectorKeyRequestJson,
+        baseApiUrl: String?,
     ): Result<Unit> =
         unauthenticatedAccountsApi
             .setKeyConnectorKey(
                 body = body,
                 bearerToken = "$HEADER_VALUE_BEARER_PREFIX$accessToken",
+                baseUrlTag = ExplicitBaseUrlTag(baseApiUrl),
             )
             .toResult()
 

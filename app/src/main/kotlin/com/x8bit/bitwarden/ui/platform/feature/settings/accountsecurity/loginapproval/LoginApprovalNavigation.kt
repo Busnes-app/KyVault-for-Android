@@ -23,8 +23,13 @@ fun EntryProviderScope<VaultUnlockedGraph>.loginApprovalDestination(
 }
 
 /**
- * Navigate to the Login Approval screen.
+ * Navigate to the Login Approval screen for a request of the account [userId].
  */
-fun NavigationController<VaultUnlockedGraph>.navigateToLoginApproval(fingerprint: String?) {
-    this.navigate(route = VaultUnlockedGraph.LoginApprovalRoute(fingerprint = fingerprint))
+fun NavigationController<VaultUnlockedGraph>.navigateToLoginApproval(
+    fingerprint: String,
+    userId: String,
+) {
+    this.navigate(
+        route = VaultUnlockedGraph.LoginApprovalRoute(fingerprint = fingerprint, userId = userId),
+    )
 }

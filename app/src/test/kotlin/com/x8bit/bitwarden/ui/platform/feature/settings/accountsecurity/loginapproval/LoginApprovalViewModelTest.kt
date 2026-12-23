@@ -52,9 +52,9 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
     private val mockAuthRepository = mockk<AuthRepository> {
         every { activeUserId } returns USER_ID
         coEvery {
-            getAuthRequestByFingerprintFlow(FINGERPRINT)
+            getAuthRequestByFingerprintFlow(FINGERPRINT, USER_ID)
         } returns mutableAuthRequestSharedFlow
-        coEvery { getAuthRequestByIdFlow(REQUEST_ID) } returns mutableAuthRequestSharedFlow
+        coEvery { getAuthRequestByIdFlow(REQUEST_ID, any()) } returns mutableAuthRequestSharedFlow
         every { userStateFlow } returns mutableUserStateFlow
     }
     private val snackbarRelayManager: SnackbarRelayManager<SnackbarRelay> = mockk {
@@ -68,7 +68,7 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
     fun `init should call getAuthRequestById when special circumstance is absent`() {
         createViewModel(state = null)
         coVerify {
-            mockAuthRepository.getAuthRequestByFingerprintFlow(FINGERPRINT)
+            mockAuthRepository.getAuthRequestByFingerprintFlow(FINGERPRINT, USER_ID)
         }
     }
 
@@ -85,7 +85,7 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
         )
         createViewModel(state = null)
         coVerify {
-            mockAuthRepository.getAuthRequestByIdFlow(REQUEST_ID)
+            mockAuthRepository.getAuthRequestByIdFlow(REQUEST_ID, USER_ID)
         }
     }
 
@@ -108,6 +108,7 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
         assertEquals(
             viewModel.stateFlow.value,
             LoginApprovalState(
+                userId = USER_ID_2,
                 fingerprint = "",
                 specialCircumstance = SpecialCircumstance.PasswordlessRequest(
                     passwordlessRequestData = PasswordlessRequestData(
@@ -143,6 +144,7 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
         )
         val viewModel = createViewModel(
             state = DEFAULT_STATE.copy(
+                userId = USER_ID_2,
                 specialCircumstance = specialCircumstance,
                 dialogState = LoginApprovalState.DialogState.ChangeAccount(
                     message = BitwardenString.access_attempt_from_x_do_you_want_to_switch_to_this_account
@@ -157,11 +159,12 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
             mockAuthRepository.switchAccount(userId = USER_ID_2)
         }
         coVerify(exactly = 1) {
-            mockAuthRepository.getAuthRequestByIdFlow(requestId = REQUEST_ID)
+            mockAuthRepository.getAuthRequestByIdFlow(REQUEST_ID, USER_ID_2)
         }
         assertEquals(
             viewModel.stateFlow.value,
             DEFAULT_STATE.copy(
+                userId = USER_ID_2,
                 specialCircumstance = specialCircumstance,
                 dialogState = null,
             ),
@@ -255,10 +258,35 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
     }
 
     @Test
+    fun `the request should stay with its account when another one becomes active`() = runTest {
+        val viewModel = createViewModel(state = null)
+        every { mockAuthRepository.activeUserId } returns USER_ID_2
+        mutableUserStateFlow.value = DEFAULT_USER_STATE.copy(activeUserId = USER_ID_2)
+        mutableAuthRequestSharedFlow.tryEmit(AuthRequestUpdatesResult.Update(AUTH_REQUEST))
+        val viewState = viewModel.stateFlow.value.viewState
+        assertEquals(EMAIL, (viewState as LoginApprovalState.ViewState.Content).email)
+        coEvery {
+            mockAuthRepository.updateAuthRequest(
+                userId = USER_ID,
+                requestId = REQUEST_ID,
+                masterPasswordHash = PASSWORD_HASH,
+                publicKey = PUBLIC_KEY,
+                isApproved = true,
+            )
+        } returns AuthRequestResult.Success(AUTH_REQUEST)
+
+        viewModel.eventFlow.test {
+            viewModel.trySendAction(LoginApprovalAction.ApproveRequestClick)
+            assertEquals(LoginApprovalEvent.NavigateBack, awaitItem())
+        }
+    }
+
+    @Test
     fun `on ApproveRequestClick should approve auth request`() = runTest {
         val viewModel = createViewModel()
         coEvery {
             mockAuthRepository.updateAuthRequest(
+                userId = USER_ID,
                 requestId = REQUEST_ID,
                 masterPasswordHash = PASSWORD_HASH,
                 publicKey = PUBLIC_KEY,
@@ -279,6 +307,7 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
         }
         coVerify {
             mockAuthRepository.updateAuthRequest(
+                userId = USER_ID,
                 requestId = REQUEST_ID,
                 masterPasswordHash = PASSWORD_HASH,
                 publicKey = PUBLIC_KEY,
@@ -308,6 +337,7 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
             )
             coEvery {
                 mockAuthRepository.updateAuthRequest(
+                    userId = USER_ID,
                     requestId = REQUEST_ID,
                     masterPasswordHash = PASSWORD_HASH,
                     publicKey = PUBLIC_KEY,
@@ -329,6 +359,7 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
         val viewModel = createViewModel()
         coEvery {
             mockAuthRepository.updateAuthRequest(
+                userId = USER_ID,
                 requestId = REQUEST_ID,
                 masterPasswordHash = PASSWORD_HASH,
                 publicKey = PUBLIC_KEY,
@@ -348,6 +379,7 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
         }
         coVerify {
             mockAuthRepository.updateAuthRequest(
+                userId = USER_ID,
                 requestId = REQUEST_ID,
                 masterPasswordHash = PASSWORD_HASH,
                 publicKey = PUBLIC_KEY,
@@ -377,6 +409,7 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
             )
             coEvery {
                 mockAuthRepository.updateAuthRequest(
+                    userId = USER_ID,
                     requestId = REQUEST_ID,
                     masterPasswordHash = PASSWORD_HASH,
                     publicKey = PUBLIC_KEY,
@@ -399,6 +432,7 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
         val error = Throwable("Fail!")
         coEvery {
             mockAuthRepository.updateAuthRequest(
+                userId = USER_ID,
                 requestId = REQUEST_ID,
                 masterPasswordHash = PASSWORD_HASH,
                 publicKey = PUBLIC_KEY,
@@ -425,7 +459,10 @@ class LoginApprovalViewModelTest : BaseViewModelTest() {
     private fun createViewModel(
         state: LoginApprovalState? = DEFAULT_STATE,
     ): LoginApprovalViewModel = LoginApprovalViewModel(
-        route = VaultUnlockedGraph.LoginApprovalRoute(fingerprint = FINGERPRINT),
+        route = VaultUnlockedGraph.LoginApprovalRoute(
+            fingerprint = FINGERPRINT,
+            userId = USER_ID,
+        ),
         clock = fixedClock,
         authRepository = mockAuthRepository,
         specialCircumstanceManager = mockSpecialCircumstanceManager,
@@ -444,6 +481,7 @@ private const val PASSWORD_HASH = "verySecureHash"
 private const val PUBLIC_KEY = "publicKey"
 private const val REQUEST_ID = "requestId"
 private val DEFAULT_STATE: LoginApprovalState = LoginApprovalState(
+    userId = USER_ID,
     fingerprint = FINGERPRINT,
     specialCircumstance = null,
     masterPasswordHash = PASSWORD_HASH,

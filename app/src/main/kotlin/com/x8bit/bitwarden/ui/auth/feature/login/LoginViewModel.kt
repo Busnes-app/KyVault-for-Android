@@ -5,7 +5,9 @@ package com.x8bit.bitwarden.ui.auth.feature.login
 import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import com.bitwarden.data.repository.util.baseWebVaultUrlOrDefault
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.baseWebVaultUrlOrNull
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.components.account.model.AccountSummary
 import com.bitwarden.ui.platform.resource.BitwardenString
@@ -18,6 +20,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.util.toUriOrNull
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.signin.getOrSaveSignInEnvironment
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toAccountSummaries
 import dagger.assisted.Assisted
@@ -40,7 +43,7 @@ private const val KEY_STATE = "state"
 class LoginViewModel @AssistedInject constructor(
     @Assisted route: AuthGraph.LoginRoute,
     savedStateHandle: SavedStateHandle,
-    private val environmentRepository: EnvironmentRepository,
+    environmentRepository: EnvironmentRepository,
     private val authRepository: AuthRepository,
     private val vaultRepository: VaultRepository,
 ) : BaseViewModel<LoginState, LoginEvent, LoginAction>(
@@ -49,7 +52,9 @@ class LoginViewModel @AssistedInject constructor(
         emailAddress = route.emailAddress,
         isLoginButtonEnabled = false,
         passwordInput = "",
-        environmentLabel = environmentRepository.environment.label,
+        environmentLabel = savedStateHandle
+            .getOrSaveSignInEnvironment { environmentRepository.environment }
+            .label,
         dialogState = LoginState.DialogState.Loading(BitwardenString.loading.asText()),
         accountSummaries = authRepository
             .userStateFlow
@@ -71,11 +76,21 @@ class LoginViewModel @AssistedInject constructor(
         fun create(route: AuthGraph.LoginRoute): LoginViewModel
     }
 
+    /**
+     * The server shown on this screen, used for every request made from it.
+     */
+    private val environment: Environment = savedStateHandle.getOrSaveSignInEnvironment {
+        environmentRepository.environment
+    }
+
     init {
         viewModelScope.launch {
             trySendAction(
                 LoginAction.Internal.ReceiveKnownDeviceResult(
-                    knownDeviceResult = authRepository.getIsKnownDevice(state.emailAddress),
+                    knownDeviceResult = authRepository.getIsKnownDevice(
+                        emailAddress = state.emailAddress,
+                        environment = environment,
+                    ),
                 ),
             )
         }
@@ -154,15 +169,19 @@ class LoginViewModel @AssistedInject constructor(
     private fun handleReceiveLoginResult(action: LoginAction.Internal.ReceiveLoginResult) {
         when (val loginResult = action.loginResult) {
             is LoginResult.EncryptionKeyMigrationRequired -> {
-                val vaultUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
+                val vaultUrl = environment.baseWebVaultUrlOrNull
 
                 mutableStateFlow.update {
                     it.copy(
                         dialogState = LoginState.DialogState.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString
-                                .this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
-                                .asText(vaultUrl.toUriOrNull()?.host ?: vaultUrl),
+                            message = if (vaultUrl == null) {
+                                BitwardenString.environment_page_incomplete_urls_error.asText()
+                            } else {
+                                BitwardenString
+                                    .this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
+                                    .asText(vaultUrl.toUriOrNull()?.host ?: vaultUrl)
+                            },
                         ),
                     )
                 }
@@ -246,7 +265,12 @@ class LoginViewModel @AssistedInject constructor(
     }
 
     private fun handleLoginWithDeviceButtonClicked() {
-        sendEvent(LoginEvent.NavigateToLoginWithDevice(state.emailAddress))
+        sendEvent(
+            LoginEvent.NavigateToLoginWithDevice(
+                emailAddress = state.emailAddress,
+                environmentUrlData = environment.environmentUrlData,
+            ),
+        )
     }
 
     private fun attemptLogin() {
@@ -261,6 +285,7 @@ class LoginViewModel @AssistedInject constructor(
             val result = authRepository.login(
                 email = state.emailAddress,
                 password = state.passwordInput,
+                environment = environment,
             )
             sendAction(
                 LoginAction.Internal.ReceiveLoginResult(
@@ -272,7 +297,12 @@ class LoginViewModel @AssistedInject constructor(
 
     private fun handleMasterPasswordHintClicked() {
         val email = state.emailAddress
-        sendEvent(LoginEvent.NavigateToMasterPasswordHint(email))
+        sendEvent(
+            LoginEvent.NavigateToMasterPasswordHint(
+                emailAddress = email,
+                environmentUrlData = environment.environmentUrlData,
+            ),
+        )
     }
 
     private fun handleNotYouButtonClicked() {
@@ -281,7 +311,12 @@ class LoginViewModel @AssistedInject constructor(
 
     private fun handleSingleSignOnClicked() {
         val email = state.emailAddress
-        sendEvent(LoginEvent.NavigateToEnterpriseSignOn(email))
+        sendEvent(
+            LoginEvent.NavigateToEnterpriseSignOn(
+                emailAddress = email,
+                environmentUrlData = environment.environmentUrlData,
+            ),
+        )
     }
 
     private fun handlePasswordInputChanged(action: LoginAction.PasswordInputChanged) {
@@ -346,18 +381,23 @@ sealed class LoginEvent {
      */
     data class NavigateToMasterPasswordHint(
         val emailAddress: String,
+        val environmentUrlData: EnvironmentUrlDataJson,
     ) : LoginEvent()
 
     /**
      * Navigates to the enterprise single sign on screen.
      */
-    data class NavigateToEnterpriseSignOn(val emailAddress: String) : LoginEvent()
+    data class NavigateToEnterpriseSignOn(
+        val emailAddress: String,
+        val environmentUrlData: EnvironmentUrlDataJson,
+    ) : LoginEvent()
 
     /**
      * Navigates to the login with device screen.
      */
     data class NavigateToLoginWithDevice(
         val emailAddress: String,
+        val environmentUrlData: EnvironmentUrlDataJson,
     ) : LoginEvent()
 
     /**

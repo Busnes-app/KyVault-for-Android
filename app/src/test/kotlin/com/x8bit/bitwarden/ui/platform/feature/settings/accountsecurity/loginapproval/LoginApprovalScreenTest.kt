@@ -187,6 +187,7 @@ class LoginApprovalScreenTest : BitwardenComposeTest() {
 
 private const val FINGERPRINT = "fingerprint"
 private val DEFAULT_STATE: LoginApprovalState = LoginApprovalState(
+    userId = "userId",
     specialCircumstance = null,
     fingerprint = FINGERPRINT,
     masterPasswordHash = null,

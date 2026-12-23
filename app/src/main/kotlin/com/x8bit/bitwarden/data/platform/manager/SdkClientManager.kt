@@ -1,5 +1,6 @@
 package com.x8bit.bitwarden.data.platform.manager
 
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.sdk.Client
 
 /**
@@ -21,15 +22,26 @@ interface SdkClientManager {
     suspend fun getOrCreateClient(userId: String): Client
 
     /**
+     * Makes sure that the cached [Client] of a [userId] that is signing in uses the servers of the
+     * given [environment], where the sign-in started. A cached one that already does is kept.
+     *
+     * @return Whether this call created the [Client].
+     */
+    suspend fun prepareClient(userId: String, environment: Environment): Boolean
+
+    /**
      * Helper function to retrieve a new instance of the [Client] and use it in the given [block].
      * This client is never persisted after the [block] completes.
      *
      * @param userId The used to create the [Client]. If null, the SDK is unassociated with a user.
      * @param accessToken The access token used in network requests.
+     * @param environment The server for network requests. If null, the [block] must not make
+     * network requests unless [userId] has a stored account.
      */
     suspend fun <T> singleUseClient(
         userId: String? = null,
         accessToken: String? = null,
+        environment: Environment?,
         block: suspend Client.() -> T,
     ): T
 

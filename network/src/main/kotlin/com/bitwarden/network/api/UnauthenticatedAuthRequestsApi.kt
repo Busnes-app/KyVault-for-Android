@@ -1,5 +1,6 @@
 package com.bitwarden.network.api
 
+import com.bitwarden.network.interceptor.ExplicitBaseUrlTag
 import com.bitwarden.network.model.AuthRequestRequestJson
 import com.bitwarden.network.model.AuthRequestsResponseJson
 import com.bitwarden.network.model.NetworkResult
@@ -8,6 +9,7 @@ import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Tag
 
 /**
  * Defines unauthenticated raw calls under the /auth-requests API.
@@ -20,6 +22,7 @@ internal interface UnauthenticatedAuthRequestsApi {
     @POST("/auth-requests")
     suspend fun createAuthRequest(
         @Body body: AuthRequestRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<AuthRequestsResponseJson.AuthRequest>
 
     /**
@@ -29,5 +32,6 @@ internal interface UnauthenticatedAuthRequestsApi {
     suspend fun getAuthRequestUpdate(
         @Path("requestId") requestId: String,
         @Query("code") accessCode: String,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<AuthRequestsResponseJson.AuthRequest>
 }

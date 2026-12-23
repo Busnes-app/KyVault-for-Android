@@ -46,6 +46,7 @@ import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeTokenJson
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyRecordFormat
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.clearMocks
@@ -147,6 +148,7 @@ class VaultLockManagerTest {
     }
 
     private val vaultLockManager: VaultLockManager = VaultLockManagerImpl(
+        lifecycleGate = VaultKeyringLifecycleGate(),
         context = context,
         clock = FIXED_CLOCK,
         realtimeManager = realtimeManager,
@@ -2514,6 +2516,7 @@ class VaultLockManagerTest {
             localAppStateManager.appCreationState = AppCreationState.Created(isAutoFill = false)
 
             val guardedManager = VaultLockManagerImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 context = context,
                 clock = FIXED_CLOCK,
                 realtimeManager = realtimeManager,
@@ -2772,6 +2775,7 @@ class VaultLockManagerTest {
                 storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
             }
             val guardedManager = VaultLockManagerImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 context = context,
                 clock = FIXED_CLOCK,
                 realtimeManager = realtimeManager,
@@ -2911,6 +2915,7 @@ class VaultLockManagerTest {
                 storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
             }
             val guardedManager = VaultLockManagerImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 context = context,
                 clock = FIXED_CLOCK,
                 realtimeManager = realtimeManager,
@@ -2984,6 +2989,7 @@ class VaultLockManagerTest {
             val emptyUserKeyStore = VaultUserKeyStore(tempDir, { true }, mockk(relaxed = true))
             val localVaultSdkSource: VaultSdkSource = mockk(relaxed = true)
             val guardedManager = VaultLockManagerImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 context = context,
                 clock = FIXED_CLOCK,
                 realtimeManager = realtimeManager,
@@ -3096,6 +3102,7 @@ class VaultLockManagerTest {
                 storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
             }
             val guardedManager = VaultLockManagerImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 context = context,
                 clock = FIXED_CLOCK,
                 realtimeManager = realtimeManager,
@@ -3236,6 +3243,7 @@ class VaultLockManagerTest {
                     storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
                 }
                 val guardedManager = VaultLockManagerImpl(
+                    lifecycleGate = VaultKeyringLifecycleGate(),
                     context = context,
                     clock = FIXED_CLOCK,
                     realtimeManager = realtimeManager,

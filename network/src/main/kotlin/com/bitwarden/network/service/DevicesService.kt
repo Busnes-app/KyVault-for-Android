@@ -13,11 +13,13 @@ interface DevicesService {
     suspend fun getDevices(): Result<DevicesResponseJson>
 
     /**
-     * Check whether this device is known (and thus whether Login with Device is available).
+     * Check whether this device is known (and thus whether Login with Device is available), using
+     * the API server at [baseApiUrl] where the sign-in started.
      */
     suspend fun getIsKnownDevice(
         emailAddress: String,
         deviceId: String,
+        baseApiUrl: String?,
     ): Result<Boolean>
 
     /**

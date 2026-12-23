@@ -83,6 +83,9 @@ class SendViewModel @Inject constructor(
         },
 ) {
 
+    private val accountWebSendUrl: String
+        get() = environmentRepo.activeAccountEnvironment.baseWebSendUrl
+
     init {
         settingsRepo
             .getPullToRefreshEnabledFlow()
@@ -275,7 +278,7 @@ class SendViewModel @Inject constructor(
                         viewState = dataState
                             .data
                             ?.toViewState(
-                                baseWebSendUrl = environmentRepo.environment.baseWebSendUrl,
+                                baseWebSendUrl = accountWebSendUrl,
                             )
                             ?: SendState.ViewState.Error(
                                 message = BitwardenString.generic_error_message.asText(),
@@ -293,7 +296,7 @@ class SendViewModel @Inject constructor(
                 mutableStateFlow.update {
                     it.copy(
                         viewState = data.toViewState(
-                            baseWebSendUrl = environmentRepo.environment.baseWebSendUrl,
+                            baseWebSendUrl = accountWebSendUrl,
                         ),
                         dialogState = null,
                         isRefreshing = false,
@@ -311,7 +314,7 @@ class SendViewModel @Inject constructor(
                 mutableStateFlow.update {
                     it.copy(
                         viewState = dataState.data.toViewState(
-                            baseWebSendUrl = environmentRepo.environment.baseWebSendUrl,
+                            baseWebSendUrl = accountWebSendUrl,
                         ),
                     )
                 }
@@ -412,7 +415,7 @@ class SendViewModel @Inject constructor(
 
     private fun handleCopyClick(action: SendAction.CopyClick) {
         clipboardManager.setText(
-            text = action.sendItem.shareUrl,
+            text = action.sendItem.shareUrl ?: return,
             toastDescriptorOverride = BitwardenString.send_link.asText(),
         )
     }
@@ -454,7 +457,7 @@ class SendViewModel @Inject constructor(
     }
 
     private fun handleShareClick(action: SendAction.ShareClick) {
-        sendEvent(SendEvent.ShowShareSheet(action.sendItem.shareUrl))
+        action.sendItem.shareUrl?.let { sendEvent(SendEvent.ShowShareSheet(it)) }
     }
 
     private fun handleFileTypeClick() {
@@ -580,7 +583,7 @@ data class SendState(
                 val deletionDate: String,
                 val type: Type,
                 val iconList: ImmutableList<IconData>,
-                val shareUrl: String,
+                val shareUrl: String?,
                 val hasPassword: Boolean,
                 val overflowItems: ImmutableList<ListingItemOverflowAction.SendAction>,
             ) : Parcelable {

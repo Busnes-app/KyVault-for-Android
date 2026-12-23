@@ -184,6 +184,38 @@ class KeyRotationManagerTest {
             )
         }
 
+    @Test
+    fun `rotateAuthenticatorSyncKey keeps a key replaced during rotation in the same session`() =
+        runTest {
+            val rotationEnteredSdk = CompletableDeferred<Unit>()
+            val releaseRotation = CompletableDeferred<Unit>()
+            coEvery { vaultSdkSource.getUserEncryptionKey(userId = USER_ID) } coAnswers {
+                rotationEnteredSdk.complete(Unit)
+                releaseRotation.await()
+                USER_ENCRYPTION_KEY.asSuccess()
+            }
+            fakeAuthDiskSource.storeAuthenticatorSyncUnlockKey(
+                userId = USER_ID,
+                authenticatorSyncUnlockKey = AUTHENTICATOR_SYNC_KEY,
+            )
+
+            val job = launch { keyRotationManager.rotateAuthenticatorSyncKey(userId = USER_ID) }
+            rotationEnteredSdk.await()
+
+            // The session epoch does not move, so only the stored-key comparison protects this key.
+            fakeAuthDiskSource.storeAuthenticatorSyncUnlockKey(
+                userId = USER_ID,
+                authenticatorSyncUnlockKey = REPLACED_KEY,
+            )
+            releaseRotation.complete(Unit)
+            job.join()
+
+            fakeAuthDiskSource.assertAuthenticatorSyncKey(
+                userId = USER_ID,
+                authenticatorSyncKey = REPLACED_KEY,
+            )
+        }
+
     //endregion rotateAuthenticatorSyncKey
 
     //region rotateAutoUnlockKey
@@ -328,6 +360,38 @@ class KeyRotationManagerTest {
             )
         }
 
+    @Test
+    fun `rotateAutoUnlockKey keeps a key replaced during rotation in the same session`() =
+        runTest {
+            val rotationEnteredSdk = CompletableDeferred<Unit>()
+            val releaseRotation = CompletableDeferred<Unit>()
+            coEvery { vaultSdkSource.getUserEncryptionKey(userId = USER_ID) } coAnswers {
+                rotationEnteredSdk.complete(Unit)
+                releaseRotation.await()
+                USER_ENCRYPTION_KEY.asSuccess()
+            }
+            fakeAuthDiskSource.storeUserAutoUnlockKey(
+                userId = USER_ID,
+                userAutoUnlockKey = AUTO_UNLOCK_KEY,
+            )
+
+            val job = launch { keyRotationManager.rotateAutoUnlockKey(userId = USER_ID) }
+            rotationEnteredSdk.await()
+
+            // The session epoch does not move, so only the stored-key comparison protects this key.
+            fakeAuthDiskSource.storeUserAutoUnlockKey(
+                userId = USER_ID,
+                userAutoUnlockKey = REPLACED_KEY,
+            )
+            releaseRotation.complete(Unit)
+            job.join()
+
+            fakeAuthDiskSource.assertUserAutoUnlockKey(
+                userId = USER_ID,
+                userAutoUnlockKey = REPLACED_KEY,
+            )
+        }
+
     //endregion rotateAutoUnlockKey
 
     //region rotateBiometricsKey
@@ -432,6 +496,7 @@ private const val USER_ID: String = "userId"
 private const val AUTHENTICATOR_SYNC_KEY: String = "authenticatorSyncKey"
 private const val AUTO_UNLOCK_KEY: String = "autoUnlockKey"
 private const val BIOMETRICS_KEY: String = "biometricsKey"
+private const val REPLACED_KEY: String = "replacedKey"
 private const val USER_ENCRYPTION_KEY: String = "userEncryptionKey"
 private const val STALE_KEY_ID: String = "staleKeyId"
 private const val CURRENT_KEY_ID: String = "currentKeyId"

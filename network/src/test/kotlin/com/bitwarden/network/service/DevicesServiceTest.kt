@@ -45,7 +45,7 @@ class DevicesServiceTest : BaseServiceTest() {
     fun `getIsKnownDevice when request response is Failure should return Failure`() = runTest {
         val response = MockResponse().setResponseCode(400)
         server.enqueue(response)
-        val actual = service.getIsKnownDevice("email", "id")
+        val actual = service.getIsKnownDevice("email", "id", baseApiUrl = null)
         assertTrue(actual.isFailure)
     }
 
@@ -53,7 +53,7 @@ class DevicesServiceTest : BaseServiceTest() {
     fun `getIsKnownDevice when request response is Success should return Success`() = runTest {
         val response = MockResponse().setBody("false").setResponseCode(200)
         server.enqueue(response)
-        val actual = service.getIsKnownDevice("email", "id")
+        val actual = service.getIsKnownDevice("email", "id", baseApiUrl = null)
         assertTrue(actual.isSuccess)
     }
 

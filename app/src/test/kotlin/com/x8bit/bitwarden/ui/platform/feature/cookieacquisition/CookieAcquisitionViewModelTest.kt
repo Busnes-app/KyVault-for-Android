@@ -11,7 +11,6 @@ import com.x8bit.bitwarden.data.auth.repository.util.CookieCallbackResult
 import com.x8bit.bitwarden.data.platform.manager.CookieAcquisitionRequestManager
 import com.x8bit.bitwarden.data.platform.manager.model.CookieAcquisitionRequest
 import com.x8bit.bitwarden.data.platform.manager.network.NetworkCookieManager
-import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -48,7 +47,6 @@ class CookieAcquisitionViewModelTest : BaseViewModelTest() {
         every { storeCookies(hostname = any(), cookies = any()) } just runs
     }
 
-    private val fakeEnvironmentRepository = FakeEnvironmentRepository()
 
     @Test
     fun `initial state should be correct`() {
@@ -189,11 +187,11 @@ class CookieAcquisitionViewModelTest : BaseViewModelTest() {
     }
 
     @Test
-    fun `initial state should use environment URL when no saved state`() {
+    fun `initial state should name the server that asked when no saved state`() {
         val viewModel = createViewModel(state = null)
         assertEquals(
             CookieAcquisitionState(
-                environmentUrl = "https://vault.bitwarden.com",
+                environmentUrl = DEFAULT_HOSTNAME,
                 hostname = DEFAULT_HOSTNAME,
                 dialogState = null,
             ),
@@ -211,7 +209,6 @@ class CookieAcquisitionViewModelTest : BaseViewModelTest() {
             cookieAcquisitionRequestManager = mockCookieAcquisitionRequestManager,
             networkCookieManager = mockNetworkCookieManager,
             authRepository = mockAuthRepository,
-            environmentRepository = fakeEnvironmentRepository,
         )
 }
 

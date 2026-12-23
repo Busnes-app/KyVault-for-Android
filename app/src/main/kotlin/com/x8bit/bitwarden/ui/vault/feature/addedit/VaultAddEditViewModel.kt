@@ -702,7 +702,7 @@ class VaultAddEditViewModel @AssistedInject constructor(
         if (premiumStateManager.isInAppUpgradeAvailable()) {
             sendEvent(VaultAddEditEvent.NavigateToPlanModal)
         } else {
-            val baseUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
+            val baseUrl = environmentRepository.activeAccountEnvironment.baseWebVaultUrlOrDefault
             sendEvent(
                 VaultAddEditEvent.NavigateToPremium(
                     uri = "$baseUrl/#/settings/subscription/premium?callToAction=upgradeToPremium",

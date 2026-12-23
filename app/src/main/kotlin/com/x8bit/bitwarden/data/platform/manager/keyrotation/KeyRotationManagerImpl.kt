@@ -14,7 +14,7 @@ import timber.log.Timber
 internal class KeyRotationManagerImpl(
     private val authDiskSource: AuthDiskSource,
     private val vaultSdkSource: VaultSdkSource,
-    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+    private val lifecycleGate: VaultKeyringLifecycleGate,
 ) : KeyRotationManager {
     private val mutableShouldRotateBiometricKey = bufferedMutableSharedFlow<Unit>()
     override val shouldRotateBiometricKey: Flow<Unit> = mutableShouldRotateBiometricKey

@@ -59,7 +59,7 @@ class IdentityServiceTest : BaseServiceTest() {
             """
         val response = MockResponse().setBody(json)
         server.enqueue(response)
-        assertTrue(identityService.preLogin(EMAIL).isFailure)
+        assertTrue(identityService.preLogin(email = EMAIL, baseIdentityUrl = null).isFailure)
     }
 
     @Test
@@ -73,7 +73,7 @@ class IdentityServiceTest : BaseServiceTest() {
             """
         val response = MockResponse().setBody(json)
         server.enqueue(response)
-        assertTrue(identityService.preLogin(EMAIL).isFailure)
+        assertTrue(identityService.preLogin(email = EMAIL, baseIdentityUrl = null).isFailure)
     }
 
     @Test
@@ -87,7 +87,7 @@ class IdentityServiceTest : BaseServiceTest() {
             """
         val response = MockResponse().setBody(json)
         server.enqueue(response)
-        assertTrue(identityService.preLogin(EMAIL).isFailure)
+        assertTrue(identityService.preLogin(email = EMAIL, baseIdentityUrl = null).isFailure)
     }
 
     @Test
@@ -111,7 +111,7 @@ class IdentityServiceTest : BaseServiceTest() {
         server.enqueue(response)
         assertEquals(
             expectedResponse.asSuccess(),
-            identityService.preLogin(EMAIL),
+            identityService.preLogin(email = EMAIL, baseIdentityUrl = null),
         )
     }
 
@@ -130,7 +130,7 @@ class IdentityServiceTest : BaseServiceTest() {
         server.enqueue(response)
         assertEquals(
             expectedResponse.asSuccess(),
-            identityService.preLogin(EMAIL),
+            identityService.preLogin(email = EMAIL, baseIdentityUrl = null),
         )
     }
 
@@ -138,6 +138,7 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `getToken when request response is Success should return Success`() = runTest {
         server.enqueue(MockResponse().setBody(LOGIN_SUCCESS_JSON))
         val result = identityService.getToken(
+            baseIdentityUrl = null,
             email = EMAIL,
             authModel = IdentityTokenAuthModel.MasterPassword(
                 username = EMAIL,
@@ -153,6 +154,7 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `getToken when request is error should return error`() = runTest {
         server.enqueue(MockResponse().setResponseCode(500))
         val result = identityService.getToken(
+            baseIdentityUrl = null,
             email = EMAIL,
             authModel = IdentityTokenAuthModel.MasterPassword(
                 username = EMAIL,
@@ -168,6 +170,7 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `getToken when response is TwoFactorRequired should return TwoFactorRequired`() = runTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody(TWO_FACTOR_BODY_JSON))
         val result = identityService.getToken(
+            baseIdentityUrl = null,
             email = EMAIL,
             authModel = IdentityTokenAuthModel.MasterPassword(
                 username = EMAIL,
@@ -183,6 +186,7 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `getToken when response is a 400 with an error body should return Invalid`() = runTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody(INVALID_LOGIN_JSON))
         val result = identityService.getToken(
+            baseIdentityUrl = null,
             email = EMAIL,
             authModel = IdentityTokenAuthModel.MasterPassword(
                 username = EMAIL,
@@ -199,6 +203,7 @@ class IdentityServiceTest : BaseServiceTest() {
         runTest {
             server.enqueue(MockResponse().setResponseCode(400).setBody(LEGACY_INVALID_LOGIN_JSON))
             val result = identityService.getToken(
+                baseIdentityUrl = null,
                 email = EMAIL,
                 authModel = IdentityTokenAuthModel.MasterPassword(
                     username = EMAIL,
@@ -218,7 +223,7 @@ class IdentityServiceTest : BaseServiceTest() {
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody(PREVALIDATE_SSO_SUCCESS_JSON),
             )
-            val result = identityService.prevalidateSso(organizationId)
+            val result = identityService.prevalidateSso(organizationId, baseIdentityUrl = null)
             assertEquals(PREVALIDATE_SSO_SUCCESS_BODY.asSuccess(), result)
         }
 
@@ -228,42 +233,57 @@ class IdentityServiceTest : BaseServiceTest() {
         runTest {
             val organizationId = "organizationId"
             server.enqueue(MockResponse().setResponseCode(400).setBody(PREVALIDATE_SSO_ERROR_JSON))
-            val result = identityService.prevalidateSso(organizationId)
+            val result = identityService.prevalidateSso(organizationId, baseIdentityUrl = null)
             assertEquals(PREVALIDATE_SSO_ERROR_BODY.asSuccess(), result)
         }
 
     @Test
     fun `refreshTokenSynchronously when response is success should return Success`() {
         server.enqueue(MockResponse().setResponseCode(200).setBody(REFRESH_TOKEN_SUCCESS_JSON))
-        val result = identityService.refreshTokenSynchronously(refreshToken = REFRESH_TOKEN)
+        val result = identityService.refreshTokenSynchronously(
+            userId = "user-id",
+            refreshToken = REFRESH_TOKEN,
+        )
         assertEquals(REFRESH_TOKEN_SUCCESS_BODY.asSuccess(), result)
     }
 
     @Test
     fun `refreshTokenSynchronously when response is error should return Error`() {
         server.enqueue(MockResponse().setResponseCode(400).setBody(REFRESH_TOKEN_ERROR_JSON))
-        val result = identityService.refreshTokenSynchronously(refreshToken = REFRESH_TOKEN)
+        val result = identityService.refreshTokenSynchronously(
+            userId = "user-id",
+            refreshToken = REFRESH_TOKEN,
+        )
         assertEquals(REFRESH_TOKEN_ERROR_BODY.asSuccess(), result)
     }
 
     @Test
     fun `refreshTokenSynchronously when response is an error should return an error`() {
         server.enqueue(MockResponse().setResponseCode(400))
-        val result = identityService.refreshTokenSynchronously(refreshToken = REFRESH_TOKEN)
+        val result = identityService.refreshTokenSynchronously(
+            userId = "user-id",
+            refreshToken = REFRESH_TOKEN,
+        )
         assertTrue(result.isFailure)
     }
 
     @Test
     fun `refreshTokenSynchronously when response is a 403 error should return an Forbidden`() {
         server.enqueue(MockResponse().setResponseCode(403))
-        val result = identityService.refreshTokenSynchronously(refreshToken = REFRESH_TOKEN)
+        val result = identityService.refreshTokenSynchronously(
+            userId = "user-id",
+            refreshToken = REFRESH_TOKEN,
+        )
         assertTrue(result.getOrThrow() is RefreshTokenResponseJson.Forbidden)
     }
 
     @Test
     fun `refreshTokenSynchronously when response is a 401 error should return an Unauthorized`() {
         server.enqueue(MockResponse().setResponseCode(401))
-        val result = identityService.refreshTokenSynchronously(refreshToken = REFRESH_TOKEN)
+        val result = identityService.refreshTokenSynchronously(
+            userId = "user-id",
+            refreshToken = REFRESH_TOKEN,
+        )
         assertTrue(result.getOrThrow() is RefreshTokenResponseJson.Unauthorized)
     }
 
@@ -274,7 +294,7 @@ class IdentityServiceTest : BaseServiceTest() {
         server.enqueue(response)
         assertEquals(
             expectedResponse.asSuccess(),
-            identityService.registerFinish(registerFinishRequestBody),
+            identityService.registerFinish(registerFinishRequestBody, baseIdentityUrl = null),
         )
     }
 
@@ -284,7 +304,10 @@ class IdentityServiceTest : BaseServiceTest() {
             INVALID_MODEL_STATE_EMAIL_TAKEN_ERROR_JSON,
         )
         server.enqueue(response)
-        val result = identityService.registerFinish(registerFinishRequestBody)
+        val result = identityService.registerFinish(
+            registerFinishRequestBody,
+            baseIdentityUrl = null,
+        )
         assertEquals(
             RegisterResponseJson.Invalid(
                 invalidMessage = "The model state is invalid.",
@@ -298,7 +321,10 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `registerFinish failure with Error json should return Error`() = runTest {
         val response = MockResponse().setResponseCode(429).setBody(TOO_MANY_REQUEST_ERROR_JSON)
         server.enqueue(response)
-        val result = identityService.registerFinish(registerFinishRequestBody)
+        val result = identityService.registerFinish(
+            registerFinishRequestBody,
+            baseIdentityUrl = null,
+        )
         assertEquals(
             RegisterResponseJson.Invalid(
                 invalidMessage = "Slow down! Too many requests. Try again soon.",
@@ -312,7 +338,10 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `sendVerificationEmail should return a string when response is populated success`() =
         runTest {
             server.enqueue(MockResponse().setResponseCode(200).setBody(EMAIL_TOKEN))
-            val result = identityService.sendVerificationEmail(SEND_VERIFICATION_EMAIL_REQUEST)
+            val result = identityService.sendVerificationEmail(
+                body = SEND_VERIFICATION_EMAIL_REQUEST,
+                baseIdentityUrl = null,
+            )
             assertEquals(
                 SendVerificationEmailResponseJson
                     .Success(JsonPrimitive(EMAIL_TOKEN).content)
@@ -324,14 +353,20 @@ class IdentityServiceTest : BaseServiceTest() {
     @Test
     fun `sendVerificationEmail should return null when response is empty success`() = runTest {
         server.enqueue(MockResponse().setResponseCode(204))
-        val result = identityService.sendVerificationEmail(SEND_VERIFICATION_EMAIL_REQUEST)
+        val result = identityService.sendVerificationEmail(
+                body = SEND_VERIFICATION_EMAIL_REQUEST,
+                baseIdentityUrl = null,
+            )
         assertEquals(SendVerificationEmailResponseJson.Success(null).asSuccess(), result)
     }
 
     @Test
     fun `sendVerificationEmail should return an error when response is an error`() = runTest {
         server.enqueue(MockResponse().setResponseCode(400))
-        val result = identityService.sendVerificationEmail(SEND_VERIFICATION_EMAIL_REQUEST)
+        val result = identityService.sendVerificationEmail(
+                body = SEND_VERIFICATION_EMAIL_REQUEST,
+                baseIdentityUrl = null,
+            )
         assertTrue(result.isFailure)
     }
 
@@ -343,6 +378,7 @@ class IdentityServiceTest : BaseServiceTest() {
                 token = EMAIL_TOKEN,
                 email = EMAIL,
             ),
+            baseIdentityUrl = null,
         )
         assertTrue(result.isSuccess)
     }
@@ -362,6 +398,7 @@ class IdentityServiceTest : BaseServiceTest() {
                 token = EMAIL_TOKEN,
                 email = EMAIL,
             ),
+            baseIdentityUrl = null,
         )
         assertTrue(result.isSuccess)
         assertEquals(
@@ -382,6 +419,7 @@ class IdentityServiceTest : BaseServiceTest() {
                     token = EMAIL_TOKEN,
                     email = EMAIL,
                 ),
+                baseIdentityUrl = null,
             )
             assertTrue(result.isSuccess)
             assertEquals(
@@ -398,6 +436,7 @@ class IdentityServiceTest : BaseServiceTest() {
                 email = EMAIL,
                 token = EMAIL_TOKEN,
             ),
+            baseIdentityUrl = null,
         )
         assertTrue(result.isFailure)
     }

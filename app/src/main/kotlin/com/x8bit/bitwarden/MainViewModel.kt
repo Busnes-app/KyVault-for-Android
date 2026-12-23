@@ -502,6 +502,7 @@ class MainViewModel @Inject constructor(
             val emailTokenResult = authRepository.validateEmailToken(
                 email = data.email,
                 token = data.verificationToken,
+                environment = environmentRepository.environment,
             )
             when (emailTokenResult) {
                 is EmailTokenResult.Error -> {

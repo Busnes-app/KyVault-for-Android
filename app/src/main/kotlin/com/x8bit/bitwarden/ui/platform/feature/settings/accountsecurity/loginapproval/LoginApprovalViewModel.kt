@@ -56,6 +56,10 @@ class LoginApprovalViewModel @AssistedInject constructor(
                 as? SpecialCircumstance.PasswordlessRequest
             LoginApprovalState(
                 specialCircumstance = specialCircumstance,
+                userId = specialCircumstance
+                    ?.passwordlessRequestData
+                    ?.userId
+                    ?: requireNotNull(route.userId),
                 fingerprint = specialCircumstance
                     ?.let { "" }
                     ?: requireNotNull(route.fingerprint),
@@ -106,7 +110,10 @@ class LoginApprovalViewModel @AssistedInject constructor(
                     }
                 } else {
                     authRepository
-                        .getAuthRequestByIdFlow(passwordlessRequestData.loginRequestId)
+                        .getAuthRequestByIdFlow(
+                            requestId = passwordlessRequestData.loginRequestId,
+                            userId = state.userId,
+                        )
                         .map { LoginApprovalAction.Internal.AuthRequestResultReceive(it) }
                         .onEach(::sendAction)
                         .launchIn(viewModelScope)
@@ -114,7 +121,10 @@ class LoginApprovalViewModel @AssistedInject constructor(
             }
             ?: run {
                 authRepository
-                    .getAuthRequestByFingerprintFlow(state.fingerprint)
+                    .getAuthRequestByFingerprintFlow(
+                        fingerprint = state.fingerprint,
+                        userId = state.userId,
+                    )
                     .map { LoginApprovalAction.Internal.AuthRequestResultReceive(it) }
                     .onEach(::sendAction)
                     .launchIn(viewModelScope)
@@ -149,6 +159,7 @@ class LoginApprovalViewModel @AssistedInject constructor(
             trySendAction(
                 LoginApprovalAction.Internal.ApproveRequestResultReceive(
                     result = authRepository.updateAuthRequest(
+                        userId = state.userId,
                         requestId = state.requestId,
                         masterPasswordHash = state.masterPasswordHash,
                         publicKey = state.publicKey,
@@ -168,6 +179,7 @@ class LoginApprovalViewModel @AssistedInject constructor(
             trySendAction(
                 LoginApprovalAction.Internal.DeclineRequestResultReceive(
                     result = authRepository.updateAuthRequest(
+                        userId = state.userId,
                         requestId = state.requestId,
                         masterPasswordHash = state.masterPasswordHash,
                         publicKey = state.publicKey,
@@ -189,7 +201,10 @@ class LoginApprovalViewModel @AssistedInject constructor(
             authRepository.switchAccount(userId = data.userId)
             mutableStateFlow.update { it.copy(dialogState = null) }
             authRepository
-                .getAuthRequestByIdFlow(data.loginRequestId)
+                .getAuthRequestByIdFlow(
+                    requestId = data.loginRequestId,
+                    userId = state.userId,
+                )
                 .map { LoginApprovalAction.Internal.AuthRequestResultReceive(it) }
                 .onEach(::sendAction)
                 .launchIn(viewModelScope)
@@ -226,7 +241,13 @@ class LoginApprovalViewModel @AssistedInject constructor(
     private fun handleAuthRequestResultReceived(
         action: LoginApprovalAction.Internal.AuthRequestResultReceive,
     ) {
-        val email = authRepository.userStateFlow.value?.activeAccount?.email ?: return
+        val email = authRepository
+            .userStateFlow
+            .value
+            ?.accounts
+            ?.find { it.userId == state.userId }
+            ?.email
+            ?: return
         when (val result = action.authRequestResult) {
             is AuthRequestUpdatesResult.Update -> mutableStateFlow.update {
                 it.copy(
@@ -318,6 +339,8 @@ data class LoginApprovalState(
     val dialogState: DialogState?,
     // Internal
     val specialCircumstance: SpecialCircumstance.PasswordlessRequest?,
+    // The account the request belongs to, also if another one becomes active.
+    val userId: String,
     val fingerprint: String,
     val masterPasswordHash: String?,
     val publicKey: String,

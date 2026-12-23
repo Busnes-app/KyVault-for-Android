@@ -17,6 +17,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.UserState
 import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
 import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.signin.recreate
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toAccountSummaries
 import io.mockk.coEvery
@@ -38,7 +39,7 @@ class LoginViewModelTest : BaseViewModelTest() {
     private val mutableUserStateFlow = MutableStateFlow<UserState?>(null)
     private val authRepository: AuthRepository = mockk(relaxed = true) {
         coEvery {
-            getIsKnownDevice(EMAIL)
+            getIsKnownDevice(EMAIL, environment = any())
         } returns KnownDeviceResult.Success(false)
         every { userStateFlow } returns mutableUserStateFlow
         every { logout(any()) } just runs
@@ -145,12 +146,37 @@ class LoginViewModelTest : BaseViewModelTest() {
     }
 
     @Test
+    fun `requests should use the server that is shown, also after recreation`() = runTest {
+        val environment = Environment.SelfHosted(
+            environmentUrlData = EnvironmentUrlDataJson(base = "https://started.example"),
+        )
+        fakeEnvironmentRepository.environment = environment
+        coEvery {
+            authRepository.login(email = EMAIL, password = "", environment = environment)
+        } returns LoginResult.Success
+        val savedStateHandle = SavedStateHandle()
+        val viewModel = createViewModel(savedStateHandle = savedStateHandle)
+
+        fakeEnvironmentRepository.environment = Environment.Prod.Eu
+        viewModel.trySendAction(LoginAction.LoginButtonClick)
+        val restoredViewModel = createViewModel(savedStateHandle = savedStateHandle.recreate())
+        restoredViewModel.trySendAction(LoginAction.LoginButtonClick)
+
+        assertEquals("started.example", viewModel.stateFlow.value.environmentLabel)
+        assertEquals("started.example", restoredViewModel.stateFlow.value.environmentLabel)
+        coVerify(exactly = 2) {
+            authRepository.getIsKnownDevice(emailAddress = EMAIL, environment = environment)
+            authRepository.login(email = EMAIL, password = "", environment = environment)
+        }
+    }
+
+    @Test
     fun `should set shouldShowLoginWithDevice when isKnownDevice returns true`() = runTest {
         val expectedState = DEFAULT_STATE.copy(
             shouldShowLoginWithDevice = true,
         )
         coEvery {
-            authRepository.getIsKnownDevice(EMAIL)
+            authRepository.getIsKnownDevice(EMAIL, environment = any())
         } returns KnownDeviceResult.Success(true)
         val viewModel = createViewModel()
 
@@ -162,7 +188,7 @@ class LoginViewModelTest : BaseViewModelTest() {
     @Test
     fun `should have default state when isKnownDevice returns error`() = runTest {
         coEvery {
-            authRepository.getIsKnownDevice(EMAIL)
+            authRepository.getIsKnownDevice(EMAIL, environment = any())
         } returns KnownDeviceResult.Error(error = Throwable("Fail!"))
         val viewModel = createViewModel()
 
@@ -243,6 +269,7 @@ class LoginViewModelTest : BaseViewModelTest() {
             authRepository.login(
                 email = EMAIL,
                 password = "",
+                environment = any(),
             )
         } returns LoginResult.Error(errorMessage = "mock_error", error = error)
         val viewModel = createViewModel()
@@ -269,7 +296,7 @@ class LoginViewModelTest : BaseViewModelTest() {
             )
         }
         coVerify {
-            authRepository.login(email = EMAIL, password = "")
+            authRepository.login(email = EMAIL, password = "", environment = any())
         }
     }
 
@@ -281,6 +308,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 authRepository.login(
                     email = EMAIL,
                     password = "",
+                    environment = any(),
                 )
             } returns LoginResult.UnofficialServerError
             val viewModel = createViewModel()
@@ -306,7 +334,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 )
             }
             coVerify {
-                authRepository.login(email = EMAIL, password = "")
+                authRepository.login(email = EMAIL, password = "", environment = any())
             }
         }
 
@@ -318,6 +346,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 authRepository.login(
                     email = EMAIL,
                     password = "",
+                    environment = any(),
                 )
             } returns LoginResult.EncryptionKeyMigrationRequired
             fakeEnvironmentRepository.environment = Environment.SelfHosted(
@@ -353,7 +382,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 )
             }
             coVerify {
-                authRepository.login(email = EMAIL, password = "")
+                authRepository.login(email = EMAIL, password = "", environment = any())
             }
         }
 
@@ -365,6 +394,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 authRepository.login(
                     email = EMAIL,
                     password = "",
+                    environment = any(),
                 )
             } returns LoginResult.EncryptionKeyMigrationRequired
             fakeEnvironmentRepository.environment = Environment.SelfHosted(
@@ -398,18 +428,19 @@ class LoginViewModelTest : BaseViewModelTest() {
                 )
             }
             coVerify {
-                authRepository.login(email = EMAIL, password = "")
+                authRepository.login(email = EMAIL, password = "", environment = any())
             }
         }
 
     @Suppress("MaxLineLength")
     @Test
-    fun `LoginButtonClick login returns EncryptionKeyMigrationRequired should update errorDialogState with default url`() =
+    fun `LoginButtonClick login returns EncryptionKeyMigrationRequired shows incomplete settings error when self-hosted web vault URL is missing`() =
         runTest {
             coEvery {
                 authRepository.login(
                     email = EMAIL,
                     password = "",
+                    environment = any(),
                 )
             } returns LoginResult.EncryptionKeyMigrationRequired
             fakeEnvironmentRepository.environment = Environment.SelfHosted(
@@ -435,15 +466,14 @@ class LoginViewModelTest : BaseViewModelTest() {
                     defaultSelfHostedState.copy(
                         dialogState = LoginState.DialogState.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString.this_account_will_soon_be_deleted_log_in_at_x_to_continue_using_bitwarden
-                                .asText("vault.bitwarden.com"),
+                            message = BitwardenString.environment_page_incomplete_urls_error.asText(),
                         ),
                     ),
                     awaitItem(),
                 )
             }
             coVerify {
-                authRepository.login(email = EMAIL, password = "")
+                authRepository.login(email = EMAIL, password = "", environment = any())
             }
         }
 
@@ -455,6 +485,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 authRepository.login(
                     email = EMAIL,
                     password = "",
+                    environment = any(),
                 )
             } returns LoginResult.CertificateError
             val viewModel = createViewModel()
@@ -480,7 +511,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 )
             }
             coVerify {
-                authRepository.login(email = EMAIL, password = "")
+                authRepository.login(email = EMAIL, password = "", environment = any())
             }
         }
 
@@ -490,6 +521,7 @@ class LoginViewModelTest : BaseViewModelTest() {
             authRepository.login(
                 email = EMAIL,
                 password = "",
+                environment = any(),
             )
         } returns LoginResult.Success
         val viewModel = createViewModel()
@@ -510,7 +542,7 @@ class LoginViewModelTest : BaseViewModelTest() {
             )
         }
         coVerify {
-            authRepository.login(email = EMAIL, password = "")
+            authRepository.login(email = EMAIL, password = "", environment = any())
         }
     }
 
@@ -523,6 +555,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 authRepository.login(
                     email = EMAIL,
                     password = password,
+                    environment = any(),
                 )
             } returns LoginResult.TwoFactorRequired
 
@@ -549,6 +582,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 authRepository.login(
                     email = EMAIL,
                     password = password,
+                    environment = any(),
                 )
             }
         }
@@ -562,6 +596,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 authRepository.login(
                     email = EMAIL,
                     password = password,
+                    environment = any(),
                 )
             } returns LoginResult.NewDeviceVerification(errorMessage = "new device verification needed")
 
@@ -586,7 +621,7 @@ class LoginViewModelTest : BaseViewModelTest() {
                 )
             }
             coVerify {
-                authRepository.login(email = EMAIL, password = password)
+                authRepository.login(email = EMAIL, password = password, environment = any())
             }
         }
 
@@ -597,7 +632,10 @@ class LoginViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(LoginAction.MasterPasswordHintClick)
             assertEquals(DEFAULT_STATE, viewModel.stateFlow.value)
             assertEquals(
-                LoginEvent.NavigateToMasterPasswordHint(EMAIL),
+                LoginEvent.NavigateToMasterPasswordHint(
+                    emailAddress = EMAIL,
+                    environmentUrlData = Environment.Prod.Us.environmentUrlData,
+                ),
                 awaitItem(),
             )
         }
@@ -610,7 +648,10 @@ class LoginViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(LoginAction.LoginWithDeviceButtonClick)
             assertEquals(DEFAULT_STATE, viewModel.stateFlow.value)
             assertEquals(
-                LoginEvent.NavigateToLoginWithDevice(EMAIL),
+                LoginEvent.NavigateToLoginWithDevice(
+                    emailAddress = EMAIL,
+                    environmentUrlData = Environment.Prod.Us.environmentUrlData,
+                ),
                 awaitItem(),
             )
         }
@@ -623,7 +664,10 @@ class LoginViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(LoginAction.SingleSignOnClick)
             assertEquals(DEFAULT_STATE, viewModel.stateFlow.value)
             assertEquals(
-                LoginEvent.NavigateToEnterpriseSignOn("test@gmail.com"),
+                LoginEvent.NavigateToEnterpriseSignOn(
+                    emailAddress = EMAIL,
+                    environmentUrlData = Environment.Prod.Us.environmentUrlData,
+                ),
                 awaitItem(),
             )
         }
@@ -686,15 +730,18 @@ class LoginViewModelTest : BaseViewModelTest() {
             }
         }
 
-    private fun createViewModel(state: LoginState? = null): LoginViewModel =
+    private fun createViewModel(
+        state: LoginState? = null,
+        savedStateHandle: SavedStateHandle = SavedStateHandle().apply {
+            set(key = "state", value = state)
+        },
+    ): LoginViewModel =
         LoginViewModel(
             route = AuthGraph.LoginRoute(emailAddress = EMAIL),
             authRepository = authRepository,
             environmentRepository = fakeEnvironmentRepository,
             vaultRepository = vaultRepository,
-            savedStateHandle = SavedStateHandle().apply {
-                set(key = "state", value = state)
-            },
+            savedStateHandle = savedStateHandle,
         )
 
     companion object {

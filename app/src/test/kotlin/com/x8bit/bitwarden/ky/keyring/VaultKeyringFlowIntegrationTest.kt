@@ -141,6 +141,7 @@ class VaultKeyringFlowIntegrationTest {
             val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
             val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
             val flowManager = VaultKeyringFlowManager(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 apiClient = VaultKeyringApiClient(),
                 accountStore = accountStore,
                 userKeyStore = userKeyStore,
@@ -252,6 +253,7 @@ class VaultKeyringFlowIntegrationTest {
             val accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.vault")
             val userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend())
             val flowManager = VaultKeyringFlowManager(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 apiClient = VaultKeyringApiClient(),
                 accountStore = accountStore,
                 userKeyStore = userKeyStore,
@@ -408,6 +410,7 @@ class VaultKeyringFlowIntegrationTest {
     fun `Test A8 - non-hosted Ky build refuses native keyring flow and never sends keyring_pk`() {
         val prefs = InMemorySharedPreferences()
         val flowManager = VaultKeyringFlowManager(
+            lifecycleGate = VaultKeyringLifecycleGate(),
             apiClient = VaultKeyringApiClient(),
             accountStore = VaultKeyringAccountStore(prefs, "org.kysecurity.kyvault"),
             userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
@@ -506,6 +509,7 @@ class VaultKeyringFlowIntegrationTest {
                 }
                 .build()
             val flowManager = VaultKeyringFlowManager(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 apiClient = VaultKeyringApiClient(httpClient = trackingHttpClient),
                 accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
                 userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
@@ -596,6 +600,7 @@ class VaultKeyringFlowIntegrationTest {
             assertTrue(userKeyStore.hasCachedRecord())
 
             val flowManager = VaultKeyringFlowManager(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 apiClient = VaultKeyringApiClient(),
                 accountStore = accountStore,
                 userKeyStore = userKeyStore,
@@ -676,6 +681,7 @@ class VaultKeyringFlowIntegrationTest {
         assertTrue(userKeyStore.commitSave(encReady.cipher, keyB, scopeB))
 
         val flowManager = VaultKeyringFlowManager(
+            lifecycleGate = VaultKeyringLifecycleGate(),
             apiClient = VaultKeyringApiClient(),
             accountStore = accountStore,
             userKeyStore = userKeyStore,
@@ -736,6 +742,7 @@ class VaultKeyringFlowIntegrationTest {
         val keyB = ByteArray(64) { (0x22 + it).toByte() }
 
         val flowManager = VaultKeyringFlowManager(
+            lifecycleGate = VaultKeyringLifecycleGate(),
             apiClient = VaultKeyringApiClient(),
             accountStore = accountStore,
             userKeyStore = userKeyStore,
@@ -811,6 +818,7 @@ class VaultKeyringFlowIntegrationTest {
             // 1. Monotonic elapsed-realtime clock enforces the 18-minute TTL.
             var monotonicMs = 1_000_000L
             val clockFlowManager = VaultKeyringFlowManager(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 apiClient = VaultKeyringApiClient(),
                 accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
                 userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
@@ -845,6 +853,7 @@ class VaultKeyringFlowIntegrationTest {
             //    completeKeyringUnlock ever being called.
             var timerMonotonicMs = 10_000L
             val timerFlowManager = VaultKeyringFlowManager(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 apiClient = VaultKeyringApiClient(),
                 accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
                 userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
@@ -934,6 +943,7 @@ class VaultKeyringFlowIntegrationTest {
                 }
                 .build()
             val flowManager = VaultKeyringFlowManager(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 apiClient = VaultKeyringApiClient(httpClient = flakyClient),
                 accountStore = VaultKeyringAccountStore(InMemorySharedPreferences(), "org.kysecurity.vault"),
                 userKeyStore = VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
@@ -1040,6 +1050,7 @@ class VaultKeyringFlowIntegrationTest {
             )
 
             val flowManager = VaultKeyringFlowManager(
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 apiClient = VaultKeyringApiClient(),
                 accountStore = accountStore,
                 userKeyStore = userKeyStore,

@@ -41,10 +41,12 @@ fun SendView.toOverflowActions(
         ?.let { sendId ->
             val sendUrl = toSendUrl(baseWebSendUrl = baseWebSendUrl)
             listOfNotNull(
-                ListingItemOverflowAction.SendAction.CopyUrlClick(sendUrl = sendUrl)
-                    .takeUnless { this.disabled },
-                ListingItemOverflowAction.SendAction.ShareUrlClick(sendUrl = sendUrl)
-                    .takeUnless { this.disabled },
+                sendUrl
+                    ?.takeUnless { this.disabled }
+                    ?.let { ListingItemOverflowAction.SendAction.CopyUrlClick(sendUrl = it) },
+                sendUrl
+                    ?.takeUnless { this.disabled }
+                    ?.let { ListingItemOverflowAction.SendAction.ShareUrlClick(sendUrl = it) },
                 ListingItemOverflowAction.SendAction.ViewClick(sendId = sendId, sendType = type),
                 ListingItemOverflowAction.SendAction.EditClick(sendId = sendId, sendType = type)
                     .takeUnless { this.disabled },
@@ -57,8 +59,11 @@ fun SendView.toOverflowActions(
         .toImmutableList()
 
 /**
- * Creates a sharable url from a [SendView].
+ * Creates a sharable url from a [SendView], or `null` if the server has no web vault address and
+ * [baseWebSendUrl] is empty.
  */
 fun SendView.toSendUrl(
     baseWebSendUrl: String,
-): String = "$baseWebSendUrl$accessId/$key"
+): String? = baseWebSendUrl
+    .takeUnless { it.isEmpty() }
+    ?.let { "$it$accessId/$key" }

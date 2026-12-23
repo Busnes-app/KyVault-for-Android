@@ -266,15 +266,19 @@ class StartRegistrationViewModel @Inject constructor(
         mutableStateFlow.update {
             it.copy(dialog = StartRegistrationDialog.Loading)
         }
+        // The confirmation link belongs to this server, whichever one is selected when it answers.
+        val environment = environmentRepository.environment
         viewModelScope.launch {
             val result = authRepository.sendVerificationEmail(
                 email = state.emailInput,
                 name = state.nameInput,
                 receiveMarketingEmails = state.isReceiveMarketingEmailsToggled,
+                environment = environment,
             )
             sendAction(
                 StartRegistrationAction.Internal.ReceiveSendVerificationEmailResult(
                     sendVerificationEmailResult = result,
+                    environment = environment,
                 ),
             )
         }
@@ -300,7 +304,10 @@ class StartRegistrationViewModel @Inject constructor(
             }
 
             is SendVerificationEmailResult.Success -> {
-                environmentRepository.saveCurrentEnvironmentForEmail(state.emailInput)
+                environmentRepository.saveEnvironmentForEmail(
+                    userEmail = state.emailInput,
+                    environment = result.environment,
+                )
                 mutableStateFlow.update { it.copy(dialog = null) }
                 if (sendVerificationEmailResult.emailVerificationToken == null) {
                     sendEvent(
@@ -500,6 +507,7 @@ sealed class StartRegistrationAction {
          */
         data class ReceiveSendVerificationEmailResult(
             val sendVerificationEmailResult: SendVerificationEmailResult,
+            val environment: Environment,
         ) : Internal()
 
         /**

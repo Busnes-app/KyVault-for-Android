@@ -36,6 +36,8 @@ class NewAuthRequestServiceTest : BaseServiceTest() {
                 accessCode = "accessCode",
                 fingerprint = "fingerprint",
                 authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
+                baseApiUrl = null,
+                userId = null,
             )
 
             val request = server.takeRequest()
@@ -56,6 +58,8 @@ class NewAuthRequestServiceTest : BaseServiceTest() {
                 accessCode = "accessCode",
                 fingerprint = "fingerprint",
                 authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
+                baseApiUrl = null,
+                userId = null,
             )
             val request = server.takeRequest()
             assertEquals("$urlPrefix/auth-requests", request.requestUrl.toString())
@@ -75,6 +79,8 @@ class NewAuthRequestServiceTest : BaseServiceTest() {
                 accessCode = "accessCode",
                 fingerprint = "fingerprint",
                 authRequestType = AuthRequestTypeJson.ADMIN_APPROVAL,
+                baseApiUrl = null,
+                userId = null,
             )
 
             val request = server.takeRequest()
@@ -96,6 +102,8 @@ class NewAuthRequestServiceTest : BaseServiceTest() {
                 accessCode = "accessCode",
                 fingerprint = "fingerprint",
                 authRequestType = AuthRequestTypeJson.ADMIN_APPROVAL,
+                baseApiUrl = null,
+                userId = null,
             )
             val request = server.takeRequest()
             assertEquals(deviceIdentifier, request.getHeader("Device-Identifier"))
@@ -113,6 +121,8 @@ class NewAuthRequestServiceTest : BaseServiceTest() {
             accessCode = "accessCode",
             fingerprint = "fingerprint",
             authRequestType = AuthRequestTypeJson.UNLOCK,
+            baseApiUrl = null,
+            userId = null,
         )
         assertTrue(actual.isFailure)
     }
@@ -128,6 +138,8 @@ class NewAuthRequestServiceTest : BaseServiceTest() {
                 requestId = requestId,
                 accessCode = accessCode,
                 isSso = false,
+                baseApiUrl = null,
+                userId = null,
             )
             val request = server.takeRequest()
             assertEquals(
@@ -148,6 +160,8 @@ class NewAuthRequestServiceTest : BaseServiceTest() {
                 requestId = requestId,
                 accessCode = accessCode,
                 isSso = false,
+                baseApiUrl = null,
+                userId = null,
             )
             val request = server.takeRequest()
             assertEquals(
@@ -167,6 +181,8 @@ class NewAuthRequestServiceTest : BaseServiceTest() {
                 requestId = requestId,
                 accessCode = "accessCode",
                 isSso = true,
+                baseApiUrl = null,
+                userId = null,
             )
             val request = server.takeRequest()
             assertEquals("$urlPrefix/auth-requests/$requestId", request.requestUrl.toString())
@@ -183,6 +199,8 @@ class NewAuthRequestServiceTest : BaseServiceTest() {
                 requestId = requestId,
                 accessCode = "accessCode",
                 isSso = true,
+                baseApiUrl = null,
+                userId = null,
             )
             val request = server.takeRequest()
             assertEquals("$urlPrefix/auth-requests/$requestId", request.requestUrl.toString())

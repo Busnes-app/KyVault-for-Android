@@ -5,13 +5,15 @@ import com.bitwarden.ui.platform.components.icon.model.IconData
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSendView
 import com.x8bit.bitwarden.ui.tools.feature.send.model.SendStatusIcon
 import com.x8bit.bitwarden.ui.vault.feature.itemlisting.model.ListingItemOverflowAction
-import kotlinx.collections.immutable.ImmutableList
-import kotlinx.collections.immutable.persistentListOf
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 
 class SendViewExtensionsTest {
 
@@ -141,6 +143,19 @@ class SendViewExtensionsTest {
         val result = sendView.toSendUrl(baseWebSendUrl = "www.test.com/")
 
         assertEquals("www.test.com/mockAccessId-1/mockKey-1", result)
+    }
+
+    @Test
+    fun `a server without a web vault address should have no link to copy or share`() {
+        val sendView = createMockSendView(number = 1)
+
+        assertNull(sendView.toSendUrl(baseWebSendUrl = ""))
+        assertTrue(
+            sendView.toOverflowActions(baseWebSendUrl = "").none {
+                it is ListingItemOverflowAction.SendAction.CopyUrlClick ||
+                    it is ListingItemOverflowAction.SendAction.ShareUrlClick
+            },
+        )
     }
 }
 
