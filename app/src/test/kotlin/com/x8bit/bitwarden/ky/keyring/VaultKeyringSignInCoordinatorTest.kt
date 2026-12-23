@@ -34,6 +34,7 @@ import com.x8bit.bitwarden.data.platform.manager.policy.PasswordPolicyManager
 import com.x8bit.bitwarden.data.platform.manager.policy.UserNotificationPolicyManager
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
+import com.x8bit.bitwarden.data.platform.datasource.network.util.HEADER_VALUE_CLIENT_VERSION
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSource
@@ -120,6 +121,8 @@ class VaultKeyringSignInCoordinatorTest {
     private var lastIdpCode: String = "idp-code-1"
     private var lastVaultCode: String = "vault-code-1"
     private var lastTokenFormParams: Map<String, String> = emptyMap()
+    private var lastTokenClientName: String? = null
+    private var lastTokenClientVersion: String? = null
     private var serverUserKey: ByteArray? = null
     private var serverPrivateKey: String? = "2.existing-web-private-key"
     private var serverSubkey: ByteArray = ByteArray(32).also { random.nextBytes(it) }
@@ -167,6 +170,8 @@ class VaultKeyringSignInCoordinatorTest {
         server.createContext("/identity/connect/token") { ex ->
             val rawForm = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             lastTokenFormParams = parseForm(rawForm)
+            lastTokenClientName = ex.requestHeaders.getFirst("Bitwarden-Client-Name")
+            lastTokenClientVersion = ex.requestHeaders.getFirst("Bitwarden-Client-Version")
             tokenExchangeHook?.invoke()
             val override = tokenRawOverride
             val jwt = buildTestJwt(sub = testUserUuid, email = testEmail)
@@ -324,6 +329,8 @@ class VaultKeyringSignInCoordinatorTest {
             assertEquals(h.authDiskSource.uniqueAppId, lastTokenFormParams["device_identifier"])
             assertEquals("Pixel-Test", lastTokenFormParams["device_name"])
             assertEquals("0", lastTokenFormParams["device_type"])
+            assertEquals("mobile", lastTokenClientName)
+            assertEquals(HEADER_VALUE_CLIENT_VERSION, lastTokenClientVersion)
 
             // Verify fresh keyring account, tokens, provenance, crypto state, unlock, and sync.
             assertEquals(testUserUuid, h.authDiskSource.userState?.activeUserId)
