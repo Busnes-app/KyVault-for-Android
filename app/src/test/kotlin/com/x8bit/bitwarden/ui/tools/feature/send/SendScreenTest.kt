@@ -26,6 +26,7 @@ import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import com.bitwarden.send.SendType
 import com.bitwarden.ui.platform.components.snackbar.model.BitwardenSnackbarData
 import com.bitwarden.ui.platform.manager.IntentManager
+import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.util.asText
 import com.bitwarden.ui.util.assertNoDialogExists
 import com.bitwarden.ui.util.isProgressBar
@@ -48,6 +49,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.robolectric.RuntimeEnvironment
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 @Suppress("LargeClass")
@@ -249,8 +251,9 @@ class SendScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `policy warning should update according to state`() {
-        val policyText = "Due to an enterprise policy, you are only " +
-            "able to delete an existing Send."
+        val policyText = RuntimeEnvironment
+            .getApplication()
+            .getString(BitwardenString.send_disabled_warning)
         composeTestRule
             .onNodeWithText(policyText)
             .assertDoesNotExist()

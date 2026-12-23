@@ -5,6 +5,7 @@ import com.bitwarden.policies.OrganizationUserPolicyContext
 import com.bitwarden.policies.Policy
 import com.bitwarden.policies.PolicyType
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.sdk.AuthSdkSource
 import com.x8bit.bitwarden.data.auth.repository.model.PolicyInformation
 import com.x8bit.bitwarden.data.auth.repository.util.activeUserIdChangesFlow
@@ -12,6 +13,8 @@ import com.x8bit.bitwarden.data.auth.repository.util.policyInformation
 import com.x8bit.bitwarden.data.platform.manager.model.EffectiveSendPolicy
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkOrganizationPolicyContext
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkPolicies
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
+import com.x8bit.bitwarden.ky.branding.toAppEnvironmentOrDefault
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -55,6 +58,7 @@ class PolicyManagerImpl(
             sendControlsPolicies = getActivePolicies(type = PolicyType.SEND_CONTROLS),
             sendOptionsPolicies = getActivePolicies(type = PolicyType.SEND_OPTIONS),
         )
+            .withoutHostedSends(isHosted = authDiskSource.userState.isHosted())
 
     override fun getEffectiveSendPolicyFlow(): Flow<EffectiveSendPolicy> =
         combine(
@@ -62,15 +66,37 @@ class PolicyManagerImpl(
             getActivePoliciesFlow(type = PolicyType.SEND_CONTROLS),
             getActivePoliciesFlow(type = PolicyType.DISABLE_SEND),
             getActivePoliciesFlow(type = PolicyType.SEND_OPTIONS),
-        ) { isSendControlsEnabled, sendControlsPolicies, disableSendPolicies, sendOptionsPolicies ->
+            authDiskSource.userStateFlow.map { it.isHosted() }.distinctUntilChanged(),
+        ) {
+                isSendControlsEnabled,
+                sendControlsPolicies,
+                disableSendPolicies,
+                sendOptionsPolicies,
+                isHosted,
+            ->
             resolveEffectiveSendPolicy(
                 disableSendPolicies = disableSendPolicies,
                 isSendControlsEnabled = isSendControlsEnabled,
                 sendControlsPolicies = sendControlsPolicies,
                 sendOptionsPolicies = sendOptionsPolicies,
             )
+                .withoutHostedSends(isHosted = isHosted)
         }
             .distinctUntilChanged()
+
+    /**
+     * The hosted Krotri Vault server takes no Sends, whatever an organization's policy says.
+     */
+    private fun EffectiveSendPolicy.withoutHostedSends(isHosted: Boolean): EffectiveSendPolicy =
+        if (isHosted) copy(disableSend = true) else this
+
+    private fun UserStateJson?.isHosted(): Boolean =
+        this != null && KyBrandConfig.isDefaultHostedEnvironment(
+            environment = activeAccount
+                .settings
+                .environmentUrlData
+                .toAppEnvironmentOrDefault(),
+        )
 
     override fun getUserPolicies(
         userId: String,

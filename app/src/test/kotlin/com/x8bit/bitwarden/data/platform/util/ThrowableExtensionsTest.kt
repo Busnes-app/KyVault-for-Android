@@ -5,6 +5,8 @@ import android.security.KeyStoreException
 import com.bitwarden.core.util.isBuildVersionAtLeast
 import com.bitwarden.network.exception.CookieRedirectException
 import com.bitwarden.network.exception.LocalNetworkAccessException
+import com.bitwarden.network.exception.StepUpRequiredException
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -51,6 +53,15 @@ class ThrowableExtensionsTest {
         val message = "Fail!"
         val exception = LocalNetworkAccessException(message = message)
         assertEquals(message, exception.userFriendlyMessage)
+    }
+
+    @Test
+    fun `userFriendlyMessage should send the user to the browser for StepUpRequiredException`() {
+        assertEquals(
+            KyBrandConfig.stepUpRequiredMessage(),
+            StepUpRequiredException().userFriendlyMessage,
+        )
+        assertTrue(KyBrandConfig.stepUpRequiredMessage().contains("in your browser"))
     }
 
     @Test

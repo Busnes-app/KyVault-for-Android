@@ -568,7 +568,8 @@ data class LandingState(
     /**
      * Determines if the user should be allowed to create a new account.
      */
-    val allowCreateAccount: Boolean get() = !disableCreateAccount && !isSelectedEnvironmentFedRamp
+    val allowCreateAccount: Boolean
+        get() = !disableCreateAccount && !isSelectedEnvironmentFedRamp && !isKrotriSignInAvailable
 
     /**
      * Determines whether the app bar should be visible based on the presence of account summaries.

@@ -16,6 +16,8 @@ val HEADER_VALUE_USER_AGENT: String =
 const val HEADER_VALUE_CLIENT_NAME: String = "mobile"
 
 /**
- * The value used for the 'bitwarden-client-version' headers.
+ * The value used for the 'bitwarden-client-version' headers: the Bitwarden release this app is
+ * based on, not its own version. Servers read from it which item types the app knows, and leave the
+ * others out. Raise it with every merge from upstream.
  */
-const val HEADER_VALUE_CLIENT_VERSION: String = BuildConfig.VERSION_NAME
+const val HEADER_VALUE_CLIENT_VERSION: String = "2026.12.0"
