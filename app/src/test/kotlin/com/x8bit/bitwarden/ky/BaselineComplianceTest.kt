@@ -1,6 +1,7 @@
 package com.x8bit.bitwarden.ky
 
 import com.x8bit.bitwarden.BuildConfig
+import com.x8bit.bitwarden.data.platform.datasource.network.util.HEADER_VALUE_CLIENT_VERSION
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -43,6 +44,18 @@ class BaselineComplianceTest {
             val present = runCatching { Class.forName(className) }.isSuccess
             assertFalse(present, "Proprietary class $className must not be on the classpath")
         }
+    }
+
+    @Test
+    fun `servers are told the Bitwarden release and not the app's own version`() {
+        // Our server leaves SSH keys out for a client older than 2024.12.0.
+        val (year, month) = HEADER_VALUE_CLIENT_VERSION.split('.').map { it.toInt() }
+        assertTrue(year * 12 + month >= 2024 * 12 + 12, HEADER_VALUE_CLIENT_VERSION)
+        assertTrue(
+            locateRepoFile("AGENTS.md").readText()
+                .contains("`bitwarden/android` tag `v$HEADER_VALUE_CLIENT_VERSION-bwpm`"),
+            "HEADER_VALUE_CLIENT_VERSION isn't the upstream release named in AGENTS.md",
+        )
     }
 
     @Test

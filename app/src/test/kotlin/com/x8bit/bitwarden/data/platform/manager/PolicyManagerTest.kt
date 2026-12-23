@@ -3,6 +3,8 @@ package com.x8bit.bitwarden.data.platform.manager
 import app.cash.turbine.test
 import com.bitwarden.core.data.manager.model.FlagKey
 import com.bitwarden.core.data.util.asSuccess
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.network.model.OrganizationType
 import com.bitwarden.network.model.PolicyTypeJson
 import com.bitwarden.network.model.SendAccessTypeJson
@@ -16,11 +18,13 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.sdk.AuthSdkSource
 import com.x8bit.bitwarden.data.platform.manager.model.EffectiveSendPolicy
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkPolicy
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -870,11 +874,39 @@ class PolicyManagerTest {
     }
 
     @Test
+    fun `Sends are disabled exactly for accounts on the brand's hosted server`() = runTest {
+        val hosted = KyBrandConfig.defaultEnvironment()
+        val other = Environment.SelfHosted(
+            environmentUrlData = EnvironmentUrlDataJson(base = "https://vault.example.com"),
+        )
+        setUpSendPolicies(environment = hosted)
+        mutableOrganizationsFlow.value = emptyList()
+        mutablePolicyFlow.value = emptyList()
+        assertEquals(
+            KyBrandConfig.isKrotriBrand,
+            policyManager.getEffectiveSendPolicy().disableSend,
+        )
+
+        every { authDiskSource.userState } returns createUserState(environment = other)
+        assertFalse(policyManager.getEffectiveSendPolicy().disableSend)
+
+        mutableUserStateFlow.value = createUserState(environment = other)
+        policyManager.getEffectiveSendPolicyFlow().test {
+            assertFalse(awaitItem().disableSend)
+            // Switching to an account with the same policies on the hosted server.
+            mutableUserStateFlow.value = createUserState(environment = hosted)
+            if (KyBrandConfig.isKrotriBrand) {
+                assertTrue(awaitItem().disableSend)
+            } else {
+                expectNoEvents()
+            }
+        }
+    }
+
+    @Test
     fun `getEffectiveSendPolicyFlow should re-emit when the underlying policies change`() =
         runTest {
-            val userStateJson = mockk<UserStateJson> {
-                every { activeUserId } returns USER_ID
-            }
+            val userStateJson = createUserState()
             val organizations = createMockOrganizationNetwork(
                 number = 1,
                 isEnabled = true,
@@ -941,9 +973,7 @@ class PolicyManagerTest {
     @Test
     fun `getEffectiveSendPolicyFlow should re-emit when the SendControls feature flag changes`() =
         runTest {
-            val userStateJson = mockk<UserStateJson> {
-                every { activeUserId } returns USER_ID
-            }
+            val userStateJson = createUserState()
             val organizations = createMockOrganizationNetwork(
                 number = 1,
                 isEnabled = true,
@@ -1015,15 +1045,20 @@ class PolicyManagerTest {
      * [PolicyManagerImpl.getEffectiveSendPolicyFlow] to return, per policy type, the given lists
      * of already-decoded [Policy]s.
      */
+    private fun createUserState(
+        environment: Environment = Environment.Prod.Us,
+    ): UserStateJson = mockk {
+        every { activeUserId } returns USER_ID
+        every { activeAccount.settings.environmentUrlData } returns environment.environmentUrlData
+    }
+
     private fun setUpSendPolicies(
+        environment: Environment = Environment.Prod.Us,
         disableSendPolicies: List<Policy> = emptyList(),
         sendControlsPolicies: List<Policy> = emptyList(),
         sendOptionsPolicies: List<Policy> = emptyList(),
     ) {
-        val userState: UserStateJson = mockk {
-            every { activeUserId } returns USER_ID
-        }
-        every { authDiskSource.userState } returns userState
+        every { authDiskSource.userState } returns createUserState(environment = environment)
         every {
             authDiskSource.getOrganizations(USER_ID)
         } returns listOf(

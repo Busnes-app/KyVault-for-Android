@@ -6,6 +6,8 @@ import androidx.annotation.RequiresApi
 import com.bitwarden.core.util.isBuildVersionAtLeast
 import com.bitwarden.network.exception.CookieRedirectException
 import com.bitwarden.network.exception.LocalNetworkAccessException
+import com.bitwarden.network.exception.StepUpRequiredException
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 
 /**
  * Returns a user-friendly error message if this [Throwable] is an allow-listed
@@ -15,6 +17,7 @@ val Throwable.userFriendlyMessage: String?
     get() = when (this) {
         is LocalNetworkAccessException -> message
         is CookieRedirectException -> message
+        is StepUpRequiredException -> KyBrandConfig.stepUpRequiredMessage()
         else -> null
     }
 

@@ -84,6 +84,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.robolectric.RuntimeEnvironment
 
 @Suppress("LargeClass")
 class VaultItemListingScreenTest : BitwardenComposeTest() {
@@ -479,8 +480,9 @@ class VaultItemListingScreenTest : BitwardenComposeTest() {
                 ),
             )
         }
-        val policyText = "Due to an enterprise policy, you are only " +
-            "able to delete an existing Send."
+        val policyText = RuntimeEnvironment
+            .getApplication()
+            .getString(BitwardenString.send_disabled_warning)
         composeTestRule
             .onNodeWithText(policyText)
             .assertDoesNotExist()

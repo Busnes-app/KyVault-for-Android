@@ -12,7 +12,11 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 - Added `brand` (`krotri`, `ky`) × `channel` (`play`, `github`, `fdroid`) product flavors, release `signingConfigs`, CI/release workflows, and Google Play store documentation.
 - "Delete your Krotri account" in Account security opens the account page in the browser for accounts on the hosted server. That page deletes the account and everything in all Krotri apps.
 
+- Krotri accounts: deleting an item for good and deleting an attachment ask for a second confirmation that this app can't give yet. The app now says so and points to the browser.
+- Krotri accounts: the first screen shows only the Krotri sign-in, and Sends are off. An existing Send can still be deleted.
+
 ### Fixed
+- The app tells the server which Bitwarden client version it is built from, so the server also sends SSH key items.
 - Each sign-in uses one server from start to finish, and each account uses its own server settings for requests, device approval, push registration and the password hint.
 - "Remember me" for two-factor sign-in is kept per email address and server. A choice saved by an earlier build isn't used, so the code is asked for once more.
 - Sharing a Send is off, with an explanation, when the server has no web vault address.

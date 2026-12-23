@@ -2,6 +2,7 @@ package com.bitwarden.network.service
 
 import android.net.Uri
 import com.bitwarden.network.api.AzureApi
+import com.bitwarden.network.exception.StepUpRequiredException
 import com.bitwarden.network.api.CiphersApi
 import com.bitwarden.network.base.BaseServiceTest
 import com.bitwarden.network.model.ArchiveCipherResponseJson
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertInstanceOf
+import retrofit2.HttpException
 import retrofit2.create
 import java.io.File
 import java.time.Clock
@@ -331,6 +333,35 @@ class CiphersServiceTest : BaseServiceTest() {
             attachmentId = attachmentId,
         )
         assertEquals(Unit, result.getOrThrow())
+    }
+
+    @Test
+    fun `permanent deletes that need a second confirmation should fail with StepUpRequired`() =
+        runTest {
+            val body = """{"message":"Confirm","object":"error","kyStepUp":{"challenge":"c"}}"""
+            repeat(2) { server.enqueue(MockResponse().setResponseCode(400).setBody(body)) }
+            val results = listOf(
+                ciphersService.hardDeleteCipher(cipherId = "cipherId"),
+                ciphersService.deleteCipherAttachment(
+                    cipherId = "cipherId",
+                    attachmentId = "attachmentId",
+                ),
+            )
+            results.forEach { assertTrue(it.exceptionOrNull() is StepUpRequiredException) }
+        }
+
+    @Test
+    fun `permanent deletes that fail otherwise should keep their error`() = runTest {
+        val answers = listOf(
+            400 to """{"message":"Cipher doesn't exist","object":"error"}""",
+            400 to "",
+            403 to """{"kyStepUp":{"challenge":"c"}}""",
+        )
+        answers.forEach { (code, body) ->
+            server.enqueue(MockResponse().setResponseCode(code).setBody(body))
+            val error = ciphersService.hardDeleteCipher(cipherId = "cipherId").exceptionOrNull()
+            assertEquals(code, (error as HttpException).code())
+        }
     }
 
     @Test

@@ -97,6 +97,15 @@ object KyBrandConfig {
         .takeIf { isDefaultHostedEnvironment(environment, isHostedBrand, hostedOrigin) }
 
     /**
+     * What to tell the user when the server wants a second confirmation, which only the web app
+     * can give for now.
+     */
+    fun stepUpRequiredMessage(
+        appName: String = appDisplayName,
+    ): String = "$appName asks for a second confirmation before it deletes this for good. " +
+        "That isn’t possible in this app yet. Open $appName in your browser to delete it."
+
+    /**
      * Maps an [Environment] to the [Environment.Type] displayed in the server selector UI.
      *
      * In Krotri flavor, the hosted default (`vault.krotri.app`) is represented by

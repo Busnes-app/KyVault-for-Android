@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +38,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.ui.platform.base.util.EventsEffect
+import com.bitwarden.ui.platform.base.util.cardStyle
 import com.bitwarden.ui.platform.base.util.standardHorizontalMargin
 import com.bitwarden.ui.platform.components.account.BitwardenAccountSwitcher
 import com.bitwarden.ui.platform.components.account.BitwardenPlaceholderAccountActionItem
@@ -278,61 +280,28 @@ private fun LandingScreenContent(
             Spacer(modifier = Modifier.height(height = 16.dp))
         }
 
-        BitwardenTextField(
-            modifier = Modifier
-                .standardHorizontalMargin()
-                .fillMaxWidth(),
-            value = state.emailInput,
-            onValueChange = onEmailInputChange,
-            label = stringResource(id = BitwardenString.email_address),
-            keyboardType = KeyboardType.Email,
-            textFieldTestTag = "EmailAddressEntry",
-            cardStyle = CardStyle.Full,
-            supportingContentPadding = PaddingValues(),
-            supportingContent = {
-                EnvironmentSelector(
-                    labelText = stringResource(id = BitwardenString.logging_in_on_with_colon),
-                    dialogTitle = stringResource(id = BitwardenString.logging_in_on),
-                    options = state.environmentTypeOptions,
-                    selectedOption = state.selectedEnvironmentType,
-                    selectedOptionDisplayLabel = state.selectedEnvironmentLabel.takeIf {
-                        KyBrandConfig.isKrotriBrand &&
-                            state.selectedEnvironmentType != Environment.Type.SELF_HOSTED
-                    },
-                    onOptionSelected = onEnvironmentTypeSelect,
-                    isHelpEnabled = false,
-                    onHelpClick = {},
-                    modifier = Modifier
-                        .testTag("RegionSelectorDropdown")
-                        .fillMaxWidth(),
+        if (state.isKrotriSignInAvailable) {
+            // The hosted server refuses a master password sign-in: only the server can be chosen.
+            Column(
+                modifier = Modifier
+                    .standardHorizontalMargin()
+                    .fillMaxWidth()
+                    .cardStyle(cardStyle = CardStyle.Full, padding = PaddingValues()),
+            ) {
+                LandingEnvironmentSelector(
+                    state = state,
+                    onEnvironmentTypeSelect = onEnvironmentTypeSelect,
                 )
-            },
-        )
-
-        Spacer(modifier = Modifier.height(height = 8.dp))
-
-        BitwardenSwitch(
-            label = stringResource(id = BitwardenString.remember_email),
-            isChecked = state.isRememberEmailEnabled,
-            onCheckedChange = onRememberMeToggle,
-            cardStyle = CardStyle.Full,
-            modifier = Modifier
-                .testTag("RememberMeSwitch")
-                .standardHorizontalMargin()
-                .fillMaxWidth(),
-        )
-
-        Spacer(modifier = Modifier.height(height = 24.dp))
-
-        BitwardenFilledButton(
-            label = stringResource(id = BitwardenString.continue_text),
-            onClick = onContinueClick,
-            isEnabled = state.isContinueButtonEnabled,
-            modifier = Modifier
-                .testTag("ContinueButton")
-                .standardHorizontalMargin()
-                .fillMaxWidth(),
-        )
+            }
+        } else {
+            PasswordSignIn(
+                state = state,
+                onEmailInputChange = onEmailInputChange,
+                onEnvironmentTypeSelect = onEnvironmentTypeSelect,
+                onRememberMeToggle = onRememberMeToggle,
+                onContinueClick = onContinueClick,
+            )
+        }
 
         Spacer(modifier = Modifier.height(height = 24.dp))
 
@@ -390,4 +359,81 @@ private fun LandingScreenContent(
         Spacer(modifier = Modifier.height(height = 12.dp))
         Spacer(modifier = Modifier.navigationBarsPadding())
     }
+}
+
+@Suppress("LongMethod")
+@Composable
+private fun ColumnScope.PasswordSignIn(
+    state: LandingState,
+    onEmailInputChange: (String) -> Unit,
+    onEnvironmentTypeSelect: (Environment.Type) -> Unit,
+    onRememberMeToggle: (Boolean) -> Unit,
+    onContinueClick: () -> Unit,
+) {
+    BitwardenTextField(
+        modifier = Modifier
+            .standardHorizontalMargin()
+            .fillMaxWidth(),
+        value = state.emailInput,
+        onValueChange = onEmailInputChange,
+        label = stringResource(id = BitwardenString.email_address),
+        keyboardType = KeyboardType.Email,
+        textFieldTestTag = "EmailAddressEntry",
+        cardStyle = CardStyle.Full,
+        supportingContentPadding = PaddingValues(),
+        supportingContent = {
+            LandingEnvironmentSelector(
+                state = state,
+                onEnvironmentTypeSelect = onEnvironmentTypeSelect,
+            )
+        },
+    )
+
+    Spacer(modifier = Modifier.height(height = 8.dp))
+
+    BitwardenSwitch(
+        label = stringResource(id = BitwardenString.remember_email),
+        isChecked = state.isRememberEmailEnabled,
+        onCheckedChange = onRememberMeToggle,
+        cardStyle = CardStyle.Full,
+        modifier = Modifier
+            .testTag("RememberMeSwitch")
+            .standardHorizontalMargin()
+            .fillMaxWidth(),
+    )
+
+    Spacer(modifier = Modifier.height(height = 24.dp))
+
+    BitwardenFilledButton(
+        label = stringResource(id = BitwardenString.continue_text),
+        onClick = onContinueClick,
+        isEnabled = state.isContinueButtonEnabled,
+        modifier = Modifier
+            .testTag("ContinueButton")
+            .standardHorizontalMargin()
+            .fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun LandingEnvironmentSelector(
+    state: LandingState,
+    onEnvironmentTypeSelect: (Environment.Type) -> Unit,
+) {
+    EnvironmentSelector(
+        labelText = stringResource(id = BitwardenString.logging_in_on_with_colon),
+        dialogTitle = stringResource(id = BitwardenString.logging_in_on),
+        options = state.environmentTypeOptions,
+        selectedOption = state.selectedEnvironmentType,
+        selectedOptionDisplayLabel = state.selectedEnvironmentLabel.takeIf {
+            KyBrandConfig.isKrotriBrand &&
+                state.selectedEnvironmentType != Environment.Type.SELF_HOSTED
+        },
+        onOptionSelected = onEnvironmentTypeSelect,
+        isHelpEnabled = false,
+        onHelpClick = {},
+        modifier = Modifier
+            .testTag("RegionSelectorDropdown")
+            .fillMaxWidth(),
+    )
 }
