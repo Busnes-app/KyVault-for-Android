@@ -1040,6 +1040,17 @@ class AuthRepositoryTest {
                     assertNotEquals(before, files.single().readText())
                 }
             }
+
+            // An account without a keyring has no limit, so nothing is written for it.
+            keyringAccountStore.clearAccount(USER_ID_1)
+            fakeAuthDiskSource.storeKeyringAccountProvenance(userId = USER_ID_1, isKeyring = false)
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            coEvery {
+                identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN)
+            } returns REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isSuccess)
+            assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+            assertNull(keyringAccountStore.accessTimeLeftMs(USER_ID_1))
         }
 
     @Test

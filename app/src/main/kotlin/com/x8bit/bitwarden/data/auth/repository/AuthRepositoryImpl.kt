@@ -838,7 +838,10 @@ internal class AuthRepositoryImpl(
                         // tokens only if the account still holds the same session snapshot and
                         // refresh token. Plain vault locks and account switches do not move
                         // sessionEpochs.
-                        val prepared = vaultKeyringAccountStore?.prepareAccess(userId, at = askedAt)
+                        // Only a keyring account has a time limit to write down.
+                        val prepared = vaultKeyringAccountStore
+                            ?.takeIf { isKeyringAccount(userId) }
+                            ?.prepareAccess(userId, at = askedAt)
                         val stored = prepared.use { access ->
                             lifecycleGate.withGate {
                                 val currentRefreshToken = authDiskSource
