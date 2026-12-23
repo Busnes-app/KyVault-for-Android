@@ -289,14 +289,14 @@ interface AuthDiskSource : AppIdProvider {
     fun getPersistentPinProtectedUserKeyEnvelopeFlow(userId: String): Flow<String?>
 
     /**
-     * Gets a two-factor auth token using a user's [email].
+     * Gets the two-factor auth token that the server at [identityUrl] gave out for a user's [email].
      */
-    fun getTwoFactorToken(email: String): String?
+    fun getTwoFactorToken(email: String, identityUrl: String): String?
 
     /**
-     * Stores a two-factor auth token using a user's [email].
+     * Stores the two-factor auth token of the server at [identityUrl] for a user's [email].
      */
-    fun storeTwoFactorToken(email: String, twoFactorToken: String?)
+    fun storeTwoFactorToken(email: String, identityUrl: String, twoFactorToken: String?)
 
     /**
      * Retrieves an encrypted PIN for the given [userId].

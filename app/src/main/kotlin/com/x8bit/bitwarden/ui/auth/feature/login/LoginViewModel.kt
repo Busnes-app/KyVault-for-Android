@@ -5,6 +5,7 @@ package com.x8bit.bitwarden.ui.auth.feature.login
 import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.baseWebVaultUrlOrNull
 import com.bitwarden.ui.platform.base.BaseViewModel
@@ -264,7 +265,12 @@ class LoginViewModel @AssistedInject constructor(
     }
 
     private fun handleLoginWithDeviceButtonClicked() {
-        sendEvent(LoginEvent.NavigateToLoginWithDevice(state.emailAddress))
+        sendEvent(
+            LoginEvent.NavigateToLoginWithDevice(
+                emailAddress = state.emailAddress,
+                environmentUrlData = environment.environmentUrlData,
+            ),
+        )
     }
 
     private fun attemptLogin() {
@@ -291,7 +297,12 @@ class LoginViewModel @AssistedInject constructor(
 
     private fun handleMasterPasswordHintClicked() {
         val email = state.emailAddress
-        sendEvent(LoginEvent.NavigateToMasterPasswordHint(email))
+        sendEvent(
+            LoginEvent.NavigateToMasterPasswordHint(
+                emailAddress = email,
+                environmentUrlData = environment.environmentUrlData,
+            ),
+        )
     }
 
     private fun handleNotYouButtonClicked() {
@@ -300,7 +311,12 @@ class LoginViewModel @AssistedInject constructor(
 
     private fun handleSingleSignOnClicked() {
         val email = state.emailAddress
-        sendEvent(LoginEvent.NavigateToEnterpriseSignOn(email))
+        sendEvent(
+            LoginEvent.NavigateToEnterpriseSignOn(
+                emailAddress = email,
+                environmentUrlData = environment.environmentUrlData,
+            ),
+        )
     }
 
     private fun handlePasswordInputChanged(action: LoginAction.PasswordInputChanged) {
@@ -365,18 +381,23 @@ sealed class LoginEvent {
      */
     data class NavigateToMasterPasswordHint(
         val emailAddress: String,
+        val environmentUrlData: EnvironmentUrlDataJson,
     ) : LoginEvent()
 
     /**
      * Navigates to the enterprise single sign on screen.
      */
-    data class NavigateToEnterpriseSignOn(val emailAddress: String) : LoginEvent()
+    data class NavigateToEnterpriseSignOn(
+        val emailAddress: String,
+        val environmentUrlData: EnvironmentUrlDataJson,
+    ) : LoginEvent()
 
     /**
      * Navigates to the login with device screen.
      */
     data class NavigateToLoginWithDevice(
         val emailAddress: String,
+        val environmentUrlData: EnvironmentUrlDataJson,
     ) : LoginEvent()
 
     /**

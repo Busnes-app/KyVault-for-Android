@@ -7,6 +7,7 @@ import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
@@ -116,6 +117,40 @@ class EnvironmentRepositoryTest {
     }
 
     @Test
+    fun `an app start with a signed-out account keeps the server selected for signing in`() {
+        val selected = EnvironmentUrlDataJson(base = "https://vault.example.com")
+        fakeAuthDiskSource.userState = getMockUserState(
+            environmentForActiveUser = EnvironmentUrlDataJson.DEFAULT_EU,
+        )
+        fakeEnvironmentDiskSource.preAuthEnvironmentUrlData = selected
+
+        repository.initialize()
+
+        assertEquals(selected, fakeEnvironmentDiskSource.preAuthEnvironmentUrlData)
+    }
+
+    @Test
+    fun `an app start with a signed-in account selects the server of that account`() {
+        val userState = getMockUserState(
+            environmentForActiveUser = EnvironmentUrlDataJson.DEFAULT_EU,
+        )
+        fakeAuthDiskSource.userState = userState
+        fakeAuthDiskSource.storeAccountTokens(
+            userId = userState.activeUserId,
+            accountTokens = AccountTokensJson(accessToken = "access", refreshToken = "refresh"),
+        )
+        fakeEnvironmentDiskSource.preAuthEnvironmentUrlData =
+            EnvironmentUrlDataJson(base = "https://vault.example.com")
+
+        repository.initialize()
+
+        assertEquals(
+            EnvironmentUrlDataJson.DEFAULT_EU,
+            fakeEnvironmentDiskSource.preAuthEnvironmentUrlData,
+        )
+    }
+
+    @Test
     fun `environment should pull from and update EnvironmentDiskSource`() {
         val environmentUrlDataJson = mockk<EnvironmentUrlDataJson>()
         val environment = mockk<Environment> {
@@ -204,20 +239,24 @@ class EnvironmentRepositoryTest {
     }
 
     @Test
-    fun `saveCurrentEnvironmentForEmail should save the environment`() = runTest {
+    fun `saveEnvironmentForEmail should save the given environment`() = runTest {
         val environmentUrlDataJson = mockk<EnvironmentUrlDataJson>()
         val environment = mockk<Environment> {
             every { environmentUrlData } returns environmentUrlDataJson
         }
         every { environmentUrlDataJson.toEnvironmentUrls() } returns environment
 
-        repository.environment = Environment.Prod.Eu
+        // Another server is selected by the time the registration is confirmed.
+        repository.environment = Environment.Prod.Us
         fakeEnvironmentDiskSource.storePreAuthEnvironmentUrlDataForEmail(
             userEmail = EMAIL,
             environmentUrlDataJson,
         )
 
-        repository.saveCurrentEnvironmentForEmail(userEmail = EMAIL)
+        repository.saveEnvironmentForEmail(
+            userEmail = EMAIL,
+            environment = Environment.Prod.Eu,
+        )
 
         assertEquals(
             Environment.Prod.Eu.environmentUrlData,

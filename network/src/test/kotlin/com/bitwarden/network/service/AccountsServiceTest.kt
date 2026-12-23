@@ -122,7 +122,7 @@ class AccountsServiceTest : BaseServiceTest() {
         val response = MockResponse().setResponseCode(200).setBody("{}")
         server.enqueue(response)
 
-        val result = service.requestPasswordHint(email)
+        val result = service.requestPasswordHint(email = email, baseApiUrl = null)
 
         assertTrue(result.isSuccess)
         assertEquals(PasswordHintResponseJson.Success, result.getOrNull())

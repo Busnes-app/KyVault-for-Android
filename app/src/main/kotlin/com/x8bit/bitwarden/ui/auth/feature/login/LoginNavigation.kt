@@ -2,6 +2,7 @@ package com.x8bit.bitwarden.ui.auth.feature.login
 
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.EntryProviderScope
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.ui.platform.navigation.NavigationController
 import com.bitwarden.ui.platform.navigation.util.slideUpEntry
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
@@ -20,9 +21,18 @@ fun NavigationController<AuthGraph>.navigateToLogin(
  */
 fun EntryProviderScope<AuthGraph>.loginDestination(
     onNavigateBack: () -> Unit,
-    onNavigateToMasterPasswordHint: (emailAddress: String) -> Unit,
-    onNavigateToEnterpriseSignOn: (emailAddress: String) -> Unit,
-    onNavigateToLoginWithDevice: (emailAddress: String) -> Unit,
+    onNavigateToMasterPasswordHint: (
+        emailAddress: String,
+        environmentUrlData: EnvironmentUrlDataJson,
+    ) -> Unit,
+    onNavigateToEnterpriseSignOn: (
+        emailAddress: String,
+        environmentUrlData: EnvironmentUrlDataJson,
+    ) -> Unit,
+    onNavigateToLoginWithDevice: (
+        emailAddress: String,
+        environmentUrlData: EnvironmentUrlDataJson,
+    ) -> Unit,
     onNavigateToTwoFactorLogin: (
         emailAddress: String,
         password: String?,

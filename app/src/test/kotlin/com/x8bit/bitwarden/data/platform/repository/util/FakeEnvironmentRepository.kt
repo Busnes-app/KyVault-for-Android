@@ -21,7 +21,7 @@ class FakeEnvironmentRepository : EnvironmentRepository {
     override val environmentStateFlow: StateFlow<Environment>
         get() = mutableEnvironmentStateFlow.asStateFlow()
 
-    override fun saveCurrentEnvironmentForEmail(userEmail: String) = Unit
+    override fun saveEnvironmentForEmail(userEmail: String, environment: Environment) = Unit
 
     override fun loadEnvironmentForEmail(userEmail: String): Boolean = true
 

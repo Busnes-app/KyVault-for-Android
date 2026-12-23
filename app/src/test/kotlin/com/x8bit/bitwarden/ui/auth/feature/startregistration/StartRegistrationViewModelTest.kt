@@ -14,6 +14,7 @@ import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.util.asText
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.SendVerificationEmailResult
+import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.auth.feature.startregistration.StartRegistrationAction.CloseClick
@@ -33,8 +34,11 @@ import com.x8bit.bitwarden.ui.auth.feature.startregistration.StartRegistrationEv
 import com.x8bit.bitwarden.ui.auth.feature.startregistration.StartRegistrationEvent.NavigateToUnsubscribe
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.runs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -120,6 +124,7 @@ class StartRegistrationViewModelTest : BaseViewModelTest() {
                 email = EMAIL,
                 name = NAME,
                 receiveMarketingEmails = true,
+                environment = Environment.Prod.Us,
             )
         } returns SendVerificationEmailResult.Success(
             emailVerificationToken = "verification_token",
@@ -142,6 +147,38 @@ class StartRegistrationViewModelTest : BaseViewModelTest() {
     }
 
     @Test
+    fun `ContinueClick should save the server that sent the email, not the one selected since`() =
+        runTest {
+            val environmentRepository = mockk<EnvironmentRepository> {
+                every { environment } returns Environment.Prod.Eu
+                every { environmentStateFlow } returns MutableStateFlow(Environment.Prod.Eu)
+                every { saveEnvironmentForEmail(any(), any()) } just runs
+            }
+            coEvery {
+                mockAuthRepository.sendVerificationEmail(any(), any(), any(), any())
+            } answers {
+                every { environmentRepository.environment } returns Environment.Prod.Us
+                SendVerificationEmailResult.Success(emailVerificationToken = null)
+            }
+            val viewModel = createViewModel(
+                state = VALID_INPUT_STATE,
+                environmentRepository = environmentRepository,
+            )
+
+            viewModel.trySendAction(ContinueClick)
+
+            coVerify(exactly = 1) {
+                mockAuthRepository.sendVerificationEmail(
+                    email = EMAIL,
+                    name = NAME,
+                    receiveMarketingEmails = true,
+                    environment = Environment.Prod.Eu,
+                )
+                environmentRepository.saveEnvironmentForEmail(EMAIL, Environment.Prod.Eu)
+            }
+        }
+
+    @Test
     fun `ContinueClick register returns error should update errorDialogState`() = runTest {
         val error = Throwable("Fail!")
         coEvery {
@@ -149,6 +186,7 @@ class StartRegistrationViewModelTest : BaseViewModelTest() {
                 email = EMAIL,
                 name = NAME,
                 receiveMarketingEmails = true,
+                environment = Environment.Prod.Us,
             )
         } returns SendVerificationEmailResult.Error(errorMessage = "mock_error", error = error)
         val viewModel = createViewModel(VALID_INPUT_STATE)
@@ -181,6 +219,7 @@ class StartRegistrationViewModelTest : BaseViewModelTest() {
                     email = EMAIL,
                     name = NAME,
                     receiveMarketingEmails = true,
+                    environment = Environment.Prod.Us,
                 )
             } returns SendVerificationEmailResult.Success(
                 emailVerificationToken = "verification_token",
@@ -207,6 +246,7 @@ class StartRegistrationViewModelTest : BaseViewModelTest() {
                     email = EMAIL,
                     name = NAME,
                     receiveMarketingEmails = true,
+                    environment = Environment.Prod.Us,
                 )
             } returns SendVerificationEmailResult.Success(
                 emailVerificationToken = null,
@@ -399,10 +439,11 @@ class StartRegistrationViewModelTest : BaseViewModelTest() {
 
     private fun createViewModel(
         state: StartRegistrationState? = null,
+        environmentRepository: EnvironmentRepository = fakeEnvironmentRepository,
     ): StartRegistrationViewModel =
         StartRegistrationViewModel(
             authRepository = mockAuthRepository,
-            environmentRepository = fakeEnvironmentRepository,
+            environmentRepository = environmentRepository,
             serverConfigRepository = serverConfigRepository,
             snackbarRelayManager = snackbarRelayManager,
             savedStateHandle = SavedStateHandle().apply {

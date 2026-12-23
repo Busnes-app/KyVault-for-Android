@@ -2,6 +2,7 @@ package com.x8bit.bitwarden.ui.auth.feature.loginwithdevice
 
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.EntryProviderScope
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.ui.platform.navigation.NavigationController
 import com.bitwarden.ui.platform.navigation.util.slideUpEntry
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
@@ -13,11 +14,13 @@ import com.x8bit.bitwarden.ui.auth.feature.loginwithdevice.model.LoginWithDevice
 fun NavigationController<AuthGraph>.navigateToLoginWithDevice(
     emailAddress: String,
     loginType: LoginWithDeviceType,
+    environmentUrlData: EnvironmentUrlDataJson? = null,
 ) {
     this.navigate(
         route = AuthGraph.LoginWithDeviceRoute(
             emailAddress = emailAddress,
             loginType = loginType,
+            environmentUrlData = environmentUrlData,
         ),
     )
 }

@@ -29,6 +29,7 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
+import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -36,7 +37,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.time.Instant
 
 @Suppress("LargeClass")
 class AuthDiskSourceTest {
@@ -623,15 +623,39 @@ class AuthDiskSourceTest {
         fakeSharedPreferences
             .edit {
                 putString(
-                    "${twoFactorTokenBaseKey}_$mockEmail",
+                    "${twoFactorTokenBaseKey}_${mockEmail}_https://id.example",
                     mockTwoFactorToken,
                 )
             }
-        val actual = authDiskSource.getTwoFactorToken(email = mockEmail)
+        val actual = authDiskSource.getTwoFactorToken(
+            email = mockEmail,
+            identityUrl = "https://id.example",
+        )
+        // The same address on another server has no token.
+        assertNull(
+            authDiskSource.getTwoFactorToken(
+                email = mockEmail,
+                identityUrl = "https://other.example",
+            ),
+        )
         assertEquals(
             mockTwoFactorToken,
             actual,
         )
+    }
+
+    @Test
+    fun `getTwoFactorToken should remove a token stored without its server and not use it`() {
+        val legacyKey = "bwPreferencesStorage:twoFactorToken_mockUserId"
+        fakeSharedPreferences.edit { putString(legacyKey, "immaLilToken123") }
+
+        assertNull(
+            authDiskSource.getTwoFactorToken(
+                email = "mockUserId",
+                identityUrl = "https://id.example",
+            ),
+        )
+        assertFalse(fakeSharedPreferences.contains(legacyKey))
     }
 
     @Test
@@ -641,10 +665,11 @@ class AuthDiskSourceTest {
         val mockTwoFactorToken = "immaLilToken123"
         authDiskSource.storeTwoFactorToken(
             email = mockEmail,
+            identityUrl = "https://id.example",
             twoFactorToken = mockTwoFactorToken,
         )
         val actual = fakeSharedPreferences.getString(
-            "${twoFactorTokenBaseKey}_$mockEmail",
+            "${twoFactorTokenBaseKey}_${mockEmail}_https://id.example",
             null,
         )
         assertEquals(

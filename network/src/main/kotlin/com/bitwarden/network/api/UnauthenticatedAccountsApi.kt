@@ -19,6 +19,7 @@ internal interface UnauthenticatedAccountsApi {
     @POST("/accounts/password-hint")
     suspend fun passwordHintRequest(
         @Body body: PasswordHintRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<Unit>
 
     @POST("/two-factor/send-email-login")

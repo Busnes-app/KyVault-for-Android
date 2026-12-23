@@ -173,9 +173,13 @@ internal class IdentityServiceImpl(
 
     override suspend fun sendVerificationEmail(
         body: SendVerificationEmailRequestJson,
+        baseIdentityUrl: String?,
     ): Result<SendVerificationEmailResponseJson> {
         return unauthenticatedIdentityApi
-            .sendVerificationEmail(body = body)
+            .sendVerificationEmail(
+                body = body,
+                baseUrlTag = ExplicitBaseUrlTag(baseIdentityUrl),
+            )
             .toResult()
             .map { SendVerificationEmailResponseJson.Success(it?.content) }
             .recoverCatching { throwable ->
@@ -191,9 +195,11 @@ internal class IdentityServiceImpl(
 
     override suspend fun verifyEmailRegistrationToken(
         body: VerifyEmailTokenRequestJson,
+        baseIdentityUrl: String?,
     ): Result<VerifyEmailTokenResponseJson> = unauthenticatedIdentityApi
         .verifyEmailToken(
             body = body,
+            baseUrlTag = ExplicitBaseUrlTag(baseIdentityUrl),
         )
         .toResult()
         .map { VerifyEmailTokenResponseJson.Valid }

@@ -85,10 +85,12 @@ internal interface UnauthenticatedIdentityApi {
     @POST("/accounts/register/send-verification-email")
     suspend fun sendVerificationEmail(
         @Body body: SendVerificationEmailRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<JsonPrimitive?>
 
     @POST("/accounts/register/verification-email-clicked")
     suspend fun verifyEmailToken(
         @Body body: VerifyEmailTokenRequestJson,
+        @Tag baseUrlTag: ExplicitBaseUrlTag,
     ): NetworkResult<Unit>
 }

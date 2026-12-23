@@ -150,7 +150,7 @@ fun AddEditSendScreen(
                                     viewModel.trySendAction(AddEditSendAction.CopyLinkClick)
                                 },
                             )
-                                .takeIf { !state.policyDisablesSend },
+                                .takeIf { !state.policyDisablesSend && !state.isSendLinkMissing },
                             OverflowMenuItemData(
                                 text = stringResource(id = BitwardenString.share_link),
                                 isExternalLink = true,
@@ -158,7 +158,7 @@ fun AddEditSendScreen(
                                     viewModel.trySendAction(AddEditSendAction.ShareLinkClick)
                                 },
                             )
-                                .takeIf { !state.policyDisablesSend },
+                                .takeIf { !state.policyDisablesSend && !state.isSendLinkMissing },
                         ),
                     )
                 },

@@ -3,6 +3,7 @@ package com.x8bit.bitwarden.ui.auth.feature.masterpasswordhint
 import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.util.Text
@@ -28,7 +29,7 @@ private const val KEY_STATE = "state"
  */
 @HiltViewModel(assistedFactory = MasterPasswordHintViewModel.Factory::class)
 class MasterPasswordHintViewModel @AssistedInject constructor(
-    @Assisted route: AuthGraph.MasterPasswordHintRoute,
+    @Assisted private val route: AuthGraph.MasterPasswordHintRoute,
     private val authRepository: AuthRepository,
     private val savedStateHandle: SavedStateHandle,
     private val networkConnectionManager: NetworkConnectionManager,
@@ -127,7 +128,11 @@ class MasterPasswordHintViewModel @AssistedInject constructor(
         }
 
         viewModelScope.launch {
-            val result = authRepository.passwordHintRequest(email)
+            val result = authRepository.passwordHintRequest(
+                email = email,
+                // The server the sign-in started on, also if another one is selected since.
+                environment = route.environmentUrlData.toEnvironmentUrls(),
+            )
             sendAction(MasterPasswordHintAction.Internal.PasswordHintResultReceive(result))
         }
     }

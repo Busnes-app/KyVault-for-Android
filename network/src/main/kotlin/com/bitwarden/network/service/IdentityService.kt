@@ -74,10 +74,11 @@ interface IdentityService {
     ): Result<RefreshTokenResponseJson>
 
     /**
-     * Send a verification email.
+     * Send a verification email from the identity server at [baseIdentityUrl].
      */
     suspend fun sendVerificationEmail(
         body: SendVerificationEmailRequestJson,
+        baseIdentityUrl: String?,
     ): Result<SendVerificationEmailResponseJson>
 
     /**
@@ -91,9 +92,10 @@ interface IdentityService {
 
     /**
      * Makes request to verify email registration token. If the token provided is
-     * still valid will return success.
+     * still valid will return success. It is sent to the identity server at [baseIdentityUrl].
      */
     suspend fun verifyEmailRegistrationToken(
         body: VerifyEmailTokenRequestJson,
+        baseIdentityUrl: String?,
     ): Result<VerifyEmailTokenResponseJson>
 }

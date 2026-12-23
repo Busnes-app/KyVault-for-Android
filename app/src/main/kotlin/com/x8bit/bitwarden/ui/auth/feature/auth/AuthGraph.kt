@@ -1,6 +1,7 @@
 package com.x8bit.bitwarden.ui.auth.feature.auth
 
 import androidx.navigation3.runtime.NavKey
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.x8bit.bitwarden.ui.auth.feature.loginwithdevice.model.LoginWithDeviceType
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.model.UnlockType
 import com.x8bit.bitwarden.ui.platform.feature.settings.PreAuthSettingsGraph
@@ -63,12 +64,14 @@ sealed class AuthGraph : NavKey {
     ) : AuthGraph()
 
     /**
-     * The type-safe route for the login with device screen.
+     * The type-safe route for the login with device screen. The [environmentUrlData] is the server
+     * the sign-in started on, or null when it did not start from the login screen.
      */
     @Serializable
     data class LoginWithDeviceRoute(
         val emailAddress: String,
         val loginType: LoginWithDeviceType,
+        val environmentUrlData: EnvironmentUrlDataJson? = null,
     ) : AuthGraph()
 
     /**
@@ -83,11 +86,13 @@ sealed class AuthGraph : NavKey {
     ) : AuthGraph()
 
     /**
-     * The type-safe route for the enterprise sign-on screen.
+     * The type-safe route for the enterprise sign-on screen. The [environmentUrlData] is the server
+     * the sign-in started on, or null when it did not start from the login screen.
      */
     @Serializable
     data class EnterpriseSignOnRoute(
         val emailAddress: String,
+        val environmentUrlData: EnvironmentUrlDataJson? = null,
     ) : AuthGraph()
 
     /**
@@ -108,6 +113,7 @@ sealed class AuthGraph : NavKey {
     @Serializable
     data class MasterPasswordHintRoute(
         val emailAddress: String,
+        val environmentUrlData: EnvironmentUrlDataJson,
     ) : AuthGraph()
 
     /**

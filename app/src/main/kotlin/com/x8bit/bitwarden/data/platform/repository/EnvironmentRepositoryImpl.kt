@@ -56,9 +56,12 @@ class EnvironmentRepositoryImpl(
     override fun initialize() {
         var lastActiveUserId: String? = null
         var lastAccountEnv: EnvironmentUrlDataJson? = null
+        var isAppStart = true
         authDiskSource
             .userStateFlow
             .onEach { userState ->
+                val wasAppStart = isAppStart
+                isAppStart = false
                 val activeAccount = userState?.activeAccount ?: run {
                     if (lastActiveUserId != null &&
                         KyBrandConfig.isKrotriBrand &&
@@ -77,6 +80,12 @@ class EnvironmentRepositoryImpl(
                 val activeUserId = userState.activeUserId
                 val accountEnv = activeAccount.settings.environmentUrlData
                 when {
+                    // A signed-out account opens the sign-in screens again after a restart, so the
+                    // server selected there stays selected.
+                    wasAppStart &&
+                        environmentDiskSource.preAuthEnvironmentUrlData != null &&
+                        authDiskSource.getAccountTokens(activeUserId)?.isLoggedIn != true -> Unit
+
                     accountEnv != null -> {
                         // If the active account has environment data, use it as the current value.
                         // Only when the account or its server changed: any other update (such as a
@@ -110,7 +119,7 @@ class EnvironmentRepositoryImpl(
         return true
     }
 
-    override fun saveCurrentEnvironmentForEmail(userEmail: String) =
+    override fun saveEnvironmentForEmail(userEmail: String, environment: Environment) =
         environmentDiskSource
             .storePreAuthEnvironmentUrlDataForEmail(
                 userEmail = userEmail,

@@ -1,10 +1,12 @@
 package com.bitwarden.network.api
 
+import com.bitwarden.network.interceptor.AuthenticatedUserIdTag
 import com.bitwarden.network.model.NetworkResult
 import com.bitwarden.network.model.PushTokenRequest
 import retrofit2.http.Body
 import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Tag
 
 /**
  * Defines API calls for push tokens.
@@ -14,5 +16,6 @@ internal interface PushApi {
     suspend fun putDeviceToken(
         @Path("appId") appId: String,
         @Body body: PushTokenRequest,
+        @Tag userIdTag: AuthenticatedUserIdTag,
     ): NetworkResult<Unit>
 }

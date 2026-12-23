@@ -34,16 +34,17 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 
 @Suppress("LargeClass")
 class AuthRequestManagerTest {
@@ -102,6 +103,7 @@ class AuthRequestManagerTest {
         runTest {
             fakeAuthDiskSource.userState = mockk {
                 every { activeUserId } returns "userId"
+                every { activeAccount.profile.userId } returns USER_ID
                 every { activeAccount.settings.environmentUrlData } returns
                     EnvironmentUrlDataJson(base = "https://account.example")
             }
@@ -145,6 +147,7 @@ class AuthRequestManagerTest {
                 fingerprint = AUTH_REQUEST_RESPONSE.fingerprint,
                 authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
                 baseApiUrl = baseApiUrl,
+                userId = USER_ID.takeIf { isSso },
             )
         } returns authRequest.asSuccess()
         coEvery {
@@ -153,6 +156,7 @@ class AuthRequestManagerTest {
                 accessCode = AUTH_REQUEST_RESPONSE.accessCode,
                 isSso = isSso,
                 baseApiUrl = baseApiUrl,
+                userId = USER_ID.takeIf { isSso },
             )
         } returns authRequest.copy(requestApproved = true).asSuccess()
     }
@@ -176,6 +180,7 @@ class AuthRequestManagerTest {
                     fingerprint = authRequestResponse.fingerprint,
                     authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
                     baseApiUrl = "https://api.bitwarden.com",
+                    userId = null,
                 )
             } returns error.asFailure()
 
@@ -237,6 +242,7 @@ class AuthRequestManagerTest {
                     fingerprint = authRequestResponse.fingerprint,
                     authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
                     baseApiUrl = "https://api.bitwarden.com",
+                    userId = null,
                 )
             } returns authRequestResponseJson.asSuccess()
             coEvery {
@@ -245,6 +251,7 @@ class AuthRequestManagerTest {
                     accessCode = authRequestResponse.accessCode,
                     isSso = false,
                     baseApiUrl = "https://api.bitwarden.com",
+                    userId = null,
                 )
             } returnsMany listOf(
                 authRequestResponseJson.asSuccess(),
@@ -316,6 +323,7 @@ class AuthRequestManagerTest {
                     fingerprint = authRequestResponse.fingerprint,
                     authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
                     baseApiUrl = "https://api.bitwarden.com",
+                    userId = null,
                 )
             } returns pendingJson.asSuccess()
             coEvery {
@@ -324,6 +332,7 @@ class AuthRequestManagerTest {
                     accessCode = authRequestResponse.accessCode,
                     isSso = false,
                     baseApiUrl = "https://api.bitwarden.com",
+                    userId = null,
                 )
             } returns pendingJson.copy(requestApproved = true).asSuccess()
 
@@ -340,7 +349,7 @@ class AuthRequestManagerTest {
                     testScheduler.advanceTimeBy(delayTimeMillis = 60_000L)
                     testScheduler.runCurrent()
                     coVerify(exactly = 0) {
-                        newAuthRequestService.getAuthRequestUpdate(any(), any(), any(), any())
+                        newAuthRequestService.getAuthRequestUpdate(any(), any(), any(), any(), any())
                     }
                     expectNoEvents()
 
@@ -405,6 +414,7 @@ class AuthRequestManagerTest {
             coEvery {
                 authRequestsService.getAuthRequest(
                     requestId = authRequest.id,
+                    userId = USER_ID,
                 )
             } returns authRequestResponseJson.asSuccess()
             coEvery {
@@ -413,6 +423,7 @@ class AuthRequestManagerTest {
                     accessCode = authRequestResponse.accessCode,
                     isSso = true,
                     baseApiUrl = "https://api.bitwarden.com",
+                    userId = USER_ID,
                 )
             } returnsMany listOf(
                 authRequestResponseJson.asSuccess(),
@@ -487,6 +498,7 @@ class AuthRequestManagerTest {
                     fingerprint = authRequestResponse.fingerprint,
                     authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
                     baseApiUrl = "https://api.bitwarden.com",
+                    userId = null,
                 )
             } returns authRequestResponseJson.asSuccess()
             coEvery {
@@ -495,6 +507,7 @@ class AuthRequestManagerTest {
                     accessCode = authRequestResponse.accessCode,
                     isSso = false,
                     baseApiUrl = "https://api.bitwarden.com",
+                    userId = null,
                 )
             } returns updatedAuthRequestResponseJson.asSuccess()
 
@@ -558,6 +571,7 @@ class AuthRequestManagerTest {
                     fingerprint = authRequestResponse.fingerprint,
                     authRequestType = AuthRequestTypeJson.ADMIN_APPROVAL,
                     baseApiUrl = "https://api.bitwarden.com",
+                    userId = USER_ID,
                 )
             } returns authRequestResponseJson.asSuccess()
             coEvery {
@@ -566,6 +580,7 @@ class AuthRequestManagerTest {
                     accessCode = authRequestResponse.accessCode,
                     isSso = true,
                     baseApiUrl = "https://api.bitwarden.com",
+                    userId = USER_ID,
                 )
             } returns updatedAuthRequestResponseJson.asSuccess()
 
@@ -591,6 +606,68 @@ class AuthRequestManagerTest {
                         userId = USER_ID,
                         pendingAuthRequest = null,
                     )
+                    awaitComplete()
+                }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `createAuthRequestWithUpdates for an admin approval should stay with its account after a switch`() =
+        runTest {
+            val otherUserId = "otherUserId"
+            val userState = SINGLE_USER_STATE.copy(
+                accounts = SINGLE_USER_STATE.accounts +
+                    (otherUserId to SINGLE_USER_STATE.accounts.getValue(USER_ID)),
+            )
+            fakeAuthDiskSource.userState = userState
+            val pending = AUTH_REQUESTS_RESPONSE_JSON_AUTH_RESPONSE.copy(
+                creationDate = fixedClock.instant(),
+                responseDate = null,
+                requestApproved = false,
+            )
+            coEvery {
+                authSdkSource.getNewAuthRequest(email = EMAIL)
+            } returns AUTH_REQUEST_RESPONSE.asSuccess()
+            coEvery {
+                newAuthRequestService.createAuthRequest(
+                    email = EMAIL,
+                    publicKey = any(),
+                    deviceId = any(),
+                    accessCode = any(),
+                    fingerprint = any(),
+                    authRequestType = AuthRequestTypeJson.ADMIN_APPROVAL,
+                    baseApiUrl = any(),
+                    userId = USER_ID,
+                )
+            } answers {
+                // Another account becomes active while the server answers.
+                fakeAuthDiskSource.userState = userState.copy(activeUserId = otherUserId)
+                pending.asSuccess()
+            }
+            coEvery {
+                newAuthRequestService.getAuthRequestUpdate(any(), any(), true, any(), USER_ID)
+            } returns pending.copy(requestApproved = true).asSuccess()
+
+            repository
+                .createAuthRequestWithUpdates(
+                    email = EMAIL,
+                    authRequestType = AuthRequestType.SSO_ADMIN_APPROVAL,
+                    environment = Environment.Prod.Us,
+                )
+                .test {
+                    assertTrue(awaitItem() is CreateAuthRequestResult.Update)
+                    fakeAuthDiskSource.assertPendingAuthRequest(
+                        userId = USER_ID,
+                        pendingAuthRequest = PendingAuthRequestJson(
+                            requestId = pending.id,
+                            requestPrivateKey = AUTH_REQUEST_RESPONSE.privateKey,
+                            requestAccessCode = AUTH_REQUEST_RESPONSE.accessCode,
+                            requestFingerprint = AUTH_REQUEST_RESPONSE.fingerprint,
+                        ),
+                    )
+                    assertNull(fakeAuthDiskSource.getPendingAuthRequest(userId = otherUserId))
+                    assertTrue(awaitItem() is CreateAuthRequestResult.Success)
+                    assertNull(fakeAuthDiskSource.getPendingAuthRequest(userId = USER_ID))
                     awaitComplete()
                 }
         }
@@ -1212,13 +1289,13 @@ class AuthRequestManagerTest {
     fun `getAuthRequestIfApproved should return failure when service returns failure`() = runTest {
         val requestId = "requestId"
         coEvery {
-            authRequestsService.getAuthRequest(requestId)
+            authRequestsService.getAuthRequest(requestId, USER_ID)
         } returns Throwable("Fail").asFailure()
 
-        val result = repository.getAuthRequestIfApproved(requestId)
+        val result = repository.getAuthRequestIfApproved(requestId, USER_ID)
 
         coVerify(exactly = 1) {
-            authRequestsService.getAuthRequest(requestId)
+            authRequestsService.getAuthRequest(requestId, USER_ID)
         }
         assertTrue(result.isFailure)
     }
@@ -1227,12 +1304,12 @@ class AuthRequestManagerTest {
     fun `getAuthRequestIfApproved should return failure when request is not approved`() = runTest {
         val requestId = "requestId"
         val response = AUTH_REQUESTS_RESPONSE_JSON_AUTH_RESPONSE.copy(requestApproved = false)
-        coEvery { authRequestsService.getAuthRequest(requestId) } returns response.asSuccess()
+        coEvery { authRequestsService.getAuthRequest(requestId, USER_ID) } returns response.asSuccess()
 
-        val result = repository.getAuthRequestIfApproved(requestId)
+        val result = repository.getAuthRequestIfApproved(requestId, USER_ID)
 
         coVerify(exactly = 1) {
-            authRequestsService.getAuthRequest(requestId)
+            authRequestsService.getAuthRequest(requestId, USER_ID)
         }
         assertTrue(result.isFailure)
     }
@@ -1242,7 +1319,7 @@ class AuthRequestManagerTest {
         val requestId = "requestId"
         fakeAuthDiskSource.userState = SINGLE_USER_STATE
         coEvery {
-            authRequestsService.getAuthRequest(requestId)
+            authRequestsService.getAuthRequest(requestId, USER_ID)
         } returns AUTH_REQUESTS_RESPONSE_JSON_AUTH_RESPONSE.asSuccess()
         fakeAuthDiskSource.userState = SINGLE_USER_STATE
         coEvery {
@@ -1252,10 +1329,10 @@ class AuthRequestManagerTest {
             )
         } returns FINGER_PRINT.asSuccess()
 
-        val result = repository.getAuthRequestIfApproved(requestId)
+        val result = repository.getAuthRequestIfApproved(requestId, USER_ID)
 
         coVerify(exactly = 1) {
-            authRequestsService.getAuthRequest(requestId)
+            authRequestsService.getAuthRequest(requestId, USER_ID)
             authSdkSource.getUserFingerprint(
                 email = EMAIL,
                 publicKey = AUTH_REQUESTS_RESPONSE_JSON_AUTH_RESPONSE.publicKey,
@@ -1389,6 +1466,7 @@ class AuthRequestManagerTest {
         } returns encodedKey.asSuccess()
         coEvery {
             authRequestsService.updateAuthRequest(
+                userId = USER_ID,
                 requestId = requestId,
                 masterPasswordHash = null,
                 key = encodedKey,
@@ -1448,6 +1526,7 @@ class AuthRequestManagerTest {
         } returns encodedKey.asSuccess()
         coEvery {
             authRequestsService.updateAuthRequest(
+                userId = USER_ID,
                 requestId = requestId,
                 masterPasswordHash = null,
                 key = encodedKey,
@@ -1467,6 +1546,7 @@ class AuthRequestManagerTest {
         coVerify(exactly = 1) {
             vaultSdkSource.getAuthRequestKey(publicKey = PUBLIC_KEY, userId = USER_ID)
             authRequestsService.updateAuthRequest(
+                userId = USER_ID,
                 requestId = requestId,
                 masterPasswordHash = null,
                 key = encodedKey,

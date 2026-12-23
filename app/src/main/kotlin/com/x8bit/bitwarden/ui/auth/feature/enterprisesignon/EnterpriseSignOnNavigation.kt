@@ -2,6 +2,7 @@ package com.x8bit.bitwarden.ui.auth.feature.enterprisesignon
 
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.EntryProviderScope
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.ui.platform.navigation.NavigationController
 import com.bitwarden.ui.platform.navigation.util.slideUpEntry
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
@@ -11,8 +12,14 @@ import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
  */
 fun NavigationController<AuthGraph>.navigateToEnterpriseSignOn(
     emailAddress: String,
+    environmentUrlData: EnvironmentUrlDataJson,
 ) {
-    this.navigate(route = AuthGraph.EnterpriseSignOnRoute(emailAddress = emailAddress))
+    this.navigate(
+        route = AuthGraph.EnterpriseSignOnRoute(
+            emailAddress = emailAddress,
+            environmentUrlData = environmentUrlData,
+        ),
+    )
 }
 
 /**

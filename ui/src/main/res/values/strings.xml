@@ -597,6 +597,7 @@ Scanning will happen automatically.</string>
 select Add TOTP to store the key safely</string>
     <string name="never_lock_warning">Setting your lock options to “Never” keeps your vault available to anyone with access to your device. If you use this option, you should ensure that you keep your device properly protected.</string>
     <string name="environment_page_urls_error">One or more of the URLs entered are invalid. Please revise it and try to save again.</string>
+    <string name="send_link_unavailable">This account\'s server has no web vault address, so there is no Send link to copy or share. You can add the address in the server settings when you next sign in.</string>
     <string name="environment_page_incomplete_urls_error">Enter a Server URL, or fill in all custom service URLs (Web Vault, API, Identity, and Icons).</string>
     <string name="generic_error_message">We were unable to process your request. Please try again or contact us.</string>
     <string name="allow_screen_capture">Allow screen capture</string>

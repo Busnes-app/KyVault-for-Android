@@ -283,6 +283,7 @@ interface AuthRepository :
      */
     suspend fun passwordHintRequest(
         email: String,
+        environment: Environment,
     ): PasswordHintResult
 
     /**
@@ -388,6 +389,7 @@ interface AuthRepository :
         email: String,
         name: String,
         receiveMarketingEmails: Boolean,
+        environment: Environment,
     ): SendVerificationEmailResult
 
     /**
@@ -396,5 +398,6 @@ interface AuthRepository :
     suspend fun validateEmailToken(
         email: String,
         token: String,
+        environment: Environment,
     ): EmailTokenResult
 }

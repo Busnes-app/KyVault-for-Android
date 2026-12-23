@@ -4,6 +4,7 @@ import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.components.snackbar.model.BitwardenSnackbarData
 import com.bitwarden.ui.platform.manager.snackbar.SnackbarRelayManager
@@ -69,7 +70,7 @@ class LoginWithDeviceViewModel @AssistedInject constructor(
      * The server this sign-in started on, used for every request until the account is stored.
      */
     private val environment: Environment = savedStateHandle.getOrSaveSignInEnvironment {
-        environmentRepository.environment
+        route.environmentUrlData?.toEnvironmentUrls() ?: environmentRepository.environment
     }
 
     private var authJob: Job = Job().apply { complete() }

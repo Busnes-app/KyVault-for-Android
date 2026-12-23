@@ -632,7 +632,10 @@ class LoginViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(LoginAction.MasterPasswordHintClick)
             assertEquals(DEFAULT_STATE, viewModel.stateFlow.value)
             assertEquals(
-                LoginEvent.NavigateToMasterPasswordHint(EMAIL),
+                LoginEvent.NavigateToMasterPasswordHint(
+                    emailAddress = EMAIL,
+                    environmentUrlData = Environment.Prod.Us.environmentUrlData,
+                ),
                 awaitItem(),
             )
         }
@@ -645,7 +648,10 @@ class LoginViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(LoginAction.LoginWithDeviceButtonClick)
             assertEquals(DEFAULT_STATE, viewModel.stateFlow.value)
             assertEquals(
-                LoginEvent.NavigateToLoginWithDevice(EMAIL),
+                LoginEvent.NavigateToLoginWithDevice(
+                    emailAddress = EMAIL,
+                    environmentUrlData = Environment.Prod.Us.environmentUrlData,
+                ),
                 awaitItem(),
             )
         }
@@ -658,7 +664,10 @@ class LoginViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(LoginAction.SingleSignOnClick)
             assertEquals(DEFAULT_STATE, viewModel.stateFlow.value)
             assertEquals(
-                LoginEvent.NavigateToEnterpriseSignOn("test@gmail.com"),
+                LoginEvent.NavigateToEnterpriseSignOn(
+                    emailAddress = EMAIL,
+                    environmentUrlData = Environment.Prod.Us.environmentUrlData,
+                ),
                 awaitItem(),
             )
         }

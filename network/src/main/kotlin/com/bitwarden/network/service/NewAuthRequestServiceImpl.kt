@@ -3,6 +3,7 @@ package com.bitwarden.network.service
 import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.network.api.AuthenticatedAuthRequestsApi
 import com.bitwarden.network.api.UnauthenticatedAuthRequestsApi
+import com.bitwarden.network.interceptor.AuthenticatedUserIdTag
 import com.bitwarden.network.interceptor.ExplicitBaseUrlTag
 import com.bitwarden.network.model.AuthRequestRequestJson
 import com.bitwarden.network.model.AuthRequestTypeJson
@@ -24,6 +25,7 @@ internal class NewAuthRequestServiceImpl(
         fingerprint: String,
         authRequestType: AuthRequestTypeJson,
         baseApiUrl: String?,
+        userId: String?,
     ): Result<AuthRequestsResponseJson.AuthRequest> =
         when (authRequestType) {
             AuthRequestTypeJson.LOGIN_WITH_DEVICE -> {
@@ -59,6 +61,7 @@ internal class NewAuthRequestServiceImpl(
                             fingerprint = fingerprint,
                             type = authRequestType,
                         ),
+                        userIdTag = userId?.let { AuthenticatedUserIdTag(userId = it) },
                     )
                     .toResult()
             }
@@ -69,10 +72,14 @@ internal class NewAuthRequestServiceImpl(
         accessCode: String,
         isSso: Boolean,
         baseApiUrl: String?,
+        userId: String?,
     ): Result<AuthRequestsResponseJson.AuthRequest> =
         if (isSso) {
             authenticatedAuthRequestsApi
-                .getAuthRequest(requestId = requestId)
+                .getAuthRequest(
+                    requestId = requestId,
+                    userIdTag = userId?.let { AuthenticatedUserIdTag(userId = it) },
+                )
                 .toResult()
         } else {
             unauthenticatedAuthRequestsApi

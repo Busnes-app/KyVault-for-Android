@@ -1274,6 +1274,24 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
         }
 
     @Test
+    fun `the email address should go to the server of the login screen when another one is selected`() =
+        runTest {
+            environmentRepository.environment = Environment.Prod.Eu
+
+            createViewModel(environmentUrlData = STARTED_ENVIRONMENT.environmentUrlData)
+
+            coVerify(exactly = 1) {
+                authRepository.getVerifiedOrganizationDomainSsoDetails(
+                    email = DEFAULT_EMAIL,
+                    environment = STARTED_ENVIRONMENT,
+                )
+            }
+            coVerify(exactly = 0) {
+                authRepository.getVerifiedOrganizationDomainSsoDetails(any(), Environment.Prod.Eu)
+            }
+        }
+
+    @Test
     fun `all steps should stay on the server the sign-in started on, also after recreation`() =
         runTest {
             environmentRepository.environment = STARTED_ENVIRONMENT
@@ -1356,8 +1374,12 @@ class EnterpriseSignOnViewModelTest : BaseViewModelTest() {
         },
         isNetworkConnected: Boolean = true,
         dismissInitialDialog: Boolean = true,
+        environmentUrlData: EnvironmentUrlDataJson? = null,
     ): EnterpriseSignOnViewModel = EnterpriseSignOnViewModel(
-        route = AuthGraph.EnterpriseSignOnRoute(emailAddress = DEFAULT_EMAIL),
+        route = AuthGraph.EnterpriseSignOnRoute(
+            emailAddress = DEFAULT_EMAIL,
+            environmentUrlData = environmentUrlData,
+        ),
         authRepository = authRepository,
         environmentRepository = environmentRepository,
         generatorRepository = generatorRepository,

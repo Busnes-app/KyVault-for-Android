@@ -100,9 +100,13 @@ internal class AccountsServiceImpl(
 
     override suspend fun requestPasswordHint(
         email: String,
+        baseApiUrl: String?,
     ): Result<PasswordHintResponseJson> =
         unauthenticatedAccountsApi
-            .passwordHintRequest(PasswordHintRequestJson(email))
+            .passwordHintRequest(
+                body = PasswordHintRequestJson(email),
+                baseUrlTag = ExplicitBaseUrlTag(baseApiUrl),
+            )
             .toResult()
             .map { PasswordHintResponseJson.Success }
             .recoverCatching { throwable ->

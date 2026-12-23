@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.baseIdentityUrlOrNull
 import com.bitwarden.data.repository.util.baseWebVaultUrlOrNull
+import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.manager.intent.model.AuthTabData
 import com.bitwarden.ui.platform.resource.BitwardenString
@@ -86,7 +87,7 @@ class EnterpriseSignOnViewModel @AssistedInject constructor(
      * The server this sign-in started on, used for every step until the account is stored.
      */
     private val environment: Environment = savedStateHandle.getOrSaveSignInEnvironment {
-        environmentRepository.environment
+        route.environmentUrlData?.toEnvironmentUrls() ?: environmentRepository.environment
     }
 
     private var savedSsoCallbackResult: SsoCallbackResult?

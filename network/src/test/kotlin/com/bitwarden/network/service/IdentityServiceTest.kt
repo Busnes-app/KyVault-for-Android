@@ -338,7 +338,10 @@ class IdentityServiceTest : BaseServiceTest() {
     fun `sendVerificationEmail should return a string when response is populated success`() =
         runTest {
             server.enqueue(MockResponse().setResponseCode(200).setBody(EMAIL_TOKEN))
-            val result = identityService.sendVerificationEmail(SEND_VERIFICATION_EMAIL_REQUEST)
+            val result = identityService.sendVerificationEmail(
+                body = SEND_VERIFICATION_EMAIL_REQUEST,
+                baseIdentityUrl = null,
+            )
             assertEquals(
                 SendVerificationEmailResponseJson
                     .Success(JsonPrimitive(EMAIL_TOKEN).content)
@@ -350,14 +353,20 @@ class IdentityServiceTest : BaseServiceTest() {
     @Test
     fun `sendVerificationEmail should return null when response is empty success`() = runTest {
         server.enqueue(MockResponse().setResponseCode(204))
-        val result = identityService.sendVerificationEmail(SEND_VERIFICATION_EMAIL_REQUEST)
+        val result = identityService.sendVerificationEmail(
+                body = SEND_VERIFICATION_EMAIL_REQUEST,
+                baseIdentityUrl = null,
+            )
         assertEquals(SendVerificationEmailResponseJson.Success(null).asSuccess(), result)
     }
 
     @Test
     fun `sendVerificationEmail should return an error when response is an error`() = runTest {
         server.enqueue(MockResponse().setResponseCode(400))
-        val result = identityService.sendVerificationEmail(SEND_VERIFICATION_EMAIL_REQUEST)
+        val result = identityService.sendVerificationEmail(
+                body = SEND_VERIFICATION_EMAIL_REQUEST,
+                baseIdentityUrl = null,
+            )
         assertTrue(result.isFailure)
     }
 
@@ -369,6 +378,7 @@ class IdentityServiceTest : BaseServiceTest() {
                 token = EMAIL_TOKEN,
                 email = EMAIL,
             ),
+            baseIdentityUrl = null,
         )
         assertTrue(result.isSuccess)
     }
@@ -388,6 +398,7 @@ class IdentityServiceTest : BaseServiceTest() {
                 token = EMAIL_TOKEN,
                 email = EMAIL,
             ),
+            baseIdentityUrl = null,
         )
         assertTrue(result.isSuccess)
         assertEquals(
@@ -408,6 +419,7 @@ class IdentityServiceTest : BaseServiceTest() {
                     token = EMAIL_TOKEN,
                     email = EMAIL,
                 ),
+                baseIdentityUrl = null,
             )
             assertTrue(result.isSuccess)
             assertEquals(
@@ -424,6 +436,7 @@ class IdentityServiceTest : BaseServiceTest() {
                 email = EMAIL,
                 token = EMAIL_TOKEN,
             ),
+            baseIdentityUrl = null,
         )
         assertTrue(result.isFailure)
     }

@@ -7,14 +7,23 @@ import com.bitwarden.network.exception.MissingBaseUrlException
 import com.bitwarden.network.model.AuthRequestTypeJson
 import com.bitwarden.network.model.AuthTokenData
 import com.bitwarden.network.model.IdentityTokenAuthModel
+import com.bitwarden.network.model.PushTokenRequest
+import com.bitwarden.network.model.SendVerificationEmailRequestJson
+import com.bitwarden.network.model.VerifyEmailTokenRequestJson
 import com.bitwarden.network.provider.RefreshTokenProvider
+import com.bitwarden.network.service.AccountsServiceImpl
+import com.bitwarden.network.service.AuthRequestsServiceImpl
 import com.bitwarden.network.service.DevicesServiceImpl
 import com.bitwarden.network.service.IdentityServiceImpl
 import com.bitwarden.network.service.NewAuthRequestServiceImpl
 import com.bitwarden.network.service.OrganizationServiceImpl
+import com.bitwarden.network.service.PushServiceImpl
 import com.bitwarden.network.util.DeviceModelProvider
 import io.mockk.every
 import io.mockk.mockk
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -30,9 +39,6 @@ import org.junit.jupiter.api.Test
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.create
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneOffset
 
 /**
  * End-to-end HTTP routing tests confirming that token-bearing requests go to the token owner's
@@ -226,6 +232,13 @@ class AccountRoutingEndToEndTest {
             authenticatedDevicesApi = mockk(),
             unauthenticatedDevicesApi = apiRetrofit.create(),
         )
+        val accountsService = AccountsServiceImpl(
+            unauthenticatedAccountsApi = apiRetrofit.create(),
+            authenticatedAccountsApi = mockk(),
+            unauthenticatedKeyConnectorApi = mockk(),
+            authenticatedKeyConnectorApi = mockk(),
+            json = json,
+        )
         val sendAll: suspend (String?) -> List<Result<*>> = { origin ->
             val apiUrl = origin?.let { "$it/api" }
             val identityUrl = origin?.let { "$it/identity" }
@@ -252,12 +265,22 @@ class AccountRoutingEndToEndTest {
                     fingerprint = "fingerprint",
                     authRequestType = AuthRequestTypeJson.LOGIN_WITH_DEVICE,
                     baseApiUrl = apiUrl,
+                    userId = null,
                 ),
-                newAuthRequestService.getAuthRequestUpdate("1", "access", false, apiUrl),
+                newAuthRequestService.getAuthRequestUpdate("1", "access", false, apiUrl, null),
+                accountsService.requestPasswordHint("email", apiUrl),
+                identityService.sendVerificationEmail(
+                    body = SendVerificationEmailRequestJson("email", null, false),
+                    baseIdentityUrl = identityUrl,
+                ),
+                identityService.verifyEmailRegistrationToken(
+                    body = VerifyEmailTokenRequestJson(email = "email", token = "token"),
+                    baseIdentityUrl = identityUrl,
+                ),
             )
         }
 
-        repeat(6) { accountAServer.enqueue(MockResponse().setResponseCode(500)) }
+        repeat(9) { accountAServer.enqueue(MockResponse().setResponseCode(500)) }
         sendAll(startedOrigin)
         assertEquals(
             listOf(
@@ -267,6 +290,9 @@ class AccountRoutingEndToEndTest {
                 "/api/devices/knowndevice",
                 "/api/auth-requests",
                 "/api/auth-requests/1/response?code=access",
+                "/api/accounts/password-hint",
+                "/identity/accounts/register/send-verification-email",
+                "/identity/accounts/register/verification-email-clicked",
             ),
             List(accountAServer.requestCount) { accountAServer.takeRequest().path },
         )
@@ -275,7 +301,104 @@ class AccountRoutingEndToEndTest {
         sendAll(null).forEach {
             assertTrue(it.exceptionOrNull() is MissingBaseUrlException)
         }
-        assertEquals(6, accountAServer.requestCount)
+        assertEquals(9, accountAServer.requestCount)
         assertEquals(0, preAuthServerB.requestCount)
     }
+
+    @Test
+    fun `a request of one account keeps its token and server after another becomes active`() =
+        runTest {
+            val requestOrigin = accountAServer.url("/").toString().trimEnd('/')
+            val activeOrigin = preAuthServerB.url("/").toString().trimEnd('/')
+            fun tokens(id: String) = AuthTokenData(
+                userId = id,
+                accessToken = "access-$id",
+                expiresAtSec = Instant.parse("2026-12-22T13:00:00Z").epochSecond,
+            )
+            val authTokenManager = AuthTokenManager(
+                clock = Clock.fixed(Instant.parse("2026-12-22T12:00:00Z"), ZoneOffset.UTC),
+                authTokenProvider = mockk {
+                    every { getAuthTokenDataOrNull() } returns tokens("active")
+                    every { getAuthTokenDataOrNull("active") } returns tokens("active")
+                    every { getAuthTokenDataOrNull("requester") } returns tokens("requester")
+                    every { getAuthTokenDataOrNull("signed-out") } returns null
+                },
+            )
+            val interceptors = BaseUrlInterceptors(
+                mockk<BaseUrlsProvider> {
+                    every { getBaseApiUrl() } returns "$activeOrigin/api"
+                    every { getBaseApiUrl("active") } returns "$activeOrigin/api"
+                    every { getBaseApiUrl("requester") } returns "$requestOrigin/api"
+                    every { getBaseApiUrl("signed-out") } returns "$requestOrigin/api"
+                },
+            )
+            val json = Json { ignoreUnknownKeys = true }
+            val retrofit = Retrofit.Builder()
+                .baseUrl("https://placeholder.invalid")
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .addCallAdapterFactory(NetworkResultCallAdapterFactory())
+                .client(
+                    OkHttpClient.Builder()
+                        .addInterceptor(authTokenManager)
+                        .addInterceptor(interceptors.apiInterceptor)
+                        .build(),
+                )
+                .build()
+            val newAuthRequestService = NewAuthRequestServiceImpl(
+                authenticatedAuthRequestsApi = retrofit.create(),
+                unauthenticatedAuthRequestsApi = mockk(),
+            )
+            val authRequestsService = AuthRequestsServiceImpl(
+                authenticatedAuthRequestsApi = retrofit.create(),
+            )
+            val pushService = PushServiceImpl(pushApi = retrofit.create(), appId = "app")
+            val sendAll: suspend (String) -> List<Result<*>> = { userId ->
+                listOf(
+                    newAuthRequestService.createAuthRequest(
+                        email = "email",
+                        publicKey = "key",
+                        deviceId = "app",
+                        accessCode = "access",
+                        fingerprint = "fingerprint",
+                        authRequestType = AuthRequestTypeJson.ADMIN_APPROVAL,
+                        baseApiUrl = null,
+                        userId = userId,
+                    ),
+                    newAuthRequestService.getAuthRequestUpdate("1", "access", true, null, userId),
+                    authRequestsService.getAuthRequest(requestId = "2", userId = userId),
+                    authRequestsService.updateAuthRequest(
+                        userId = userId,
+                        requestId = "3",
+                        key = "key",
+                        masterPasswordHash = null,
+                        deviceId = "app",
+                        isApproved = true,
+                    ),
+                    pushService.putDeviceToken(userId = userId, body = PushTokenRequest("push")),
+                )
+            }
+
+            repeat(5) { accountAServer.enqueue(MockResponse().setResponseCode(500)) }
+            sendAll("requester")
+            val requests = List(accountAServer.requestCount) { accountAServer.takeRequest() }
+            assertEquals(
+                listOf(
+                    "/api/auth-requests/admin-request",
+                    "/api/auth-requests/1",
+                    "/api/auth-requests/2",
+                    "/api/auth-requests/3",
+                    "/api/devices/identifier/app/token",
+                ),
+                requests.map { it.path },
+            )
+            assertEquals(
+                setOf("Bearer access-requester"),
+                requests.map { it.getHeader("Authorization") }.toSet(),
+            )
+
+            // An account that signed out meanwhile sends nothing, and never as somebody else.
+            assertTrue(sendAll("signed-out").all { it.isFailure })
+            assertEquals(5, accountAServer.requestCount)
+            assertEquals(0, preAuthServerB.requestCount)
+        }
 }

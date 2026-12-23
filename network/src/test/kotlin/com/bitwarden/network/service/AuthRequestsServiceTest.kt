@@ -55,6 +55,7 @@ class AuthRequestsServiceTest : BaseServiceTest() {
         val response = MockResponse().setResponseCode(400)
         server.enqueue(response)
         val actual = service.updateAuthRequest(
+            userId = "accountId",
             requestId = "userId",
             deviceId = "deviceId",
             key = "secureKey",
@@ -69,6 +70,7 @@ class AuthRequestsServiceTest : BaseServiceTest() {
         val response = MockResponse().setBody(AUTH_REQUEST_RESPONSE_JSON).setResponseCode(200)
         server.enqueue(response)
         val actual = service.updateAuthRequest(
+            userId = "accountId",
             requestId = "userId",
             deviceId = "deviceId",
             key = "secureKey",

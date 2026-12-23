@@ -3,6 +3,7 @@ package com.x8bit.bitwarden.ui.auth.feature.masterpasswordhint
 import androidx.compose.runtime.Composable
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.EntryProviderScope
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.ui.platform.navigation.NavigationController
 import com.bitwarden.ui.platform.navigation.util.slideUpEntry
 import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
@@ -12,8 +13,14 @@ import com.x8bit.bitwarden.ui.auth.feature.auth.AuthGraph
  */
 fun NavigationController<AuthGraph>.navigateToMasterPasswordHint(
     emailAddress: String,
+    environmentUrlData: EnvironmentUrlDataJson,
 ) {
-    this.navigate(route = AuthGraph.MasterPasswordHintRoute(emailAddress = emailAddress))
+    this.navigate(
+        route = AuthGraph.MasterPasswordHintRoute(
+            emailAddress = emailAddress,
+            environmentUrlData = environmentUrlData,
+        ),
+    )
 }
 
 /**

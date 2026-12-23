@@ -1147,8 +1147,14 @@ internal class AuthRepositoryImpl(
             )
     }
 
-    override suspend fun passwordHintRequest(email: String): PasswordHintResult {
-        return accountsService.requestPasswordHint(email).fold(
+    override suspend fun passwordHintRequest(
+        email: String,
+        environment: Environment,
+    ): PasswordHintResult {
+        return accountsService.requestPasswordHint(
+            email = email,
+            baseApiUrl = environment.baseApiUrlOrNull,
+        ).fold(
             onSuccess = {
                 when (it) {
                     is PasswordHintResponseJson.Error -> PasswordHintResult.Error(
@@ -1705,14 +1711,16 @@ internal class AuthRepositoryImpl(
         email: String,
         name: String,
         receiveMarketingEmails: Boolean,
+        environment: Environment,
     ): SendVerificationEmailResult =
         identityService
             .sendVerificationEmail(
-                SendVerificationEmailRequestJson(
+                body = SendVerificationEmailRequestJson(
                     email = email,
                     name = name.takeUnless { it.isBlank() },
                     receiveMarketingEmails = receiveMarketingEmails,
                 ),
+                baseIdentityUrl = environment.baseIdentityUrlOrNull,
             )
             .fold(
                 onSuccess = {
@@ -1732,13 +1740,18 @@ internal class AuthRepositoryImpl(
                 onFailure = { SendVerificationEmailResult.Error(errorMessage = null, error = it) },
             )
 
-    override suspend fun validateEmailToken(email: String, token: String): EmailTokenResult {
+    override suspend fun validateEmailToken(
+        email: String,
+        token: String,
+        environment: Environment,
+    ): EmailTokenResult {
         return identityService
             .verifyEmailRegistrationToken(
                 body = VerifyEmailTokenRequestJson(
                     email = email,
                     token = token,
                 ),
+                baseIdentityUrl = environment.baseIdentityUrlOrNull,
             )
             .fold(
                 onSuccess = {
@@ -1789,16 +1802,40 @@ internal class AuthRepositoryImpl(
             }
 
     /**
-     * Get the remembered two-factor token associated with the user's email, if applicable.
+     * Get the two-factor token that the server of [environment] gave out for the user's email, if
+     * applicable.
      */
-    private fun getRememberedTwoFactorData(email: String): TwoFactorDataModel? =
-        authDiskSource.getTwoFactorToken(email = email)?.let { twoFactorToken ->
+    private fun getRememberedTwoFactorData(
+        email: String,
+        environment: Environment,
+    ): TwoFactorDataModel? = environment
+        .baseIdentityUrlOrNull
+        ?.let { authDiskSource.getTwoFactorToken(email = email, identityUrl = it) }
+        ?.let { twoFactorToken ->
             TwoFactorDataModel(
                 code = twoFactorToken,
                 method = TwoFactorAuthMethod.REMEMBER.value.toString(),
                 remember = false,
             )
         }
+
+    /**
+     * Stores or, when [twoFactorToken] is null, removes the two-factor token of the server of
+     * [environment].
+     */
+    private fun storeRememberedTwoFactorToken(
+        email: String,
+        environment: Environment,
+        twoFactorToken: String?,
+    ) {
+        environment.baseIdentityUrlOrNull?.let {
+            authDiskSource.storeTwoFactorToken(
+                email = email,
+                identityUrl = it,
+                twoFactorToken = twoFactorToken,
+            )
+        }
+    }
 
     //region LoginCommon
 
@@ -1827,7 +1864,8 @@ internal class AuthRepositoryImpl(
             email = email,
             authModel = authModel,
             baseIdentityUrl = environment.baseIdentityUrlOrNull,
-            twoFactorData = twoFactorData ?: getRememberedTwoFactorData(email),
+            twoFactorData = twoFactorData
+                ?: getRememberedTwoFactorData(email = email, environment = environment),
             newDeviceOtp = newDeviceOtp,
         )
         .fold(
@@ -1964,6 +2002,7 @@ internal class AuthRepositoryImpl(
             )
         }
 
+        var isAccountStored = false
         try {
             // The account is not stored until after the unlock, so until then the SDK client cannot
             // look up its server.
@@ -2053,12 +2092,12 @@ internal class AuthRepositoryImpl(
                         }
                         settingsRepository.hasUserLoggedInOrCreatedAccount = true
                         authDiskSource.userState = latestUserStateJson
+                        isAccountStored = true
                     }
                     false
                 }
             }
             if (blockedBeforeUserState) {
-                vaultSdkSource.clearCrypto(userId = userId)
                 return@userStateTransaction LoginResult.Error(
                     errorMessage = "This account uses Krotri sign-in on this device. " +
                         "Please sign in with your Krotri account.",
@@ -2068,6 +2107,9 @@ internal class AuthRepositoryImpl(
                 )
             }
         } finally {
+            // The client was made for the server of this sign-in. Without the account it must not
+            // stay behind for a later one.
+            if (!isAccountStored) vaultSdkSource.clearCrypto(userId = userId)
             vaultKeyringAccountStore?.endOrdinaryLogin(userId)
         }
         password?.let {
@@ -2098,7 +2140,11 @@ internal class AuthRepositoryImpl(
         // remember it, then the API response will return a token that will be used in place
         // of the two-factor code on the next login attempt.
         loginResponse.twoFactorToken?.let {
-            authDiskSource.storeTwoFactorToken(email = email, twoFactorToken = it)
+            storeRememberedTwoFactorToken(
+                email = email,
+                environment = environment,
+                twoFactorToken = it,
+            )
         }
 
         // Set the current organization identifier for use in JIT provisioning.
@@ -2146,7 +2192,11 @@ internal class AuthRepositoryImpl(
         )
 
         // If this error was received, it also means any cached two-factor token is invalid.
-        authDiskSource.storeTwoFactorToken(email = email, twoFactorToken = null)
+        storeRememberedTwoFactorToken(
+            email = email,
+            environment = environment,
+            twoFactorToken = null,
+        )
         return LoginResult.TwoFactorRequired
     }
 
@@ -2347,7 +2397,10 @@ internal class AuthRepositoryImpl(
                 .getPendingAuthRequest(userId = userId)
                 ?: return null
             authRequestManager
-                .getAuthRequestIfApproved(pendingRequest.requestId)
+                .getAuthRequestIfApproved(
+                    requestId = pendingRequest.requestId,
+                    userId = userId,
+                )
                 .getOrNull()
                 ?.let { request ->
                     // For approved requests the key will always be present.

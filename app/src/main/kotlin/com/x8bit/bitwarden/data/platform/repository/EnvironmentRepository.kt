@@ -23,9 +23,9 @@ interface EnvironmentRepository {
     fun initialize()
 
     /**
-     * Stores the current environment for the given [userEmail].
+     * Stores the [environment] a registration started on for the given [userEmail].
      */
-    fun saveCurrentEnvironmentForEmail(userEmail: String)
+    fun saveEnvironmentForEmail(userEmail: String, environment: Environment)
 
     /**
      * Loads the environment for the given [userEmail].

@@ -815,6 +815,36 @@ class AddEditSendViewModelTest : BaseViewModelTest() {
         }
 
     @Test
+    fun `SaveClick on a server without a web vault address should say that there is no link`() =
+        runTest {
+            val viewState = DEFAULT_VIEW_STATE.copy(
+                common = DEFAULT_COMMON_STATE.copy(name = "input"),
+            )
+            val mockSendView = mockk<SendView>()
+            every { viewState.toSendView(clock) } returns mockSendView
+            coEvery {
+                vaultRepository.createSend(sendView = mockSendView, fileUri = null)
+            } returns CreateSendResult.Success(
+                sendView = mockk { every { toSendUrl(DEFAULT_ENVIRONMENT_URL) } returns null },
+            )
+            val viewModel = createViewModel(DEFAULT_STATE.copy(viewState = viewState))
+
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(AddEditSendAction.SaveClick)
+                assertEquals(AddEditSendEvent.NavigateBack, awaitItem())
+                expectNoEvents()
+            }
+            verify(exactly = 1) {
+                snackbarRelayManager.sendSnackbarData(
+                    data = BitwardenSnackbarData(
+                        message = BitwardenString.send_link_unavailable.asText(),
+                    ),
+                    relay = SnackbarRelay.SEND_UPDATED,
+                )
+            }
+        }
+
+    @Test
     fun `SaveClick with createSend failure should show error dialog`() = runTest {
         val viewState = DEFAULT_VIEW_STATE.copy(
             common = DEFAULT_COMMON_STATE.copy(name = "input"),

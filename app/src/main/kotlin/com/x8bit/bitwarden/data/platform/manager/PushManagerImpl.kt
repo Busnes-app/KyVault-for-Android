@@ -389,6 +389,7 @@ internal class PushManagerImpl @Inject constructor(
 
         pushService
             .putDeviceToken(
+                userId = userId,
                 body = PushTokenRequest(token),
             )
             .fold(

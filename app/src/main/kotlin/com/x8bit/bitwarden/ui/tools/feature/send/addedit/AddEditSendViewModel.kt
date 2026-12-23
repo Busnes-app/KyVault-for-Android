@@ -351,13 +351,21 @@ class AddEditSendViewModel @AssistedInject constructor(
             is CreateSendResult.Success -> {
                 mutableStateFlow.update { it.copy(dialogState = null) }
                 navigateBack()
-                sendEvent(
-                    AddEditSendEvent.ShowShareSheet(
-                        message = result.sendView.toSendUrl(state.baseWebSendUrl),
-                    ),
-                )
+                val sendUrl = result.sendView.toSendUrl(state.baseWebSendUrl)
+                if (sendUrl != null) {
+                    sendEvent(AddEditSendEvent.ShowShareSheet(message = sendUrl))
+                } else {
+                    sendSnackbar(message = BitwardenString.send_link_unavailable.asText())
+                }
             }
         }
+    }
+
+    private fun sendSnackbar(message: Text) {
+        snackbarRelayManager.sendSnackbarData(
+            data = BitwardenSnackbarData(message = message),
+            relay = SnackbarRelay.SEND_UPDATED,
+        )
     }
 
     private fun handleUpdateSendResultReceive(
@@ -382,14 +390,14 @@ class AddEditSendViewModel @AssistedInject constructor(
             is UpdateSendResult.Success -> {
                 mutableStateFlow.update { it.copy(dialogState = null) }
                 navigateBack()
-                sendEvent(
-                    AddEditSendEvent.ShowShareSheet(
-                        message = result.sendView.toSendUrl(state.baseWebSendUrl),
-                    ),
-                )
-                snackbarRelayManager.sendSnackbarData(
-                    data = BitwardenSnackbarData(message = BitwardenString.send_updated.asText()),
-                    relay = SnackbarRelay.SEND_UPDATED,
+                val sendUrl = result.sendView.toSendUrl(state.baseWebSendUrl)
+                sendUrl?.let { sendEvent(AddEditSendEvent.ShowShareSheet(message = it)) }
+                sendSnackbar(
+                    message = if (sendUrl != null) {
+                        BitwardenString.send_updated.asText()
+                    } else {
+                        BitwardenString.send_link_unavailable.asText()
+                    },
                 )
             }
         }
@@ -1182,6 +1190,12 @@ data class AddEditSendState(
             is AddEditSendType.CopyItem -> type.sendItemId
             is AddEditSendType.EditItem -> type.sendItemId
         }
+
+    /**
+     * Whether the saved send has no link, because its server has no web vault address.
+     */
+    val isSendLinkMissing: Boolean
+        get() = (viewState as? ViewState.Content)?.let { it.common.sendUrl == null } == true
 
     /**
      * Helper to determine if the currently displayed send has a password already set.

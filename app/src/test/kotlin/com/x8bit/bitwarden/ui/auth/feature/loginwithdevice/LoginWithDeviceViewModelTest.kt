@@ -689,6 +689,27 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
     }
 
     @Test
+    fun `the request should go to the server of the login screen when another one is selected`() {
+        fakeEnvironmentRepository.environment = Environment.Prod.Eu
+        every {
+            authRepository.createAuthRequestWithUpdates(any(), any(), any())
+        } returns mutableCreateAuthRequestWithUpdatesFlow
+
+        createViewModel(environmentUrlData = STARTED_ENVIRONMENT.environmentUrlData)
+
+        verify(exactly = 1) {
+            authRepository.createAuthRequestWithUpdates(
+                email = EMAIL,
+                authRequestType = AuthRequestType.OTHER_DEVICE,
+                environment = STARTED_ENVIRONMENT,
+            )
+        }
+        verify(exactly = 0) {
+            authRepository.createAuthRequestWithUpdates(any(), any(), Environment.Prod.Eu)
+        }
+    }
+
+    @Test
     fun `all requests should stay on the server the sign-in started on, also after recreation`() {
         fakeEnvironmentRepository.environment = STARTED_ENVIRONMENT
         every {
@@ -737,11 +758,13 @@ class LoginWithDeviceViewModelTest : BaseViewModelTest() {
         savedStateHandle: SavedStateHandle = SavedStateHandle().apply {
             set("state", state)
         },
+        environmentUrlData: EnvironmentUrlDataJson? = null,
     ): LoginWithDeviceViewModel =
         LoginWithDeviceViewModel(
             route = AuthGraph.LoginWithDeviceRoute(
                 emailAddress = state?.emailAddress ?: EMAIL,
                 loginType = state?.loginWithDeviceType ?: LoginWithDeviceType.OTHER_DEVICE,
+                environmentUrlData = environmentUrlData,
             ),
             authRepository = authRepository,
             environmentRepository = fakeEnvironmentRepository,

@@ -2,6 +2,8 @@ package com.x8bit.bitwarden.ui.auth.feature.masterpasswordhint
 
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.ui.platform.base.BaseViewModelTest
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.util.asText
@@ -34,7 +36,10 @@ class MasterPasswordHintViewModelTest : BaseViewModelTest() {
         val validEmail = "test@example.com"
         every { networkConnectionManager.isNetworkConnected } returns true
         coEvery {
-            authRepository.passwordHintRequest(validEmail)
+            authRepository.passwordHintRequest(
+                email = validEmail,
+                environment = STARTED_ENVIRONMENT,
+            )
         } returns PasswordHintResult.Success
 
         val viewModel = createViewModel()
@@ -163,12 +168,19 @@ class MasterPasswordHintViewModelTest : BaseViewModelTest() {
     private fun createViewModel(
         state: MasterPasswordHintState? = DEFAULT_STATE,
     ): MasterPasswordHintViewModel = MasterPasswordHintViewModel(
-        route = AuthGraph.MasterPasswordHintRoute(emailAddress = "email"),
+        route = AuthGraph.MasterPasswordHintRoute(
+            emailAddress = "email",
+            environmentUrlData = STARTED_ENVIRONMENT.environmentUrlData,
+        ),
         savedStateHandle = SavedStateHandle().apply { set("state", state) },
         authRepository = authRepository,
         networkConnectionManager = networkConnectionManager,
     )
 }
+
+private val STARTED_ENVIRONMENT: Environment = Environment.SelfHosted(
+    environmentUrlData = EnvironmentUrlDataJson(base = "https://started.example"),
+)
 
 private val DEFAULT_STATE: MasterPasswordHintState = MasterPasswordHintState(
     emailInput = "email",

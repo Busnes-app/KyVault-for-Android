@@ -115,6 +115,32 @@ class SdkClientManagerTest {
     }
 
     @Test
+    fun `a sign-in on another server should replace the cached client`() = runTest {
+        val sdkClientManager = createSdkClientManager()
+        val first = sdkClientManager.getOrCreateClient("userId", Environment.Prod.Eu)
+        assertEquals(first, sdkClientManager.getOrCreateClient("userId", Environment.Prod.Eu))
+
+        val second = sdkClientManager.getOrCreateClient("userId", Environment.Prod.Us)
+
+        assertNotEquals(first, second)
+        verify(exactly = 1) { first.close() }
+        assertEquals(second, sdkClientManager.getOrCreateClient(userId = "userId"))
+        assertEquals(listOf(null, Environment.Prod.Eu, Environment.Prod.Us), clientEnvironments)
+    }
+
+    @Test
+    fun `a sign-in should replace a client made with the stored settings`() = runTest {
+        val sdkClientManager = createSdkClientManager()
+        val stored = sdkClientManager.getOrCreateClient(userId = "userId")
+
+        assertNotEquals(
+            stored,
+            sdkClientManager.getOrCreateClient("userId", Environment.Prod.Us),
+        )
+        verify(exactly = 1) { stored.close() }
+    }
+
+    @Test
     fun `destroyClient should call close on the Client and remove it from the cache`() = runTest {
         val sdkClientManager = createSdkClientManager()
         val userId = "userId"

@@ -448,6 +448,30 @@ class AddEditSendScreenTest : BitwardenComposeTest() {
     }
 
     @Test
+    fun `overflow link buttons should be hidden when the send has no link`() {
+        mutableStateFlow.value = DEFAULT_STATE.copy(
+            addEditSendType = AddEditSendType.EditItem(sendItemId = "sendId"),
+            viewState = DEFAULT_VIEW_STATE.copy(
+                common = DEFAULT_COMMON_STATE.copy(sendUrl = null),
+            ),
+        )
+
+        composeTestRule
+            .onNodeWithContentDescription("More options")
+            .performClick()
+
+        composeTestRule
+            .onNodeWithText("Remove password")
+            .assertIsDisplayed()
+        composeTestRule
+            .onNodeWithText("Copy link")
+            .assertDoesNotExist()
+        composeTestRule
+            .onNodeWithText("Share link")
+            .assertDoesNotExist()
+    }
+
+    @Test
     fun `on overflow remove password button click should send RemovePasswordClick`() {
         mutableStateFlow.value = DEFAULT_STATE.copy(
             addEditSendType = AddEditSendType.EditItem(sendItemId = "sendId"),
@@ -1946,7 +1970,7 @@ private val DEFAULT_COMMON_STATE = AddEditSendState.ViewState.Content.Common(
     isDeactivateChecked = false,
     deletionDate = Instant.parse("2023-10-27T12:00:00Z"),
     expirationDate = null,
-    sendUrl = null,
+    sendUrl = "https://vault.example.com/#/send/accessId/key",
     hasPassword = true,
     isHideEmailAddressEnabled = true,
     sendAuth = SendAuth.None,

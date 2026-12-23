@@ -123,16 +123,23 @@ private fun EntryProviderScope<AuthGraph>.authDestinations(
     )
     loginDestination(
         onNavigateBack = { navigationController.navigateBack() },
-        onNavigateToMasterPasswordHint = { emailAddress ->
-            navigationController.navigateToMasterPasswordHint(emailAddress = emailAddress)
+        onNavigateToMasterPasswordHint = { emailAddress, environmentUrlData ->
+            navigationController.navigateToMasterPasswordHint(
+                emailAddress = emailAddress,
+                environmentUrlData = environmentUrlData,
+            )
         },
-        onNavigateToEnterpriseSignOn = { emailAddress ->
-            navigationController.navigateToEnterpriseSignOn(emailAddress = emailAddress)
+        onNavigateToEnterpriseSignOn = { emailAddress, environmentUrlData ->
+            navigationController.navigateToEnterpriseSignOn(
+                emailAddress = emailAddress,
+                environmentUrlData = environmentUrlData,
+            )
         },
-        onNavigateToLoginWithDevice = { emailAddress ->
+        onNavigateToLoginWithDevice = { emailAddress, environmentUrlData ->
             navigationController.navigateToLoginWithDevice(
                 emailAddress = emailAddress,
                 loginType = LoginWithDeviceType.OTHER_DEVICE,
+                environmentUrlData = environmentUrlData,
             )
         },
         onNavigateToTwoFactorLogin = { emailAddress, password, isNewDeviceVerification ->

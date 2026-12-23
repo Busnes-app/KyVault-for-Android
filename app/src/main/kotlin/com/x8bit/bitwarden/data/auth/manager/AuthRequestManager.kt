@@ -44,7 +44,10 @@ interface AuthRequestManager {
     /**
      * Get an [AuthRequest] by its request ID.
      */
-    suspend fun getAuthRequestIfApproved(requestId: String): Result<AuthRequest>
+    suspend fun getAuthRequestIfApproved(
+        requestId: String,
+        userId: String,
+    ): Result<AuthRequest>
 
     /**
      * Get a list of the current user's [AuthRequest]s.

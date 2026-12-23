@@ -58,7 +58,7 @@ internal class SdkClientManagerImpl(
             }
     },
 ) : SdkClientManager {
-    private val userIdToClientMap = concurrentMapOf<String, Client>()
+    private val userIdToClientMap = concurrentMapOf<String, CachedClient>()
     private val ioScope = CoroutineScope(context = dispatcherManager.io)
     private val globalClientDeferred: Deferred<Client>
 
@@ -83,13 +83,28 @@ internal class SdkClientManagerImpl(
 
     override suspend fun getOrCreateClient(
         userId: String,
-    ): Client = userIdToClientMap.getOrPut(key = userId) { clientProvider(userId, null, null) }
+    ): Client = userIdToClientMap
+        .getOrPut(key = userId) {
+            CachedClient(client = clientProvider(userId, null, null), environment = null)
+        }
+        .client
 
     override suspend fun getOrCreateClient(
         userId: String,
         environment: Environment,
-    ): Client = userIdToClientMap.getOrPut(key = userId) {
-        clientProvider(userId, null, environment)
+    ): Client {
+        // A client keeps the server it was made for, so one made for another server is replaced.
+        userIdToClientMap[userId]
+            ?.takeUnless { it.environment == environment }
+            ?.let { destroyClient(userId = userId) }
+        return userIdToClientMap
+            .getOrPut(key = userId) {
+                CachedClient(
+                    client = clientProvider(userId, null, environment),
+                    environment = environment,
+                )
+            }
+            .client
     }
 
     override suspend fun <T> singleUseClient(
@@ -104,6 +119,16 @@ internal class SdkClientManagerImpl(
     ) {
         userIdToClientMap
             .remove(key = userId)
+            ?.client
             ?.close()
     }
+
+    /**
+     * A [client] and the server it was made for. The [environment] is null when it uses the
+     * settings stored for the account.
+     */
+    private data class CachedClient(
+        val client: Client,
+        val environment: Environment?,
+    )
 }

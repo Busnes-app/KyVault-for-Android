@@ -257,6 +257,7 @@ class AuthRepositoryTest {
         coEvery {
             getAuthRequestKey(publicKey = PUBLIC_KEY, userId = USER_ID_1)
         } returns "AsymmetricEncString".asSuccess()
+        every { clearCrypto(userId = any()) } just runs
     }
     private val authRequestManager: AuthRequestManager = mockk()
     private val keyConnectorManager: KeyConnectorManager = mockk()
@@ -4019,6 +4020,7 @@ class AuthRepositoryTest {
         assertNull(repository.twoFactorResponse)
         fakeAuthDiskSource.assertTwoFactorToken(
             email = EMAIL,
+            identityUrl = BASE_IDENTITY_URL,
             twoFactorToken = "twoFactorTokenToStore",
         )
         verify(exactly = 1) {
@@ -4119,9 +4121,12 @@ class AuthRepositoryTest {
                 orgIdentifier = null,
             )
             assertEquals(LoginResult.Error(error = error), finalResult)
+            // No client of the failed sign-in's server stays behind.
+            verify(exactly = 1) { vaultSdkSource.clearCrypto(userId = USER_ID_1) }
             assertEquals(twoFactorResponse, repository.twoFactorResponse)
             fakeAuthDiskSource.assertTwoFactorToken(
                 email = EMAIL,
+                identityUrl = BASE_IDENTITY_URL,
                 twoFactorToken = null,
             )
 
@@ -4133,7 +4138,11 @@ class AuthRepositoryTest {
 
     @Test
     fun `login uses remembered two factor tokens`() = runTest {
-        fakeAuthDiskSource.storeTwoFactorToken(EMAIL, "storedTwoFactorToken")
+        fakeAuthDiskSource.storeTwoFactorToken(
+            email = EMAIL,
+            identityUrl = BASE_IDENTITY_URL,
+            twoFactorToken = "storedTwoFactorToken",
+        )
         val rememberedTwoFactorData = TwoFactorDataModel(
             code = "storedTwoFactorToken",
             method = TwoFactorAuthMethod.REMEMBER.value.toString(),
@@ -4220,6 +4229,47 @@ class AuthRepositoryTest {
             settingsRepository.storeUserHasLoggedInValue(userId = USER_ID_1)
         }
     }
+
+    @Test
+    fun `login should never send a two-factor token to a server that did not give it out`() =
+        runTest {
+            fakeAuthDiskSource.storeTwoFactorToken(
+                email = EMAIL,
+                identityUrl = "https://identity.bitwarden.eu",
+                twoFactorToken = "tokenOfAnotherServer",
+            )
+            val error = Throwable("Fail")
+            coEvery {
+                authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+            } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+            coEvery {
+                identityService.getToken(
+                    baseIdentityUrl = any(),
+                    email = any(),
+                    authModel = any(),
+                    uniqueAppId = any(),
+                    twoFactorData = any(),
+                    deeplinkScheme = any(),
+                )
+            } returns error.asFailure()
+
+            repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
+
+            coVerify(exactly = 1) {
+                identityService.getToken(
+                    baseIdentityUrl = BASE_IDENTITY_URL,
+                    email = EMAIL,
+                    authModel = any(),
+                    uniqueAppId = UNIQUE_APP_ID,
+                    twoFactorData = null,
+                    deeplinkScheme = DEEPLINK_SCHEME,
+                )
+            }
+        }
 
     @Test
     fun `login two factor returns error if no cached auth data`() = runTest {
@@ -4712,6 +4762,7 @@ class AuthRepositoryTest {
         assertNull(repository.twoFactorResponse)
         fakeAuthDiskSource.assertTwoFactorToken(
             email = EMAIL,
+            identityUrl = BASE_IDENTITY_URL,
             twoFactorToken = "twoFactorTokenToStore",
         )
         verify(exactly = 1) {
@@ -5898,7 +5949,10 @@ class AuthRepositoryTest {
                 every { this@mockk.key } returns authRequestKey
             }
             coEvery {
-                authRequestManager.getAuthRequestIfApproved(pendingAuthRequest.requestId)
+                authRequestManager.getAuthRequestIfApproved(
+                    requestId = pendingAuthRequest.requestId,
+                    userId = USER_ID_1,
+                )
             } returns authRequest.asSuccess()
             fakeAuthDiskSource.storePendingAuthRequest(USER_ID_1, pendingAuthRequest)
             coEvery {
@@ -6188,6 +6242,7 @@ class AuthRepositoryTest {
         assertNull(repository.twoFactorResponse)
         fakeAuthDiskSource.assertTwoFactorToken(
             email = EMAIL,
+            identityUrl = BASE_IDENTITY_URL,
             twoFactorToken = "twoFactorTokenToStore",
         )
         verify(exactly = 1) {
@@ -6197,7 +6252,11 @@ class AuthRepositoryTest {
 
     @Test
     fun `SSO login uses remembered two factor tokens`() = runTest {
-        fakeAuthDiskSource.storeTwoFactorToken(EMAIL, "storedTwoFactorToken")
+        fakeAuthDiskSource.storeTwoFactorToken(
+            email = EMAIL,
+            identityUrl = BASE_IDENTITY_URL,
+            twoFactorToken = "storedTwoFactorToken",
+        )
         val rememberedTwoFactorData = TwoFactorDataModel(
             code = "storedTwoFactorToken",
             method = TwoFactorAuthMethod.REMEMBER.value.toString(),
@@ -7607,10 +7666,13 @@ class AuthRepositoryTest {
     fun `passwordHintRequest with valid email should return Success`() = runTest {
         val email = "valid@example.com"
         coEvery {
-            accountsService.requestPasswordHint(email)
+            accountsService.requestPasswordHint(email, "https://api.bitwarden.eu")
         } returns PasswordHintResponseJson.Success.asSuccess()
 
-        val result = repository.passwordHintRequest(email)
+        val result = repository.passwordHintRequest(
+            email = email,
+            environment = Environment.Prod.Eu,
+        )
 
         assertEquals(PasswordHintResult.Success, result)
     }
@@ -7620,10 +7682,13 @@ class AuthRepositoryTest {
         val email = "error@example.com"
         val errorMessage = "Error message"
         coEvery {
-            accountsService.requestPasswordHint(email)
+            accountsService.requestPasswordHint(email, "https://api.bitwarden.eu")
         } returns PasswordHintResponseJson.Error(errorMessage).asSuccess()
 
-        val result = repository.passwordHintRequest(email)
+        val result = repository.passwordHintRequest(
+            email = email,
+            environment = Environment.Prod.Eu,
+        )
 
         assertEquals(PasswordHintResult.Error(message = errorMessage, error = null), result)
     }
@@ -7632,9 +7697,12 @@ class AuthRepositoryTest {
     fun `passwordHintRequest with failure should return Error with null message`() = runTest {
         val email = "failure@example.com"
         val error = RuntimeException("Network error")
-        coEvery { accountsService.requestPasswordHint(email) } returns error.asFailure()
+        coEvery { accountsService.requestPasswordHint(email, "https://api.bitwarden.eu") } returns error.asFailure()
 
-        val result = repository.passwordHintRequest(email)
+        val result = repository.passwordHintRequest(
+            email = email,
+            environment = Environment.Prod.Eu,
+        )
 
         assertEquals(PasswordHintResult.Error(message = null, error = error), result)
     }
@@ -8597,11 +8665,12 @@ class AuthRepositoryTest {
     fun `sendVerificationEmail success should return success`() = runTest {
         coEvery {
             identityService.sendVerificationEmail(
-                SendVerificationEmailRequestJson(
+                body = SendVerificationEmailRequestJson(
                     email = EMAIL,
                     name = NAME,
                     receiveMarketingEmails = true,
                 ),
+                baseIdentityUrl = "https://identity.bitwarden.eu",
             )
         } returns SendVerificationEmailResponseJson.Success(EMAIL_VERIFICATION_TOKEN).asSuccess()
 
@@ -8609,6 +8678,7 @@ class AuthRepositoryTest {
             email = EMAIL,
             name = NAME,
             receiveMarketingEmails = true,
+            environment = Environment.Prod.Eu,
         )
         assertEquals(
             SendVerificationEmailResult.Success(EMAIL_VERIFICATION_TOKEN),
@@ -8621,11 +8691,12 @@ class AuthRepositoryTest {
         val errorMessage = "Failure"
         coEvery {
             identityService.sendVerificationEmail(
-                SendVerificationEmailRequestJson(
+                body = SendVerificationEmailRequestJson(
                     email = EMAIL,
                     name = NAME,
                     receiveMarketingEmails = true,
                 ),
+                baseIdentityUrl = "https://identity.bitwarden.eu",
             )
         } returns SendVerificationEmailResponseJson
             .Invalid(errorMessage = errorMessage, validationErrors = null)
@@ -8635,6 +8706,7 @@ class AuthRepositoryTest {
             email = EMAIL,
             name = NAME,
             receiveMarketingEmails = true,
+            environment = Environment.Prod.Eu,
         )
         assertEquals(
             SendVerificationEmailResult.Error(errorMessage = errorMessage, error = null),
@@ -8646,11 +8718,12 @@ class AuthRepositoryTest {
     fun `sendVerificationEmail failure should return success if body null`() = runTest {
         coEvery {
             identityService.sendVerificationEmail(
-                SendVerificationEmailRequestJson(
+                body = SendVerificationEmailRequestJson(
                     email = EMAIL,
                     name = NAME,
                     receiveMarketingEmails = true,
                 ),
+                baseIdentityUrl = "https://identity.bitwarden.eu",
             )
         } returns SendVerificationEmailResponseJson.Success(null).asSuccess()
 
@@ -8658,6 +8731,7 @@ class AuthRepositoryTest {
             email = EMAIL,
             name = NAME,
             receiveMarketingEmails = true,
+            environment = Environment.Prod.Eu,
         )
         assertEquals(
             SendVerificationEmailResult.Success(null),
@@ -8669,11 +8743,12 @@ class AuthRepositoryTest {
     fun `sendVerificationEmail with empty name should use null and return success`() = runTest {
         coEvery {
             identityService.sendVerificationEmail(
-                SendVerificationEmailRequestJson(
+                body = SendVerificationEmailRequestJson(
                     email = EMAIL,
                     name = null,
                     receiveMarketingEmails = true,
                 ),
+                baseIdentityUrl = "https://identity.bitwarden.eu",
             )
         } returns SendVerificationEmailResponseJson.Success(EMAIL_VERIFICATION_TOKEN).asSuccess()
 
@@ -8681,6 +8756,7 @@ class AuthRepositoryTest {
             email = EMAIL,
             name = "",
             receiveMarketingEmails = true,
+            environment = Environment.Prod.Eu,
         )
         assertEquals(
             SendVerificationEmailResult.Success(EMAIL_VERIFICATION_TOKEN),
@@ -8693,11 +8769,12 @@ class AuthRepositoryTest {
         val error = Throwable("fail")
         coEvery {
             identityService.sendVerificationEmail(
-                SendVerificationEmailRequestJson(
+                body = SendVerificationEmailRequestJson(
                     email = EMAIL,
                     name = NAME,
                     receiveMarketingEmails = true,
                 ),
+                baseIdentityUrl = "https://identity.bitwarden.eu",
             )
         } returns error.asFailure()
 
@@ -8705,6 +8782,7 @@ class AuthRepositoryTest {
             email = EMAIL,
             name = NAME,
             receiveMarketingEmails = true,
+            environment = Environment.Prod.Eu,
         )
         assertEquals(
             SendVerificationEmailResult.Error(errorMessage = null, error = error),
@@ -8721,10 +8799,15 @@ class AuthRepositoryTest {
                         email = EMAIL,
                         token = EMAIL_VERIFICATION_TOKEN,
                     ),
+                    baseIdentityUrl = "https://identity.bitwarden.eu",
                 )
         } returns VerifyEmailTokenResponseJson.Valid.asSuccess()
 
-        val emailTokenResult = repository.validateEmailToken(EMAIL, EMAIL_VERIFICATION_TOKEN)
+        val emailTokenResult = repository.validateEmailToken(
+            email = EMAIL,
+            token = EMAIL_VERIFICATION_TOKEN,
+            environment = Environment.Prod.Eu,
+        )
 
         assertEquals(
             EmailTokenResult.Success,
@@ -8742,10 +8825,15 @@ class AuthRepositoryTest {
                             email = EMAIL,
                             token = EMAIL_VERIFICATION_TOKEN,
                         ),
+                        baseIdentityUrl = "https://identity.bitwarden.eu",
                     )
             } returns VerifyEmailTokenResponseJson.TokenExpired.asSuccess()
 
-            val emailTokenResult = repository.validateEmailToken(EMAIL, EMAIL_VERIFICATION_TOKEN)
+            val emailTokenResult = repository.validateEmailToken(
+            email = EMAIL,
+            token = EMAIL_VERIFICATION_TOKEN,
+            environment = Environment.Prod.Eu,
+        )
 
             assertEquals(
                 EmailTokenResult.Expired,
@@ -8764,10 +8852,15 @@ class AuthRepositoryTest {
                         email = EMAIL,
                         token = EMAIL_VERIFICATION_TOKEN,
                     ),
+                    baseIdentityUrl = "https://identity.bitwarden.eu",
                 )
             } returns VerifyEmailTokenResponseJson.Invalid(message = errorMessage).asSuccess()
 
-            val emailTokenResult = repository.validateEmailToken(EMAIL, EMAIL_VERIFICATION_TOKEN)
+            val emailTokenResult = repository.validateEmailToken(
+            email = EMAIL,
+            token = EMAIL_VERIFICATION_TOKEN,
+            environment = Environment.Prod.Eu,
+        )
 
             assertEquals(
                 EmailTokenResult.Error(message = errorMessage, error = null),
@@ -8784,10 +8877,15 @@ class AuthRepositoryTest {
                     email = EMAIL,
                     token = EMAIL_VERIFICATION_TOKEN,
                 ),
+                baseIdentityUrl = "https://identity.bitwarden.eu",
             )
         } returns error.asFailure()
 
-        val emailTokenResult = repository.validateEmailToken(EMAIL, EMAIL_VERIFICATION_TOKEN)
+        val emailTokenResult = repository.validateEmailToken(
+            email = EMAIL,
+            token = EMAIL_VERIFICATION_TOKEN,
+            environment = Environment.Prod.Eu,
+        )
 
         assertEquals(
             EmailTokenResult.Error(message = null, error = error),

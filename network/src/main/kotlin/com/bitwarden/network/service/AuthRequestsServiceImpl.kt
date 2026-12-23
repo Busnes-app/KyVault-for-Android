@@ -1,6 +1,7 @@
 package com.bitwarden.network.service
 
 import com.bitwarden.network.api.AuthenticatedAuthRequestsApi
+import com.bitwarden.network.interceptor.AuthenticatedUserIdTag
 import com.bitwarden.network.model.AuthRequestUpdateRequestJson
 import com.bitwarden.network.model.AuthRequestsResponseJson
 import com.bitwarden.network.util.toResult
@@ -15,12 +16,17 @@ internal class AuthRequestsServiceImpl(
 
     override suspend fun getAuthRequest(
         requestId: String,
+        userId: String?,
     ): Result<AuthRequestsResponseJson.AuthRequest> =
         authenticatedAuthRequestsApi
-            .getAuthRequest(requestId = requestId)
+            .getAuthRequest(
+                requestId = requestId,
+                userIdTag = userId?.let { AuthenticatedUserIdTag(userId = it) },
+            )
             .toResult()
 
     override suspend fun updateAuthRequest(
+        userId: String,
         requestId: String,
         key: String,
         masterPasswordHash: String?,
@@ -36,6 +42,7 @@ internal class AuthRequestsServiceImpl(
                     deviceId = deviceId,
                     isApproved = isApproved,
                 ),
+                userIdTag = AuthenticatedUserIdTag(userId = userId),
             )
             .toResult()
 }

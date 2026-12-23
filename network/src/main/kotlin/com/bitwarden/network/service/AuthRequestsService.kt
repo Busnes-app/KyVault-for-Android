@@ -12,16 +12,20 @@ interface AuthRequestsService {
     suspend fun getAuthRequests(): Result<AuthRequestsResponseJson>
 
     /**
-     * Retrieves an existing auth request to see if a device has approved it.
+     * Retrieves an existing auth request to see if a device has approved it. When [userId] is set,
+     * the request is sent as that account and to its server, whichever account is active.
      */
     suspend fun getAuthRequest(
         requestId: String,
+        userId: String? = null,
     ): Result<AuthRequestsResponseJson.AuthRequest>
 
     /**
-     * Updates an approval request.
+     * Updates an approval request of the account [userId], sent as that account and to its server.
      */
+    @Suppress("LongParameterList")
     suspend fun updateAuthRequest(
+        userId: String,
         requestId: String,
         key: String,
         masterPasswordHash: String?,

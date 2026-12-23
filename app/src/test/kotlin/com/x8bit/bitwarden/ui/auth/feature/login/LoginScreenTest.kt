@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.ui.platform.components.account.model.AccountSummary
 import com.bitwarden.ui.platform.manager.IntentManager
 import com.bitwarden.ui.util.assertLockOrLogoutDialogIsDisplayed
@@ -69,9 +71,15 @@ class LoginScreenTest : BitwardenComposeTest() {
         ) {
             LoginScreen(
                 onNavigateBack = { onNavigateBackCalled = true },
-                onNavigateToMasterPasswordHint = { onNavigateToMasterPasswordHintCalled = true },
-                onNavigateToEnterpriseSignOn = { onNavigateToEnterpriseSignOnCalled = true },
-                onNavigateToLoginWithDevice = { onNavigateToLoginWithDeviceCalled = true },
+                onNavigateToMasterPasswordHint = { _, _ ->
+                    onNavigateToMasterPasswordHintCalled = true
+                },
+                onNavigateToEnterpriseSignOn = { _, _ ->
+                    onNavigateToEnterpriseSignOnCalled = true
+                },
+                onNavigateToLoginWithDevice = { _, _ ->
+                    onNavigateToLoginWithDeviceCalled = true
+                },
                 onNavigateToTwoFactorLogin = { _, _, _ -> onNavigateToTwoFactorLoginCalled = true },
                 viewModel = viewModel,
                 keyboardController = keyboardController,
@@ -320,19 +328,34 @@ class LoginScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `NavigateToMasterPasswordHint should call onNavigateToMasterPasswordHint`() {
-        mutableEventFlow.tryEmit(LoginEvent.NavigateToMasterPasswordHint("email"))
+        mutableEventFlow.tryEmit(
+            LoginEvent.NavigateToMasterPasswordHint(
+                emailAddress = "email",
+                environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,
+            ),
+        )
         assertTrue(onNavigateToMasterPasswordHintCalled)
     }
 
     @Test
     fun `NavigateToEnterpriseSignOn should call onNavigateToEnterpriseSignOn`() {
-        mutableEventFlow.tryEmit(LoginEvent.NavigateToEnterpriseSignOn("email"))
+        mutableEventFlow.tryEmit(
+            LoginEvent.NavigateToEnterpriseSignOn(
+                emailAddress = "email",
+                environmentUrlData = Environment.Prod.Us.environmentUrlData,
+            ),
+        )
         assertTrue(onNavigateToEnterpriseSignOnCalled)
     }
 
     @Test
     fun `NavigateToLoginWithDevice should call onNavigateToLoginWithDevice`() {
-        mutableEventFlow.tryEmit(LoginEvent.NavigateToLoginWithDevice(EMAIL))
+        mutableEventFlow.tryEmit(
+            LoginEvent.NavigateToLoginWithDevice(
+                emailAddress = EMAIL,
+                environmentUrlData = Environment.Prod.Us.environmentUrlData,
+            ),
+        )
         assertTrue(onNavigateToLoginWithDeviceCalled)
     }
 }

@@ -156,7 +156,9 @@ class ViewSendViewModel @AssistedInject constructor(
     }
 
     private fun handleCopyClick() {
-        onContent { clipboardManager.setText(text = it.shareLink) }
+        onContent { content ->
+            content.shareLink?.let { clipboardManager.setText(text = it) }
+        }
     }
 
     private fun handleCopyNotesClick() {
@@ -190,7 +192,9 @@ class ViewSendViewModel @AssistedInject constructor(
     }
 
     private fun handleShareClick() {
-        onContent { sendEvent(ViewSendEvent.ShareText(text = it.shareLink.asText())) }
+        onContent { content ->
+            content.shareLink?.let { sendEvent(ViewSendEvent.ShareText(text = it.asText())) }
+        }
     }
 
     private fun handleDeleteResultReceive(
@@ -387,7 +391,7 @@ data class ViewSendState(
         @Parcelize
         data class Content(
             val sendType: SendType,
-            val shareLink: String,
+            val shareLink: String?,
             val sendName: String,
             val deletionDate: String,
             val maxAccessCount: Int?,
