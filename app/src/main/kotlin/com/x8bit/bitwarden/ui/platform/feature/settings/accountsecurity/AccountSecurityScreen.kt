@@ -26,6 +26,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -106,6 +107,10 @@ fun AccountSecurityScreen(
             }
 
             AccountSecurityEvent.NavigateToDeleteAccount -> onNavigateToDeleteAccount()
+
+            is AccountSecurityEvent.NavigateToHostedAccount -> {
+                intentManager.launchUri(event.url.toUri())
+            }
 
             AccountSecurityEvent.NavigateToFingerprintPhrase -> {
                 intentManager.launchUri(
@@ -433,8 +438,17 @@ fun AccountSecurityScreen(
                     .standardHorizontalMargin()
                     .fillMaxWidth(),
             )
+            val isHosted = state.deleteAccountUrl != null
             BitwardenTextRow(
-                text = stringResource(id = BitwardenString.delete_account),
+                text = if (isHosted) {
+                    KyBrandConfig.KROTRI_DELETE_ACCOUNT_LABEL
+                } else {
+                    stringResource(id = BitwardenString.delete_account)
+                },
+                description = KyBrandConfig.KROTRI_DELETE_ACCOUNT_NOTE
+                    .takeIf { isHosted }
+                    ?.let(::AnnotatedString),
+                isExternalLink = isHosted,
                 onClick = { viewModel.trySendAction(AccountSecurityAction.DeleteAccountClick) },
                 cardStyle = CardStyle.Bottom,
                 modifier = Modifier

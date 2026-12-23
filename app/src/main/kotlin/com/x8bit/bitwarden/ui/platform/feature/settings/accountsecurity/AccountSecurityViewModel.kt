@@ -28,6 +28,7 @@ import com.x8bit.bitwarden.data.platform.repository.model.BiometricsKeyResult
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.components.toggle.UnlockWithPinState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.launchIn
@@ -78,6 +79,9 @@ class AccountSecurityViewModel @Inject constructor(
             shouldShowUnlockActionCard = false,
             removeUnlockWithPinPolicyEnabled = userState.activeAccount.hasKeyringWrap,
             hasKeyringWrap = userState.activeAccount.hasKeyringWrap,
+            deleteAccountUrl = KyBrandConfig.hostedAccountDeletionUrl(
+                environment = environmentRepository.activeAccountEnvironment,
+            ),
         )
     },
 ) {
@@ -223,7 +227,11 @@ class AccountSecurityViewModel @Inject constructor(
     }
 
     private fun handleDeleteAccountClick() {
-        sendEvent(AccountSecurityEvent.NavigateToDeleteAccount)
+        sendEvent(
+            state.deleteAccountUrl
+                ?.let(AccountSecurityEvent::NavigateToHostedAccount)
+                ?: AccountSecurityEvent.NavigateToDeleteAccount,
+        )
     }
 
     private fun handleDismissDialog() {
@@ -559,6 +567,7 @@ data class AccountSecurityState(
     val shouldShowUnlockActionCard: Boolean,
     val removeUnlockWithPinPolicyEnabled: Boolean,
     val hasKeyringWrap: Boolean = false,
+    val deleteAccountUrl: String? = null,
 ) : Parcelable {
     /**
      * Indicates that there is a mechanism for unlocking your vault in place.
@@ -700,6 +709,11 @@ sealed class AccountSecurityEvent {
      * Navigate to the delete account screen.
      */
     data object NavigateToDeleteAccount : AccountSecurityEvent()
+
+    /**
+     * Opens the page in the browser where a hosted account is deleted.
+     */
+    data class NavigateToHostedAccount(val url: String) : AccountSecurityEvent()
 
     /**
      * Navigate to fingerprint phrase information.

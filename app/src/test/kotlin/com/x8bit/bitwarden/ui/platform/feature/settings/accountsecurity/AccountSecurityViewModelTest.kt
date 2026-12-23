@@ -13,6 +13,7 @@ import com.bitwarden.policies.PolicyType
 import com.bitwarden.ui.platform.base.BaseViewModelTest
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.util.asText
+import com.x8bit.bitwarden.BuildConfig
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.OnboardingStatus
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
@@ -33,6 +34,7 @@ import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkPolicy
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ui.platform.components.toggle.UnlockWithPinState
 import com.x8bit.bitwarden.ui.platform.feature.settings.accountsecurity.AccountSecurityAction.AuthenticatorSyncToggle
 import io.mockk.coEvery
@@ -129,6 +131,16 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
             settingsRepository.isUnlockWithBiometricsEnabled
         }
         coVerify { settingsRepository.getUserFingerprint() }
+    }
+
+    @Test
+    fun `initial state should have the account page for an account on the hosted server only`() {
+        fakeEnvironmentRepository.environment = KyBrandConfig.defaultEnvironment()
+        assertEquals(
+            "${BuildConfig.HOSTED_ISSUER_ORIGIN}/#/settings/account"
+                .takeIf { KyBrandConfig.isKrotriBrand },
+            createViewModel(initialState = null).stateFlow.value.deleteAccountUrl,
+        )
     }
 
     @Test
@@ -355,6 +367,18 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
                 )
             }
         }
+
+    @Test
+    fun `on DeleteAccountClick a hosted account should open its account page`() = runTest {
+        val url = "https://id.krotri.app/#/settings/account"
+        val viewModel = createViewModel(
+            initialState = DEFAULT_STATE.copy(deleteAccountUrl = url),
+        )
+        viewModel.eventFlow.test {
+            viewModel.trySendAction(AccountSecurityAction.DeleteAccountClick)
+            assertEquals(AccountSecurityEvent.NavigateToHostedAccount(url), awaitItem())
+        }
+    }
 
     @Test
     fun `on DeleteAccountClick should emit NavigateToDeleteAccount`() = runTest {

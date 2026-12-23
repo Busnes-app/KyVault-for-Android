@@ -48,6 +48,20 @@ import javax.xml.parsers.DocumentBuilderFactory
 class KrotriBrandingTest {
 
     @Test
+    fun `only an account on the hosted server is deleted on the Krotri account page`() {
+        fun url(base: String, isHostedBrand: Boolean = true) =
+            KyBrandConfig.hostedAccountDeletionUrl(
+                environment = Environment.SelfHosted(EnvironmentUrlDataJson(base = base)),
+                isHostedBrand = isHostedBrand,
+                hostedOrigin = "https://vault.krotri.app",
+                issuerOrigin = "https://id.krotri.app",
+            )
+        assertEquals("https://id.krotri.app/#/settings/account", url("https://vault.krotri.app"))
+        assertEquals(null, url("https://vault.example.com"))
+        assertEquals(null, url("https://vault.krotri.app", isHostedBrand = false))
+    }
+
+    @Test
     fun `krotri flavor default environment points to vault krotri app`() {
         val env = KyBrandConfig.defaultEnvironment(
             isHostedBrand = true,
