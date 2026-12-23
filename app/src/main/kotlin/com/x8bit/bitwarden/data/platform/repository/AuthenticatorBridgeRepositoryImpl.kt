@@ -29,7 +29,7 @@ class AuthenticatorBridgeRepositoryImpl(
     private val vaultDiskSource: VaultDiskSource,
     private val scopedVaultSdkSource: ScopedVaultSdkSource,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
-    private val lifecycleGate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+    private val lifecycleGate: VaultKeyringLifecycleGate,
 ) : AuthenticatorBridgeRepository {
 
     override val authenticatorSyncSymmetricKey: ByteArray?
