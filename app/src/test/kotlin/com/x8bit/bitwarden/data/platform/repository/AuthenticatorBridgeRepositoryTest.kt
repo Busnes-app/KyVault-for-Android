@@ -26,6 +26,7 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.ScopedVaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.InitializeCryptoResult
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCipher
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -48,6 +49,8 @@ import java.time.Instant
 
 class AuthenticatorBridgeRepositoryTest {
 
+    private val lifecycleGate = VaultKeyringLifecycleGate()
+
     private val scopedVaultSdkSource = mockk<ScopedVaultSdkSource>()
     private val vaultDiskSource = mockk<VaultDiskSource>()
     private val fakeAuthDiskSource = FakeAuthDiskSource()
@@ -57,6 +60,7 @@ class AuthenticatorBridgeRepositoryTest {
             authDiskSource = fakeAuthDiskSource,
             vaultDiskSource = vaultDiskSource,
             scopedVaultSdkSource = scopedVaultSdkSource,
+            lifecycleGate = lifecycleGate,
         )
 
     @BeforeEach
@@ -233,6 +237,7 @@ class AuthenticatorBridgeRepositoryTest {
             authDiskSource = fakeAuthDiskSource,
             vaultDiskSource = vaultDiskSource,
             scopedVaultSdkSource = scopedVaultSdkSource,
+            lifecycleGate = lifecycleGate,
             vaultKeyringAccountStore = mockk {
                 every { accessPause(any()) } returns
                     VaultKeyringAccountStore.AccessPause.REFUSED
@@ -253,6 +258,7 @@ class AuthenticatorBridgeRepositoryTest {
                 authDiskSource = fakeAuthDiskSource,
                 vaultDiskSource = vaultDiskSource,
                 scopedVaultSdkSource = scopedVaultSdkSource,
+                lifecycleGate = lifecycleGate,
                 vaultKeyringAccountStore = store,
             )
             assertEquals(BOTH_ACCOUNT_SUCCESS, repository.getSharedAccounts())
