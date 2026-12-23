@@ -31,6 +31,7 @@ class VaultKeyringAccountStore(
     private val prefs: SharedPreferences,
     private val packageName: String,
     private val pendingWipeDir: File? = null,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     constructor(context: Context) : this(
         prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
@@ -81,6 +82,15 @@ class VaultKeyringAccountStore(
                 vaultUserUuid = vaultUserUuid,
                 keyVersion = keyVersion,
             )
+    }
+
+    /** Why access to an account is paused. A pause locks the account and deletes nothing. */
+    enum class AccessPause {
+        /** The server refused the session. Only a new sign-in ends this. */
+        REFUSED,
+
+        /** No success for [OUTAGE_LIMIT_MS]. A successful refresh or a new sign-in ends this. */
+        OUTAGE,
     }
 
     private val stateLock = Any()
@@ -350,15 +360,86 @@ class VaultKeyringAccountStore(
         }
     }
 
+    /** Pauses access to [vaultUserUuid] because the server refused its session. */
+    fun recordRefusal(vaultUserUuid: String) {
+        synchronized(stateLock) {
+            prefs.edit().putBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), true).commit()
+        }
+    }
+
+    /** Records that the server gave no usable answer. The first one starts the outage clock. */
+    fun recordOutage(vaultUserUuid: String) {
+        synchronized(stateLock) {
+            val key = accessKey(OUTAGE_SINCE_PREFIX, vaultUserUuid)
+            if (!prefs.contains(key)) prefs.edit().putLong(key, nowMs()).commit()
+        }
+    }
+
+    /** Ends the outage of [vaultUserUuid]: the server answered. A recorded refusal stays. */
+    fun endOutage(vaultUserUuid: String) {
+        synchronized(stateLock) {
+            val key = accessKey(OUTAGE_SINCE_PREFIX, vaultUserUuid)
+            if (prefs.contains(key)) prefs.edit().remove(key).commit()
+        }
+    }
+
+    /** Returns why access to [vaultUserUuid] is paused, or `null` when it is not. */
+    fun accessPause(vaultUserUuid: String): AccessPause? = synchronized(stateLock) {
+        val outageKey = accessKey(OUTAGE_SINCE_PREFIX, vaultUserUuid)
+        when {
+            prefs.getBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), false) -> AccessPause.REFUSED
+            !prefs.contains(outageKey) -> null
+            // A start in the future means the clock was set back, which must not add time.
+            nowMs() - prefs.getLong(outageKey, 0L) in 0L until OUTAGE_LIMIT_MS -> null
+            else -> AccessPause.OUTAGE
+        }
+    }
+
+    /** Records a user's sign-out before it deletes anything, so an unfinished one is resumed. */
+    fun recordSignOut(vaultUserUuid: String) {
+        synchronized(stateLock) {
+            prefs.edit()
+                .putString(accessKey(SIGN_OUT_PREFIX, vaultUserUuid), vaultUserUuid)
+                .commit()
+        }
+    }
+
+    /** Returns `true` while a sign-out of [vaultUserUuid] has not finished deleting its data. */
+    fun isSignOutPending(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        prefs.contains(accessKey(SIGN_OUT_PREFIX, vaultUserUuid))
+    }
+
+    /** Returns every account whose sign-out has not finished deleting its data. */
+    fun pendingSignOuts(): List<String> = synchronized(stateLock) {
+        prefs.all.filterKeys { it.startsWith(SIGN_OUT_PREFIX) }.values.filterIsInstance<String>()
+    }
+
+    /** Forgets the sign-out of [vaultUserUuid] once its data is verified gone. */
+    fun finishSignOut(vaultUserUuid: String) {
+        synchronized(stateLock) {
+            prefs.edit().remove(accessKey(SIGN_OUT_PREFIX, vaultUserUuid)).commit()
+        }
+    }
+
+    private fun accessKey(prefix: String, vaultUserUuid: String): String =
+        prefix + VaultKeyringUuid.canonicalize(vaultUserUuid)
+
     /**
      * Advances the per-account registration epoch for [vaultUserUuid], invalidating any queued
-     * asynchronous deletion job launched by an earlier logout for the same UUID.
+     * asynchronous deletion job launched by an earlier logout for the same UUID. This is the
+     * commit point of a new sign-in, so it also ends any access pause or unfinished sign-out.
      */
     fun advanceRegistrationEpoch(vaultUserUuid: String): Long {
         val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)
         return synchronized(stateLock) {
             val next = (accountRegistrationEpochs[canonicalId] ?: 0L) + 1L
             accountRegistrationEpochs[canonicalId] = next
+            val stale = listOf(REFUSED_PREFIX, OUTAGE_SINCE_PREFIX, SIGN_OUT_PREFIX)
+                .map { accessKey(it, canonicalId) }
+                .filter { prefs.contains(it) }
+            if (stale.isNotEmpty()) {
+                prefs.edit().apply { stale.forEach(::remove) }.commit()
+            }
             next
         }
     }
@@ -798,6 +879,8 @@ class VaultKeyringAccountStore(
             for (field in ALL_FIELDS) {
                 editor.remove(key(id, field))
             }
+            editor.remove(accessKey(REFUSED_PREFIX, id))
+            editor.remove(accessKey(OUTAGE_SINCE_PREFIX, id))
         }
     }
 
@@ -810,6 +893,14 @@ class VaultKeyringAccountStore(
         private const val WIPE_USER_MARKER_PREFIX = "wipe_user_"
         private const val KEY_PREFIX = "vault_kr_"
         private const val KIND_KEYRING_V1 = "keyring/1"
+
+        // Outside KEY_PREFIX, so these never count as part of a kind record.
+        private const val REFUSED_PREFIX = "vault_access_refused_"
+        private const val OUTAGE_SINCE_PREFIX = "vault_access_outage_since_"
+        private const val SIGN_OUT_PREFIX = "vault_sign_out_pending_"
+
+        /** How long an outage is tolerated before access pauses. */
+        const val OUTAGE_LIMIT_MS: Long = 24L * 60L * 60L * 1000L
 
         private const val FIELD_KIND = "kind"
         private const val LEGACY_FIELD_HAS_WRAP = "has_wrap"

@@ -43,6 +43,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCollectionLi
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkFolderList
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkSendList
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -344,6 +345,14 @@ internal class VaultSyncManagerImpl(
 
         return syncService.sync().fold(
             onSuccess = { syncResponse ->
+                if (authDiskSource.hasKeyringAccountProvenance(userId = userId) &&
+                    !syncResponse.isCompleteFor(userId = userId)
+                ) {
+                    // Storing this would delete local data the server never said was gone.
+                    val error = IllegalStateException("Incomplete sync response.")
+                    updateVaultStateFlowsToError(throwable = error)
+                    return SyncVaultDataResult.Error(throwable = error)
+                }
                 userStateManager.userStateTransaction {
                     val localSecurityStamp = authDiskSource.userState?.activeAccount?.profile?.stamp
                     val serverSecurityStamp = syncResponse.profile.securityStamp
@@ -602,6 +611,13 @@ internal class VaultSyncManagerImpl(
 /**
  * Convenience function to extract the private key from the [SyncResponseJson.Profile] response.
  */
+/** Whether this response is about [userId] and has every part that replaces local data. */
+private fun SyncResponseJson.isCompleteFor(userId: String): Boolean =
+    VaultKeyringUuid.equalsCanonical(profile.id, userId) &&
+        profile.securityStamp != null &&
+        profile.privateKeyOrNull() != null &&
+        listOf(ciphers, folders, collections, sends).all { it != null }
+
 private fun SyncResponseJson.Profile.privateKeyOrNull(): String? =
     this.accountKeys?.publicKeyEncryptionKeyPair?.wrappedPrivateKey
         ?: this.privateKey

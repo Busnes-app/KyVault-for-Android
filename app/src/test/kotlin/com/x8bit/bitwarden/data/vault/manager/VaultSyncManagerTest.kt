@@ -1019,6 +1019,36 @@ class VaultSyncManagerTest {
         }
 
     @Test
+    fun `incomplete sync answer for a keyring account replaces and pauses nothing`() = runTest {
+        fakeAuthDiskSource.userState = MOCK_USER_STATE
+        fakeAuthDiskSource.storeKeyringAccountProvenance(userId = "mockId-1", isKeyring = true)
+        val complete = createMockSyncResponse(number = 1)
+        val incompleteAnswers = listOf(
+            complete.copy(ciphers = null),
+            complete.copy(folders = null),
+            complete.copy(collections = null),
+            complete.copy(sends = null),
+            complete.copy(profile = createMockProfile(number = 1, id = "mockId-2")),
+            complete.copy(profile = createMockProfile(number = 1, securityStamp = null)),
+            complete.copy(
+                profile = createMockProfile(number = 1, privateKey = null, accountKeys = null),
+            ),
+        )
+        for (answer in incompleteAnswers) {
+            coEvery { syncService.sync() } returns answer.asSuccess()
+
+            val result = vaultSyncManager.syncForResult(forced = true)
+
+            assertTrue(result is SyncVaultDataResult.Error, "$result")
+        }
+        coVerify(exactly = 0) {
+            vaultDiskSource.replaceVaultData(userId = any(), vault = any())
+            userLogoutManager.logout(userId = any(), reason = any())
+        }
+        assertEquals(MOCK_USER_STATE, fakeAuthDiskSource.userState)
+    }
+
+    @Test
     fun `sync with syncService Failure should update DataStateFlow with an Error`() = runTest {
         fakeAuthDiskSource.userState = MOCK_USER_STATE
         val mockException = IllegalStateException("sad")

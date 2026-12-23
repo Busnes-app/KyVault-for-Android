@@ -882,6 +882,10 @@ class VaultKeyringFlowManager(
                     )
                 }
 
+                if (accountStore.isWipePending(userId)) {
+                    // Finish an earlier wipe, which would otherwise block this sign-in.
+                    accountStore.clearAccount(userId)
+                }
                 val isFreshRegistration = !accountStore.hasValidKindRecord(userId)
                 if (isFreshRegistration) {
                     val purged = try {
@@ -1304,8 +1308,23 @@ class VaultKeyringFlowManager(
     }
 
     /**
-     * Wipes cached user key (if owned by [vaultUserUuid]) on Tier 2 unknown/refused refresh
-     * while preserving local DB and kind record, leaving other accounts and in-flight flows intact.
+     * Retries everything a sign-out of [vaultUserUuid] has to delete. Returns `true` only once
+     * its cached key, account record, vault database and password history are verified gone.
+     */
+    suspend fun wipeRemainingAccountData(vaultUserUuid: String): Boolean {
+        val isKeyWiped = userKeyStore.wipeAndVerifyForAccount(vaultUserUuid)
+        val isRecordWiped = accountStore.clearAccount(vaultUserUuid)
+        if (isRecordWiped) {
+            authDiskSource?.storeKeyringAccountProvenance(userId = vaultUserUuid, isKeyring = false)
+        }
+        val isVaultWiped = purgeLocalVaultData?.invoke(vaultUserUuid) ?: true
+        return isKeyWiped && isRecordWiped && isVaultWiped
+    }
+
+    /**
+     * Wipes cached user key (if owned by [vaultUserUuid]) when the user's own timeout action
+     * signs the account out, while preserving local DB and kind record, leaving other accounts
+     * and in-flight flows intact.
      */
     fun wipeForTier2(vaultUserUuid: String) {
         val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)

@@ -182,6 +182,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
+import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -203,6 +204,7 @@ class AuthRepositoryTest {
     private val vaultRepository: VaultRepository = mockk {
         every { vaultUnlockDataStateFlow } returns mutableVaultUnlockDataStateFlow
         every { deleteVaultData(any()) } just runs
+        every { lockVault(userId = any(), isUserInitiated = any()) } just runs
         every { isActiveUserUnlockingFlow } returns mutableIsActiveUserUnlockingFlow
         every { isVaultUnlocked(userId = any()) } returns false
         every { lockVault(userId = any(), isUserInitiated = false) } just runs
@@ -268,7 +270,7 @@ class AuthRepositoryTest {
     private val userLogoutManager: UserLogoutManager = mockk {
         every { logout(any(), any()) } just runs
         every { softLogout(any(), any()) } just runs
-        every { wipeTokensAndKeyringForTier2(any(), any()) } just runs
+        every { pauseKeyringAccount(any(), any()) } just runs
     }
 
     private val mutableLogoutFlow = bufferedMutableSharedFlow<NotificationLogoutData>()
@@ -804,11 +806,16 @@ class AuthRepositoryTest {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `refreshAccessTokenSynchronously applies keyring refresh tier exactly once for classified Forbidden and Unauthorized errors`() =
+    fun `refreshAccessTokenSynchronously pauses a keyring account on a refusal and only counts every other failure as an outage`() =
         runTest {
-            val keyringAccountStore = mockk<VaultKeyringAccountStore> {
-                every { hasKeyringWrap(USER_ID_1) } returns true
-            }
+            var nowMs = 1_000L
+            val keyringAccountStore = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+                nowMs = { nowMs },
+            )
+            // Only the provenance flag marks this account, as after a lost kind record.
+            fakeAuthDiskSource.storeKeyringAccountProvenance(userId = USER_ID_1, isKeyring = true)
             val keyringRepository = AuthRepositoryImpl(
                 lifecycleGate = VaultKeyringLifecycleGate(),
                 clock = FIXED_CLOCK,
@@ -849,157 +856,89 @@ class AuthRepositoryTest {
                 accountTokens = ACCOUNT_TOKENS_1,
             )
 
-            val forbiddenError = Throwable("HTTP 403")
-            val unauthorizedError = Throwable("HTTP 401")
-            val unhandled404Error = Throwable("HTTP 404")
-            mockkStatic(Throwable::toBitwardenError)
-            try {
-                every { forbiddenError.toBitwardenError() } returns mockk<BitwardenError.Http> {
-                    every { code } returns 403
-                    every { responseBodyString } returns """{"error":"access_denied"}"""
-                }
-                every { unauthorizedError.toBitwardenError() } returns mockk<BitwardenError.Http> {
-                    every { code } returns 401
-                    every { responseBodyString } returns
-                        """{"error":"invalid_grant","ky_error":"revoked"}"""
-                }
-                every { unhandled404Error.toBitwardenError() } returns mockk<BitwardenError.Http> {
-                    every { code } returns 404
-                    every { responseBodyString } returns """{"error":"not_found"}"""
-                }
-
-                coEvery {
-                    identityService.refreshTokenSynchronously(
-                        userId = any(),
-                        refreshToken = REFRESH_TOKEN,
-                    )
-                } returns RefreshTokenResponseJson.Forbidden(
-                    error = forbiddenError,
+            val outage = VaultKeyringAccountStore.AccessPause.OUTAGE
+            val outageAnswers = listOf(
+                RefreshTokenResponseJson.Forbidden(
+                    error = Throwable("HTTP 403"),
                     rawBody = """{"error":"access_denied"}""",
-                ).asSuccess()
+                ).asSuccess(),
+                RefreshTokenResponseJson.Unauthorized(
+                    error = Throwable("HTTP 401"),
+                    rawBody = """{"error":"invalid_grant","ky_error":"device_revoked"}""",
+                ).asSuccess(),
+                RefreshTokenResponseJson.HttpError(
+                    statusCode = 503,
+                    error = Throwable("HTTP 503"),
+                    rawBody = "unavailable",
+                ).asSuccess(),
+                RefreshTokenResponseJson.Error(error = "unreadable").asSuccess(),
+                IOException("offline").asFailure(),
+            )
+            for (answer in outageAnswers) {
+                nowMs = 1_000L
+                coEvery { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns answer
 
                 assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+                assertNull(keyringAccountStore.accessPause(USER_ID_1), "$answer")
 
-                verify(exactly = 1) {
-                    userLogoutManager.wipeTokensAndKeyringForTier2(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.RefreshForbidden,
-                    )
-                }
-                verify(exactly = 0) {
-                    userLogoutManager.wipeTokensAndKeyringForTier2(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.InvalidGrant,
-                    )
-                    userLogoutManager.logout(any(), any())
-                }
-
-                coEvery {
-                    identityService.refreshTokenSynchronously(
-                        userId = any(),
-                        refreshToken = REFRESH_TOKEN,
-                    )
-                } returns RefreshTokenResponseJson.Unauthorized(
-                    error = unauthorizedError,
-                    rawBody = """{"error":"unauthorized"}""",
-                ).asSuccess()
-
-                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
-
-                verify(exactly = 1) {
-                    userLogoutManager.wipeTokensAndKeyringForTier2(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.RefreshUnauthorized,
-                    )
-                }
-                verify(exactly = 0) {
-                    userLogoutManager.wipeTokensAndKeyringForTier2(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.InvalidGrant,
-                    )
-                    userLogoutManager.logout(any(), any())
-                }
-
-                // HTTP 400 device_revoked triggers Tier 1 full logout once.
-                coEvery {
-                    identityService.refreshTokenSynchronously(
-                        userId = any(),
-                        refreshToken = REFRESH_TOKEN,
-                    )
-                } returns RefreshTokenResponseJson.Error(
-                    error = "invalid_grant",
-                    kyError = "device_revoked",
-                ).asSuccess()
-
-                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
-
-                verify(exactly = 1) {
-                    userLogoutManager.logout(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.InvalidGrant,
-                    )
-                }
-
-                // HTTP 400 session_expired stays Tier 3 (no logout or Tier 2 wipe).
-                coEvery {
-                    identityService.refreshTokenSynchronously(
-                        userId = any(),
-                        refreshToken = REFRESH_TOKEN,
-                    )
-                } returns RefreshTokenResponseJson.Error(
-                    error = "invalid_grant",
-                    kyError = "session_expired",
-                ).asSuccess()
-
-                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
-
-                verify(exactly = 0) {
-                    userLogoutManager.wipeTokensAndKeyringForTier2(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.InvalidGrant,
-                    )
-                }
-
-                // Quotes, backslashes, and unicode in parsed error/kyError fail closed to Tier 2
-                // without JSON interpolation corruption or accidental Tier 3 classification.
-                coEvery {
-                    identityService.refreshTokenSynchronously(
-                        userId = any(),
-                        refreshToken = REFRESH_TOKEN,
-                    )
-                } returns RefreshTokenResponseJson.Error(
-                    error = """invalid_grant","ky_error":"session_expired""",
-                    kyError = """bad\"\\☃""",
-                ).asSuccess()
-
-                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
-
-                verify(exactly = 1) {
-                    userLogoutManager.wipeTokensAndKeyringForTier2(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.InvalidGrant,
-                    )
-                }
-
-                // Unclassified HTTP errors returned directly as Failure still trigger tier handling once.
-                coEvery {
-                    identityService.refreshTokenSynchronously(
-                        userId = any(),
-                        refreshToken = REFRESH_TOKEN,
-                    )
-                } returns unhandled404Error.asFailure()
-
-                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
-
-                verify(exactly = 2) {
-                    userLogoutManager.wipeTokensAndKeyringForTier2(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.InvalidGrant,
-                    )
-                }
-            } finally {
-                unmockkStatic(Throwable::toBitwardenError)
+                nowMs += VaultKeyringAccountStore.OUTAGE_LIMIT_MS
+                assertEquals(outage, keyringAccountStore.accessPause(USER_ID_1), "$answer")
+                keyringAccountStore.endOutage(USER_ID_1)
             }
+            verify(exactly = 0) {
+                vaultRepository.lockVault(userId = any(), isUserInitiated = any())
+                userLogoutManager.pauseKeyringAccount(any(), any())
+            }
+
+            // A failure once the 24 hours are over locks the vault.
+            keyringAccountStore.recordOutage(USER_ID_1)
+            nowMs += VaultKeyringAccountStore.OUTAGE_LIMIT_MS
+            assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+            verify(exactly = 1) {
+                vaultRepository.lockVault(userId = USER_ID_1, isUserInitiated = false)
+            }
+
+            // An expired session is an answer, so it ends the outage and pauses nothing.
+            coEvery {
+                identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN)
+            } returns RefreshTokenResponseJson.Error(
+                error = "invalid_grant",
+                kyError = "session_expired",
+            ).asSuccess()
+            assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+            assertNull(keyringAccountStore.accessPause(USER_ID_1))
+            verify(exactly = 0) { userLogoutManager.pauseKeyringAccount(any(), any()) }
+
+            // Every refusal pauses, also a revoked device: nothing confirms that answer.
+            for (kyError in listOf(null, "device_revoked", "future_code")) {
+                coEvery {
+                    identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN)
+                } returns RefreshTokenResponseJson.Error(
+                    error = "invalid_grant",
+                    kyError = kyError,
+                ).asSuccess()
+                assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
+            }
+            verify(exactly = 3) {
+                userLogoutManager.pauseKeyringAccount(
+                    userId = USER_ID_1,
+                    reason = LogoutReason.InvalidGrant,
+                )
+            }
+            verify(exactly = 0) {
+                userLogoutManager.logout(any(), any())
+                userLogoutManager.softLogout(any(), any())
+            }
+            fakeAuthDiskSource.assertAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+
+            // A successful refresh ends an outage.
+            keyringAccountStore.recordOutage(USER_ID_1)
+            nowMs += VaultKeyringAccountStore.OUTAGE_LIMIT_MS
+            coEvery {
+                identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN)
+            } returns REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isSuccess)
+            assertNull(keyringAccountStore.accessPause(USER_ID_1))
         }
 
     @Test
@@ -1178,6 +1117,8 @@ class AuthRepositoryTest {
             var keyringWrapPresent = true
             val keyringAccountStore = mockk<VaultKeyringAccountStore> {
                 every { hasKeyringWrap(USER_ID_1) } answers { keyringWrapPresent }
+                every { recordOutage(USER_ID_1) } just runs
+                every { accessPause(USER_ID_1) } returns null
             }
             val newSessionTokens = AccountTokensJson(
                 accessToken = ACCESS_TOKEN_2,
@@ -1278,7 +1219,8 @@ class AuthRepositoryTest {
 
                 verify(exactly = 0) {
                     userLogoutManager.logout(userId = any(), reason = any())
-                    userLogoutManager.wipeTokensAndKeyringForTier2(userId = any(), reason = any())
+                    userLogoutManager.pauseKeyringAccount(userId = any(), reason = any())
+                    keyringAccountStore.recordOutage(any())
                     userLogoutManager.softLogout(userId = any(), reason = any())
                 }
 
@@ -1315,7 +1257,7 @@ class AuthRepositoryTest {
                     userLogoutManager.softLogout(userId = any(), reason = any())
                 }
 
-                // 3. Without re-sign-in (current session & refresh token unchanged), tiers act as before.
+                // 3. Without re-sign-in (current session & refresh token unchanged), the failure counts.
                 fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
                 fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
                 every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns
@@ -1325,7 +1267,7 @@ class AuthRepositoryTest {
                     ).asSuccess()
                 assertTrue(keyringRepo.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
                 verify(exactly = 1) {
-                    userLogoutManager.logout(
+                    userLogoutManager.pauseKeyringAccount(
                         userId = USER_ID_1,
                         reason = LogoutReason.InvalidGrant,
                     )
@@ -1338,12 +1280,7 @@ class AuthRepositoryTest {
                         rawBody = """{"error":"access_denied"}""",
                     ).asSuccess()
                 assertTrue(keyringRepo.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
-                verify(exactly = 1) {
-                    userLogoutManager.wipeTokensAndKeyringForTier2(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.RefreshForbidden,
-                    )
-                }
+                verify(exactly = 1) { keyringAccountStore.recordOutage(USER_ID_1) }
 
                 fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
                 every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns
@@ -1352,12 +1289,7 @@ class AuthRepositoryTest {
                         rawBody = """{"error":"invalid_grant"}""",
                     ).asSuccess()
                 assertTrue(keyringRepo.refreshAccessTokenSynchronously(USER_ID_1).isFailure)
-                verify(exactly = 1) {
-                    userLogoutManager.wipeTokensAndKeyringForTier2(
-                        userId = USER_ID_1,
-                        reason = LogoutReason.RefreshUnauthorized,
-                    )
-                }
+                verify(exactly = 2) { keyringAccountStore.recordOutage(USER_ID_1) }
 
                 fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
                 every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns

@@ -4,6 +4,10 @@ import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
+import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
+import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
+import com.bitwarden.core.data.util.asFailure
+import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.ui.platform.base.BaseViewModelTest
 import com.bitwarden.ui.platform.components.account.model.AccountSummary
@@ -55,6 +59,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import javax.crypto.Cipher
 
 @Suppress("LargeClass")
@@ -1590,6 +1595,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 keyVersion = 1,
             )
             val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { accessPause(any()) } returns null
                 every { isKeyringAccount(USER_ID) } returns true
                 every { hasKeyringWrap(USER_ID) } returns true
                 every { isKeyringAccount("otherUserId") } returns false
@@ -1637,6 +1643,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 vaultKeyringAccountStore = keyringAccountStore,
                 vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
                 vaultAppLinksPreflightClient = defaultPreflightClient,
+                dispatcherManager = FakeDispatcherManager(),
             )
 
             viewModel.eventFlow.test {
@@ -1678,6 +1685,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 keyVersion = 1,
             )
             val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { accessPause(any()) } returns null
                 every { isKeyringAccount(USER_ID) } returns true
                 every { hasKeyringWrap(USER_ID) } returns true
                 every { isKeyringAccount("userB") } returns false
@@ -1747,6 +1755,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 vaultKeyringAccountStore = keyringAccountStore,
                 vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
                 vaultAppLinksPreflightClient = defaultPreflightClient,
+                dispatcherManager = FakeDispatcherManager(),
             )
 
             // Trigger biometric unlock on A; it suspends inside unlockVaultWithKeyringKey.
@@ -1784,6 +1793,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 keyVersion = 1,
             )
             val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { accessPause(any()) } returns null
                 every { isKeyringAccount(USER_ID) } returns true
                 every { hasKeyringWrap(USER_ID) } returns true
                 every { isKeyringAccount("userB") } returns false
@@ -1853,6 +1863,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 vaultKeyringAccountStore = keyringAccountStore,
                 vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
                 vaultAppLinksPreflightClient = defaultPreflightClient,
+                dispatcherManager = FakeDispatcherManager(),
             )
 
             viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockSuccess(CIPHER))
@@ -1890,6 +1901,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 keyVersion = 1,
             )
             val keyringAccountStore = mockk<VaultKeyringAccountStore> {
+                every { accessPause(any()) } returns null
                 every { isKeyringAccount(USER_ID) } returns true
                 every { hasKeyringWrap(USER_ID) } returns true
                 every { getAccountKind(USER_ID) } returns
@@ -1958,6 +1970,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 vaultKeyringAccountStore = keyringAccountStore,
                 vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
                 vaultAppLinksPreflightClient = defaultPreflightClient,
+                dispatcherManager = FakeDispatcherManager(),
             )
 
             viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockSuccess(CIPHER))
@@ -2003,6 +2016,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                     VaultBrowserSelection.Direct(chrome)
             }
             val keyringAccountStore = mockk<VaultKeyringAccountStore>(relaxed = true) {
+                every { accessPause(any()) } returns null
                 every { isKeyringAccount(USER_ID) } returns true
                 every { hasValidKindRecord(USER_ID) } returns false
             }
@@ -2035,6 +2049,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                 vaultKeyringAccountStore = keyringAccountStore,
                 vaultKeyringSignInCoordinator = coordinator,
                 vaultAppLinksPreflightClient = preflight,
+                dispatcherManager = FakeDispatcherManager(),
             )
 
             assertEquals(true, viewModel.stateFlow.value.hasKeyringAnomaly)
@@ -2061,6 +2076,119 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             assertEquals(null, viewModel.stateFlow.value.keyringDialog)
         }
 
+    @Test
+    fun `refused keyring account offers no biometrics and does not ask the server again`() {
+        val store = createKeyringStore()
+        store.recordRefusal(USER_ID)
+
+        val viewModel = createKeyringViewModel(store = store)
+
+        assertEquals(
+            VaultKeyringAccountStore.AccessPause.REFUSED,
+            viewModel.stateFlow.value.accessPause,
+        )
+        assertEquals(false, viewModel.stateFlow.value.isBiometricsValid)
+        viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockClick)
+        verify(exactly = 0) { authRepository.refreshAccessTokenSynchronously(any()) }
+    }
+
+    @Test
+    fun `keyring account paused by an outage unlocks again once the server answers`() = runTest {
+        var nowMs = 0L
+        val store = createKeyringStore { nowMs }
+        store.recordOutage(USER_ID)
+        nowMs = VaultKeyringAccountStore.OUTAGE_LIMIT_MS
+        every { authRepository.refreshAccessTokenSynchronously(USER_ID) } returns
+            IOException("offline").asFailure()
+
+        val offlineState = createKeyringViewModel(store = store).stateFlow.value
+        assertEquals(VaultKeyringAccountStore.AccessPause.OUTAGE, offlineState.accessPause)
+        assertEquals(false, offlineState.isBiometricsValid)
+
+        every { authRepository.refreshAccessTokenSynchronously(USER_ID) } answers {
+            store.endOutage(USER_ID)
+            "token".asSuccess()
+        }
+        val onlineState = createKeyringViewModel(store = store).stateFlow.value
+        assertEquals(null, onlineState.accessPause)
+        assertEquals(true, onlineState.isBiometricsValid)
+    }
+
+    @Test
+    fun `keyring biometrics stay on offer while the Keystore is unavailable`() {
+        val viewModel = createKeyringViewModel(
+            store = createKeyringStore(),
+            prepareResult = VaultUserKeyStore.PrepareResult.Unavailable,
+        )
+
+        viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockClick)
+
+        val state = viewModel.stateFlow.value
+        assertEquals(true, state.isBiometricsValid)
+        assertEquals(
+            VaultUnlockState.VaultUnlockDialog.Error(
+                title = BitwardenString.an_error_has_occurred.asText(),
+                message = BitwardenString.generic_error_message.asText(),
+            ),
+            state.dialog,
+        )
+    }
+
+    private fun createKeyringStore(nowMs: () -> Long = { 0L }): VaultKeyringAccountStore =
+        VaultKeyringAccountStore(
+            prefs = FakeSharedPreferences(),
+            packageName = "org.kysecurity.vault",
+            nowMs = nowMs,
+        ).apply {
+            registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = USER_ID,
+                    issuer = "https://id.krotri.app",
+                    orgId = "org-1",
+                    kyUserId = "ky-1",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+        }
+
+    private fun createKeyringViewModel(
+        store: VaultKeyringAccountStore,
+        prepareResult: VaultUserKeyStore.PrepareResult =
+            VaultUserKeyStore.PrepareResult.Ready(CIPHER),
+    ): VaultUnlockViewModel {
+        mutableUserStateFlow.value = UserState(
+            activeUserId = USER_ID,
+            accounts = listOf(
+                DEFAULT_ACCOUNT.copy(
+                    isVaultUnlocked = false,
+                    hasMasterPassword = false,
+                    isBiometricsEnabled = true,
+                    hasKeyringWrap = true,
+                ),
+            ),
+        )
+        return VaultUnlockViewModel(
+            route = AuthGraph.VaultUnlockRoute(unlockType = UnlockType.STANDARD),
+            savedStateHandle = SavedStateHandle(),
+            authRepository = authRepository,
+            vaultRepo = vaultRepository,
+            bitwardenCredentialManager = bitwardenCredentialManager,
+            specialCircumstanceManager = specialCircumstanceManager,
+            appResumeManager = appResumeManager,
+            vaultLockManager = vaultLockManager,
+            vaultUserKeyStore = mockk {
+                every { changesFlow } returns MutableStateFlow(0L)
+                every { hasCachedKeyFor(any(), any()) } returns true
+                every { prepareUnlock(any(), any()) } returns prepareResult
+            },
+            vaultKeyringAccountStore = store,
+            vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
+            vaultAppLinksPreflightClient = defaultPreflightClient,
+            dispatcherManager = FakeDispatcherManager(),
+        )
+    }
+
     private fun createViewModel(
         state: VaultUnlockState? = null,
         unlockType: UnlockType = UnlockType.STANDARD,
@@ -2079,11 +2207,13 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         vaultLockManager = lockManager,
         vaultUserKeyStore = mockk(relaxed = true),
         vaultKeyringAccountStore = mockk(relaxed = true) {
+            every { accessPause(any()) } returns null
             every { hasKeyringWrap(any()) } returns false
             every { isKeyringAccount(any()) } returns false
         },
         vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
         vaultAppLinksPreflightClient = defaultPreflightClient,
+        dispatcherManager = FakeDispatcherManager(),
     )
 }
 

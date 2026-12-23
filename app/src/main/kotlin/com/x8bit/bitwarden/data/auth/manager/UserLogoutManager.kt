@@ -16,23 +16,21 @@ interface UserLogoutManager {
 
     /**
      * Completely logs out the given [userId], removing all data. The [reason] indicates why the
-     * user is being logged out.
+     * user is being logged out. A Krotri keyring account is only paused, see
+     * [pauseKeyringAccount], unless the user asked for the logout.
      */
     fun logout(userId: String, reason: LogoutReason)
 
     /**
      * Partially logs out the given [userId]. All data for the given [userId] will be removed with
      * the exception of basic account data. The [reason] indicates why the user is being logged out.
+     * A Krotri keyring account is only paused unless its own timeout action asked for this.
      */
     fun softLogout(userId: String, reason: LogoutReason)
 
     /**
-     * Hosted keyring Tier 2 wipe (`2026-12-10-vault-keyring-unlock-design.md` §7.6):
-     * Deletes the cached Keystore user-key record/alias and OAuth tokens, and clears in-memory
-     * SDK crypto state, while preserving the encrypted local vault database until re-auth confirms
-     * the same account (or Tier 1 wipes it on account/scope change).
+     * Locks a Krotri keyring account until the user signs in to it again. Deletes nothing: its
+     * cached key, tokens and encrypted vault stay on the device.
      */
-    fun wipeTokensAndKeyringForTier2(userId: String, reason: LogoutReason) {
-        softLogout(userId = userId, reason = reason)
-    }
+    fun pauseKeyringAccount(userId: String, reason: LogoutReason)
 }

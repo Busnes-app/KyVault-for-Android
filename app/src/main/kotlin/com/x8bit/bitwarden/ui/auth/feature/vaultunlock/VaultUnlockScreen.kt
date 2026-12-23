@@ -56,6 +56,7 @@ import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.MainViewModel
 import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringSignInDialogHost
 import com.x8bit.bitwarden.ui.auth.feature.keyring.launchBrowserInstallUrl
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.inputFieldVisibilityToggleTestTag
@@ -370,6 +371,29 @@ fun VaultUnlockScreen(
                     style = BitwardenTheme.typography.bodyMedium,
                     color = BitwardenTheme.colorScheme.status.error,
                     modifier = Modifier.standardHorizontalMargin(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+            state.accessPause?.let { accessPause ->
+                Text(
+                    text = when (accessPause) {
+                        VaultKeyringAccountStore.AccessPause.REFUSED -> {
+                            "Your sign-in is no longer accepted. Sign in with Krotri again to " +
+                                "open your vault. Your data on this phone is kept."
+                        }
+
+                        VaultKeyringAccountStore.AccessPause.OUTAGE -> {
+                            "Krotri Vault could not be reached for 24 hours, so your vault is " +
+                                "locked. Your data on this phone is kept. Connect to the " +
+                                "internet and open the app again, or sign in with Krotri."
+                        }
+                    },
+                    textAlign = TextAlign.Start,
+                    style = BitwardenTheme.typography.bodyMedium,
+                    color = BitwardenTheme.colorScheme.status.error,
+                    modifier = Modifier
+                        .testTag("AccessPausedText")
+                        .standardHorizontalMargin(),
                 )
                 Spacer(modifier = Modifier.height(12.dp))
             }

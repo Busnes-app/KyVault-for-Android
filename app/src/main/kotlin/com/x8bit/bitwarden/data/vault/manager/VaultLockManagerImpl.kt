@@ -531,7 +531,8 @@ internal class VaultLockManagerImpl(
                 return false
             }
             if (vaultKeyringAccountStore != null &&
-                !vaultKeyringAccountStore.hasValidKindRecord(userId)
+                (!vaultKeyringAccountStore.hasValidKindRecord(userId) ||
+                    vaultKeyringAccountStore.accessPause(userId) != null)
             ) {
                 return false
             }

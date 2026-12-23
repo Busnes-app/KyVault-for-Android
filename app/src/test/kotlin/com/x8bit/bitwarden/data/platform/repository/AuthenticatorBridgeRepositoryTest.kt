@@ -24,6 +24,7 @@ import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.ScopedVaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.InitializeCryptoResult
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCipher
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.confirmVerified
@@ -223,6 +224,21 @@ class AuthenticatorBridgeRepositoryTest {
                 scopedVaultSdkSource.clearCrypto(userId = USER_2_ID)
             }
         }
+
+    @Test
+    fun `getSharedAccounts should share nothing from accounts whose access is paused`() = runTest {
+        val repository = AuthenticatorBridgeRepositoryImpl(
+            authDiskSource = fakeAuthDiskSource,
+            vaultDiskSource = vaultDiskSource,
+            scopedVaultSdkSource = scopedVaultSdkSource,
+            vaultKeyringAccountStore = mockk {
+                every { accessPause(any()) } returns
+                    VaultKeyringAccountStore.AccessPause.REFUSED
+            },
+        )
+
+        assertTrue(repository.getSharedAccounts().accounts.isEmpty())
+    }
 
     @Test
     @Suppress("MaxLineLength")

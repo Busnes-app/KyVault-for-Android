@@ -1,6 +1,8 @@
 package com.x8bit.bitwarden.ky.keyring
 
 import android.security.keystore.KeyPermanentlyInvalidatedException
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -10,8 +12,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.security.KeyStoreException
+import java.security.ProviderException
 import java.security.SecureRandom
 import javax.crypto.Cipher
+import javax.crypto.IllegalBlockSizeException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -40,9 +45,17 @@ class VaultUserKeyStoreTest {
     private class FakeKeyStoreBackend : VaultUserKeyStore.KeyStoreBackend {
         val keys = mutableMapOf<String, SecretKey>()
         var throwInvalidatedOnDecrypt = false
+        var getKeyError: Exception? = null
+        var decryptError: Exception? = null
+        var isDeleteIgnored = false
         private val random = SecureRandom()
 
-        override fun getKey(alias: String): SecretKey? = keys[alias]
+        override fun getKey(alias: String): SecretKey? {
+            getKeyError?.let { throw it }
+            return keys[alias]
+        }
+
+        override fun hasKey(alias: String): Boolean = alias in keys
 
         override fun generateKey(alias: String): SecretKey {
             val kg = KeyGenerator.getInstance("AES").apply { init(256, random) }
@@ -50,7 +63,7 @@ class VaultUserKeyStoreTest {
         }
 
         override fun deleteKey(alias: String) {
-            keys.remove(alias)
+            if (!isDeleteIgnored) keys.remove(alias)
         }
 
         override fun createEncryptCipher(key: SecretKey): Cipher {
@@ -64,6 +77,7 @@ class VaultUserKeyStoreTest {
             if (throwInvalidatedOnDecrypt) {
                 throw KeyPermanentlyInvalidatedException()
             }
+            decryptError?.let { throw it }
             return Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             }
@@ -126,6 +140,58 @@ class VaultUserKeyStoreTest {
         backend.throwInvalidatedOnDecrypt = true
 
         assertEquals(VaultUserKeyStore.PrepareResult.Invalidated, store.prepareUnlock())
+        assertFalse(store.hasCachedRecord())
+        assertTrue(backend.keys.isEmpty())
+    }
+
+    @Test
+    fun `key that the Keystore cannot read for a moment is kept and unlocks later`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val userKey = ByteArray(64) { 0x55 }
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, userKey, scope))
+
+        for (error in listOf(ProviderException("busy"), KeyStoreException("busy"))) {
+            backend.getKeyError = error
+            assertEquals(VaultUserKeyStore.PrepareResult.Unavailable, store.prepareUnlock())
+            backend.getKeyError = null
+            backend.decryptError = error
+            assertEquals(VaultUserKeyStore.PrepareResult.Unavailable, store.prepareUnlock())
+            backend.decryptError = null
+
+            for (cipherError in listOf(error, IllegalBlockSizeException("busy"))) {
+                val brokenCipher = mockk<Cipher>(relaxed = true) {
+                    every { doFinal(any<ByteArray>()) } throws cipherError
+                }
+                assertEquals(
+                    VaultUserKeyStore.DecryptResult.Unavailable,
+                    store.finishUnlock(brokenCipher, scope),
+                )
+            }
+        }
+
+        val decReady = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        val result = store.finishUnlock(decReady.cipher, scope)
+            as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(userKey, result.userKey)
+    }
+
+    @Test
+    fun `wipeAndVerifyForAccount reports a key that is still there and keeps other accounts`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(encReady.cipher, ByteArray(64) { 0x55 }, scope))
+
+        assertTrue(store.wipeAndVerifyForAccount("vault-uuid-2"))
+        assertTrue(store.hasCachedRecord())
+
+        backend.isDeleteIgnored = true
+        assertFalse(store.wipeAndVerifyForAccount(scope.vaultUserUuid))
+
+        backend.isDeleteIgnored = false
+        assertTrue(store.wipeAndVerifyForAccount(scope.vaultUserUuid))
         assertFalse(store.hasCachedRecord())
         assertTrue(backend.keys.isEmpty())
     }

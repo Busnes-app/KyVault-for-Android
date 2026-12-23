@@ -18,6 +18,7 @@ import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCipher
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.data.vault.repository.util.toVaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 
 /**
  * Default implementation of [AuthenticatorBridgeRepository].
@@ -26,6 +27,7 @@ class AuthenticatorBridgeRepositoryImpl(
     private val authDiskSource: AuthDiskSource,
     private val vaultDiskSource: VaultDiskSource,
     private val scopedVaultSdkSource: ScopedVaultSdkSource,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
 ) : AuthenticatorBridgeRepository {
 
     override val authenticatorSyncSymmetricKey: ByteArray?
@@ -54,6 +56,10 @@ class AuthenticatorBridgeRepositoryImpl(
             ?.accounts
             .orEmpty()
             .mapNotNull { (userId, account) ->
+                // Share nothing from an account whose access is paused.
+                if (vaultKeyringAccountStore?.accessPause(userId) != null) {
+                    return@mapNotNull null
+                }
                 // Grab the user's authenticator sync unlock key. If it is null,
                 // the user has not enabled authenticator sync and we skip the account.
                 val decryptedUserKey = authDiskSource.getAuthenticatorSyncUnlockKey(userId)

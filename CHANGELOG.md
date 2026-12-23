@@ -14,6 +14,9 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 
 - Krotri accounts: deleting an item for good and deleting an attachment ask for a second confirmation that this app can't give yet. The app now says so and points to the browser.
 - Krotri accounts: the first screen shows only the Krotri sign-in, and Sends are off. An existing Send can still be deleted.
+- Krotri keyring accounts keep their key, sign-in and vault on the device when the server refuses a refresh or cannot be reached. A refusal, or 24 hours without an answer, only pauses access until the next sign-in or answer.
+- A Krotri keyring sign-out that cannot delete everything now says so and is finished at the next start.
+- A cached key that the Android Keystore cannot read for a moment is kept, and signing in again replaces one it can no longer use.
 
 ### Fixed
 - The app tells the server which Bitwarden client version it is built from, so the server also sends SSH key items.

@@ -23,8 +23,10 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import java.util.Base64
 import java.util.UUID
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -105,6 +107,9 @@ class VaultUserKeyStore(
 
         /** Record or key was missing, invalidated, or mismatched; cache wiped; prompt *Unlock with Krotri Account*. */
         data object Invalidated : PrepareResult()
+
+        /** The Keystore cannot use the key right now; cache kept, so a later attempt may work. */
+        data object Unavailable : PrepareResult()
     }
 
     sealed class DecryptResult {
@@ -115,6 +120,9 @@ class VaultUserKeyStore(
 
         /** Keystore invalidated, tampered, or scope mismatch; cache wiped; never re-initialize user key. */
         data object Invalidated : DecryptResult()
+
+        /** The Keystore could not finish the decryption right now; cache kept. */
+        data object Unavailable : DecryptResult()
     }
 
     private val lock = Any()
@@ -374,6 +382,9 @@ class VaultUserKeyStore(
         } catch (_: GeneralSecurityException) {
             cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
             PrepareResult.Invalidated
+        } catch (_: ProviderException) {
+            cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
+            PrepareResult.Unavailable
         }
     }
 
@@ -626,27 +637,31 @@ class VaultUserKeyStore(
                 wipeLocked()
                 return@synchronized PrepareResult.Invalidated
             }
-        val key = runCatching { keyStoreBackend.getKey(activeAlias) }.getOrNull()
-            ?: run {
-                // Spec §7.9 Test A3(b): missing alias -> delete record file and prompt Unlock with Krotri Account.
-                wipeLocked()
-                return@synchronized PrepareResult.Invalidated
-            }
         try {
+            val key = keyStoreBackend.getKey(activeAlias)
+                ?: run {
+                    // Spec §7.9 Test A3(b): missing alias -> delete record file and prompt
+                    // Unlock with Krotri Account.
+                    wipeLocked()
+                    return@synchronized PrepareResult.Invalidated
+                }
             PrepareResult.Ready(keyStoreBackend.createDecryptCipher(key, parsed.iv))
         } catch (_: KeyPermanentlyInvalidatedException) {
             // Spec §7.9 Test A3(a)/(c): invalidated key -> delete record and alias.
             wipeLocked()
             PrepareResult.Invalidated
         } catch (_: GeneralSecurityException) {
-            wipeLocked()
-            PrepareResult.Invalidated
+            // Every other Keystore error may pass. If it does not, signing in replaces the key.
+            PrepareResult.Unavailable
+        } catch (_: ProviderException) {
+            PrepareResult.Unavailable
         }
     }
 
     /**
      * Decrypts the cached 64-byte user key using the authenticated [CryptoObject] [cipher].
-     * Any pointer/owner mismatch, AAD/scope mismatch, or tag failure wipes the record and aliases.
+     * An AAD/scope mismatch or tag failure wipes the record and aliases. A Keystore error keeps
+     * them.
      */
     fun finishUnlock(
         authenticatedCipher: Cipher,
@@ -691,9 +706,13 @@ class VaultUserKeyStore(
                     ),
                 )
             }
-        } catch (_: GeneralSecurityException) {
+        } catch (_: AEADBadTagException) {
             wipeLocked()
             DecryptResult.Invalidated
+        } catch (_: GeneralSecurityException) {
+            DecryptResult.Unavailable
+        } catch (_: ProviderException) {
+            DecryptResult.Unavailable
         }
     }
 
@@ -727,6 +746,23 @@ class VaultUserKeyStore(
         }
         wipeLocked()
         true
+    }
+
+    /**
+     * Runs [wipeForAccount] and returns `true` only when neither a record nor a Keystore key of
+     * [vaultUserUuid] is left. Another account's cache is untouched and counts as clean.
+     */
+    fun wipeAndVerifyForAccount(vaultUserUuid: String): Boolean = synchronized(lock) {
+        wipeForAccount(vaultUserUuid = vaultUserUuid)
+        when (inspectOwnershipForAccount(vaultUserUuid)) {
+            CacheOwnershipState.OWNED_BY_OTHER -> true
+            CacheOwnershipState.NONE -> !keyStoreBackend.hasKey(PRIMARY_KEYSTORE_ALIAS) &&
+                !keyStoreBackend.hasKey(ALT_KEYSTORE_ALIAS)
+
+            CacheOwnershipState.OWNED_BY_USER,
+            CacheOwnershipState.CORRUPT_OR_UNOWNED,
+                -> false
+        }
     }
 
     /** Deletes all cached record files, alias pointer, and Android Keystore aliases. */

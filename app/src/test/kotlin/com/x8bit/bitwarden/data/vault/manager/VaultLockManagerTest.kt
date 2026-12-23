@@ -2623,6 +2623,26 @@ class VaultLockManagerTest {
             assertEquals(VaultUnlockResult.Success, keyringRes)
             assertTrue(guardedManager.isVaultUnlocked(USER_ID))
 
+            // A paused account keeps its cached key but cannot be unlocked with it.
+            guardedManager.lockVault(userId = USER_ID, isUserInitiated = true)
+            keyringStore.recordRefusal(USER_ID)
+            val pausedReady = userKeyStore.prepareUnlock(USER_ID, issuer)
+                as VaultUserKeyStore.PrepareResult.Ready
+            val pausedKey = (
+                userKeyStore.finishUnlock(pausedReady.cipher, scope)
+                    as VaultUserKeyStore.DecryptResult.Success
+                ).verifiedKey
+            val pausedRes = guardedManager.unlockVaultWithKeyringKey(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                verifiedKey = pausedKey,
+                organizationKeys = null,
+            )
+            assertTrue(pausedRes is VaultUnlockResult.InvalidStateError, "$pausedRes")
+            assertFalse(guardedManager.isVaultUnlocked(USER_ID))
+
             // Wrong account UUID for verifiedKey is rejected.
             val mismatchRes = guardedManager.unlockVaultWithKeyringKey(
                 accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,

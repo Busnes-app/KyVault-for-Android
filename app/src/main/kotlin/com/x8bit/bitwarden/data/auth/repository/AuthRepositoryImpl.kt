@@ -735,7 +735,7 @@ internal class AuthRepositoryImpl(
                             refreshSessionSnapshot = refreshSessionSnapshot,
                             refreshToken = refreshToken,
                         ) {
-                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                            if (isKeyringAccount(userId)) {
                                 val tier = VaultRefreshTierClassifier.classifyParsed(
                                     statusCode = 400,
                                     error = refreshTokenResponse.error,
@@ -763,7 +763,7 @@ internal class AuthRepositoryImpl(
                             refreshSessionSnapshot = refreshSessionSnapshot,
                             refreshToken = refreshToken,
                         ) {
-                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                            if (isKeyringAccount(userId)) {
                                 applyRefreshTier(
                                     userId = userId,
                                     tier = VaultRefreshTierClassifier.classify(
@@ -789,7 +789,7 @@ internal class AuthRepositoryImpl(
                             refreshSessionSnapshot = refreshSessionSnapshot,
                             refreshToken = refreshToken,
                         ) {
-                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                            if (isKeyringAccount(userId)) {
                                 applyRefreshTier(
                                     userId = userId,
                                     tier = VaultRefreshTierClassifier.classify(
@@ -815,7 +815,7 @@ internal class AuthRepositoryImpl(
                             refreshSessionSnapshot = refreshSessionSnapshot,
                             refreshToken = refreshToken,
                         ) {
-                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                            if (isKeyringAccount(userId)) {
                                 applyRefreshTier(
                                     userId = userId,
                                     tier = VaultRefreshTierClassifier.classify(
@@ -853,6 +853,7 @@ internal class AuthRepositoryImpl(
                                             refreshTokenResponse.expiresIn,
                                     ),
                                 )
+                                vaultKeyringAccountStore?.endOutage(userId)
                                 true
                             }
                         }
@@ -867,29 +868,31 @@ internal class AuthRepositoryImpl(
             }
             .onFailure { throwable ->
                 if (!refreshTierHandled) {
-                    val bitwardenError = throwable.toBitwardenError()
-                    if (bitwardenError is BitwardenError.Http) {
-                        runIfRefreshFailureCurrent(
-                            userId = userId,
-                            refreshSessionSnapshot = refreshSessionSnapshot,
-                            refreshToken = refreshToken,
-                        ) {
-                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
-                                val tier = VaultRefreshTierClassifier.classify(
-                                    statusCode = bitwardenError.code,
-                                    responseBody = bitwardenError.responseBodyString,
-                                )
-                                applyRefreshTier(
-                                    userId = userId,
-                                    tier = tier,
-                                    reason = LogoutReason.InvalidGrant,
-                                )
-                            }
+                    // Without an HTTP answer (offline, timeout, TLS) both fields are null.
+                    val httpError = throwable.toBitwardenError() as? BitwardenError.Http
+                    runIfRefreshFailureCurrent(
+                        userId = userId,
+                        refreshSessionSnapshot = refreshSessionSnapshot,
+                        refreshToken = refreshToken,
+                    ) {
+                        if (isKeyringAccount(userId)) {
+                            applyRefreshTier(
+                                userId = userId,
+                                tier = VaultRefreshTierClassifier.classify(
+                                    statusCode = httpError?.code,
+                                    responseBody = httpError?.responseBodyString,
+                                ),
+                                reason = LogoutReason.InvalidGrant,
+                            )
                         }
                     }
                 }
             }
     }
+
+    private fun isKeyringAccount(userId: String): Boolean =
+        vaultKeyringAccountStore?.hasKeyringWrap(userId) == true ||
+            authDiskSource.hasKeyringAccountProvenance(userId)
 
     /**
      * Runs [action] under [lifecycleGate] only if the failing refresh attempt still belongs to
@@ -919,18 +922,19 @@ internal class AuthRepositoryImpl(
         reason: LogoutReason,
     ) {
         when (tier) {
-            VaultRefreshTierClassifier.Tier.TIER_1_CONFIRMED_REVOCATION -> {
-                // Spec §7.6 Tier 1: wipe cached key, alias, metadata, tokens, and local DB.
-                userLogoutManager.logout(userId = userId, reason = reason)
+            VaultRefreshTierClassifier.Tier.REFUSED -> {
+                userLogoutManager.pauseKeyringAccount(userId = userId, reason = reason)
             }
 
-            VaultRefreshTierClassifier.Tier.TIER_2_UNKNOWN_OR_REFUSED -> {
-                // Spec §7.6 Tier 2: wipe cached key, alias, and tokens; keep encrypted local DB.
-                userLogoutManager.wipeTokensAndKeyringForTier2(userId = userId, reason = reason)
+            VaultRefreshTierClassifier.Tier.EXPIRED -> {
+                vaultKeyringAccountStore?.endOutage(userId)
             }
 
-            VaultRefreshTierClassifier.Tier.TIER_3_EXPIRED_OR_TRANSIENT -> {
-                // Spec §7.6 Tier 3: keep cached user key and local DB untouched.
+            VaultRefreshTierClassifier.Tier.UNAVAILABLE -> {
+                vaultKeyringAccountStore?.recordOutage(userId)
+                if (vaultKeyringAccountStore?.accessPause(userId) != null) {
+                    vaultRepository.lockVault(userId = userId, isUserInitiated = false)
+                }
             }
         }
     }

@@ -45,10 +45,12 @@ object PlatformRepositoryModule {
         authDiskSource: AuthDiskSource,
         vaultDiskSource: VaultDiskSource,
         scopedVaultSdkSource: ScopedVaultSdkSource,
+        vaultKeyringAccountStore: VaultKeyringAccountStore,
     ): AuthenticatorBridgeRepository = AuthenticatorBridgeRepositoryImpl(
         authDiskSource = authDiskSource,
         vaultDiskSource = vaultDiskSource,
         scopedVaultSdkSource = scopedVaultSdkSource,
+        vaultKeyringAccountStore = vaultKeyringAccountStore,
     )
 
     @Provides
