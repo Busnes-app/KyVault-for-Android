@@ -612,6 +612,52 @@ class AuthRequestManagerTest {
 
     @Suppress("MaxLineLength")
     @Test
+    fun `createAuthRequestWithUpdates for an admin approval should keep nothing for an account removed meanwhile`() =
+        runTest {
+            fakeAuthDiskSource.userState = SINGLE_USER_STATE
+            val pending = AUTH_REQUESTS_RESPONSE_JSON_AUTH_RESPONSE.copy(
+                creationDate = fixedClock.instant(),
+                responseDate = null,
+                requestApproved = false,
+            )
+            coEvery {
+                authSdkSource.getNewAuthRequest(email = EMAIL)
+            } returns AUTH_REQUEST_RESPONSE.asSuccess()
+            coEvery {
+                newAuthRequestService.createAuthRequest(
+                    email = EMAIL,
+                    publicKey = any(),
+                    deviceId = any(),
+                    accessCode = any(),
+                    fingerprint = any(),
+                    authRequestType = AuthRequestTypeJson.ADMIN_APPROVAL,
+                    baseApiUrl = any(),
+                    userId = USER_ID,
+                )
+            } answers {
+                // The account is removed while the server answers.
+                fakeAuthDiskSource.userState = null
+                pending.asSuccess()
+            }
+            coEvery {
+                newAuthRequestService.getAuthRequestUpdate(any(), any(), true, any(), USER_ID)
+            } returns pending.asSuccess()
+
+            repository
+                .createAuthRequestWithUpdates(
+                    email = EMAIL,
+                    authRequestType = AuthRequestType.SSO_ADMIN_APPROVAL,
+                    environment = Environment.Prod.Us,
+                )
+                .test {
+                    awaitItem()
+                    assertNull(fakeAuthDiskSource.getPendingAuthRequest(userId = USER_ID))
+                    cancelAndIgnoreRemainingEvents()
+                }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
     fun `createAuthRequestWithUpdates for an admin approval should stay with its account after a switch`() =
         runTest {
             val otherUserId = "otherUserId"
