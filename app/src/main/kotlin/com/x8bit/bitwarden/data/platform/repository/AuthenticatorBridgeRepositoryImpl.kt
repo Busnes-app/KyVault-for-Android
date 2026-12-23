@@ -18,6 +18,8 @@ import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCipher
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.data.vault.repository.util.toVaultUnlockResult
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 
 /**
  * Default implementation of [AuthenticatorBridgeRepository].
@@ -26,6 +28,8 @@ class AuthenticatorBridgeRepositoryImpl(
     private val authDiskSource: AuthDiskSource,
     private val vaultDiskSource: VaultDiskSource,
     private val scopedVaultSdkSource: ScopedVaultSdkSource,
+    private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
+    private val lifecycleGate: VaultKeyringLifecycleGate,
 ) : AuthenticatorBridgeRepository {
 
     override val authenticatorSyncSymmetricKey: ByteArray?
@@ -54,6 +58,8 @@ class AuthenticatorBridgeRepositoryImpl(
             ?.accounts
             .orEmpty()
             .mapNotNull { (userId, account) ->
+                // Share nothing from an account whose access is paused.
+                if (isAccessPaused(userId)) return@mapNotNull null
                 // Grab the user's authenticator sync unlock key. If it is null,
                 // the user has not enabled authenticator sync and we skip the account.
                 val decryptedUserKey = authDiskSource.getAuthenticatorSyncUnlockKey(userId)
@@ -128,7 +134,21 @@ class AuthenticatorBridgeRepositoryImpl(
                     cipherData = cipherData,
                 )
             }
+            .let { accounts ->
+                // Access may have ended, or the account may be gone, since its codes were read.
+                lifecycleGate.withGate {
+                    val signedInUserIds = authDiskSource.userState?.accounts?.keys.orEmpty()
+                    accounts.filter { it.userId in signedInUserIds && !isAccessPaused(it.userId) }
+                }
+            }
             .let(::SharedAccountData)
+    }
+
+    private fun isAccessPaused(userId: String): Boolean {
+        val store = vaultKeyringAccountStore ?: return false
+        val isRecordMissing = authDiskSource.hasKeyringAccountProvenance(userId) &&
+            !store.hasValidKindRecord(userId)
+        return isRecordMissing || store.accessPause(userId) != null
     }
 
     private suspend fun unlockClient(

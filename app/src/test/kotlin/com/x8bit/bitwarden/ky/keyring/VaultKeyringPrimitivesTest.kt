@@ -10,106 +10,83 @@ import java.security.GeneralSecurityException
 
 /**
  * Unit tests for Vault Android Wave 3 keyring protocol primitives:
- * - Spec §7.9 Test A4: exhaustive three-tier refresh classifier table test (unknown means Tier 2).
+ * - Spec §7.9 Test A4: refresh classifier table test (only `invalid_grant` is a refusal).
  * - Spec §2.2 / §7.3: 97-byte `keyring/1` user-key envelope round-trip & AAD binding.
  * - Spec §7.4: 93-byte cached Keystore record format & canonical AAD.
  */
 class VaultKeyringPrimitivesTest {
 
     @Test
-    fun `A4 three-tier classifier maps exact pairs and defaults every unknown to Tier 2`() {
-        // Tier 1: confirmed revocation
-        assertEquals(
-            VaultRefreshTierClassifier.Tier.TIER_1_CONFIRMED_REVOCATION,
-            VaultRefreshTierClassifier.classify(
-                400,
-                """{"error":"invalid_grant","ky_error":"device_revoked"}""",
-            ),
+    fun `A4 only an HTTP 400 invalid_grant is a refusal and every other answer is an outage`() {
+        val refused = listOf(
+            """{"error":"invalid_grant"}""",
+            """{"error":"invalid_grant","ky_error":"device_revoked"}""",
+            """{"error":"invalid_grant","ky_error":""}""",
+            """{"error":"invalid_grant","ky_error":"SESSION_EXPIRED"}""",
+            """{"error":"invalid_grant","ky_error":"session_expired "}""",
+            """{"error":"invalid_grant","ky_error":"future_code"}""",
+            """{"error":"invalid_grant","ky_error":123}""",
         )
-
-        // Tier 3: explicit session_expired, 429, any 5xx, or no answer (transport failure)
+        for (body in refused) {
+            assertEquals(
+                VaultRefreshTierClassifier.Tier.REFUSED,
+                VaultRefreshTierClassifier.classify(400, body),
+                "Body $body must be a refusal",
+            )
+        }
         assertEquals(
-            VaultRefreshTierClassifier.Tier.TIER_3_EXPIRED_OR_TRANSIENT,
+            VaultRefreshTierClassifier.Tier.EXPIRED,
             VaultRefreshTierClassifier.classify(
                 400,
                 """{"error":"invalid_grant","ky_error":"session_expired"}""",
             ),
         )
-        assertEquals(
-            VaultRefreshTierClassifier.Tier.TIER_3_EXPIRED_OR_TRANSIENT,
-            VaultRefreshTierClassifier.classify(null, null),
-        )
-        assertEquals(
-            VaultRefreshTierClassifier.Tier.TIER_3_EXPIRED_OR_TRANSIENT,
-            VaultRefreshTierClassifier.classify(429, """{"error":"rate_limited"}"""),
-        )
-        for (status in listOf(500, 502, 503, 504, 599)) {
-            assertEquals(
-                VaultRefreshTierClassifier.Tier.TIER_3_EXPIRED_OR_TRANSIENT,
-                VaultRefreshTierClassifier.classify(status, "unavailable"),
-                "HTTP $status must be Tier 3",
-            )
-        }
 
-        // Spec §7.9 Test A4: every status 300..499 except 429 with generic body -> Tier 2.
-        for (status in 300..499) {
-            if (status == 429) continue
-            assertEquals(
-                VaultRefreshTierClassifier.Tier.TIER_2_UNKNOWN_OR_REFUSED,
-                VaultRefreshTierClassifier.classify(status, """{"error":"invalid_grant"}"""),
-                "HTTP $status without exact ky_error must be Tier 2",
-            )
-        }
-
-        // Spec §7.9 Test A4: malformed/near-miss ky_error values on HTTP 400 -> Tier 2.
-        val unknownBodies = listOf(
+        val unreadable = listOf(
             null,
             "",
             "not-json",
+            "[]",
             "{}",
-            """{"error":"invalid_grant"}""",
-            """{"error":"invalid_grant","ky_error":""}""",
-            """{"error":"invalid_grant","ky_error":"SESSION_EXPIRED"}""",
-            """{"error":"invalid_grant","ky_error":"session_expired "}""",
-            """{"error":"invalid_grant","ky_error":"device_expired"}""",
-            """{"error":"invalid_grant","ky_error":"future_code"}""",
+            """{"error":{"code":"invalid_grant"}}""",
             """{"error":"invalid_request","ky_error":"session_expired"}""",
             """{"error":"invalid_request","ky_error":"device_revoked"}""",
-            """{"error":"invalid_grant","ky_error":123}""",
         )
-        for (body in unknownBodies) {
+        for (body in unreadable) {
             assertEquals(
-                VaultRefreshTierClassifier.Tier.TIER_2_UNKNOWN_OR_REFUSED,
+                VaultRefreshTierClassifier.Tier.UNAVAILABLE,
                 VaultRefreshTierClassifier.classify(400, body),
-                "Body $body must fail closed to Tier 2",
+                "Body $body must be an outage",
+            )
+        }
+        for (status in listOf(null) + (200..599).filter { it != 400 }) {
+            assertEquals(
+                VaultRefreshTierClassifier.Tier.UNAVAILABLE,
+                VaultRefreshTierClassifier.classify(
+                    status,
+                    """{"error":"invalid_grant","ky_error":"device_revoked"}""",
+                ),
+                "HTTP $status must be an outage",
             )
         }
     }
 
     @Test
-    fun `classifyParsed handles quotes, backslashes, and unicode safely without JSON interpolation`() {
-        assertEquals(
-            VaultRefreshTierClassifier.Tier.TIER_1_CONFIRMED_REVOCATION,
-            VaultRefreshTierClassifier.classifyParsed(400, "invalid_grant", "device_revoked"),
-        )
-        assertEquals(
-            VaultRefreshTierClassifier.Tier.TIER_3_EXPIRED_OR_TRANSIENT,
-            VaultRefreshTierClassifier.classifyParsed(400, "invalid_grant", "session_expired"),
-        )
-        // Injection attempts and special characters (quotes, backslashes, unicode) must fail closed to Tier 2.
+    fun `classifyParsed compares exact values only`() {
         val specialPairs = listOf(
             """invalid_grant","ky_error":"session_expired""" to null,
-            """invalid_grant","ky_error":"device_revoked""" to null,
             """err\"\\☃""" to "session_expired",
-            "invalid_grant" to """session_expired\"\\é""",
-            "invalid_grant" to """device_revoked\"\\☃""",
-            "invalid_grant" to "session_expired\u0000",
         )
         for ((err, kyErr) in specialPairs) {
             assertEquals(
-                VaultRefreshTierClassifier.Tier.TIER_2_UNKNOWN_OR_REFUSED,
+                VaultRefreshTierClassifier.Tier.UNAVAILABLE,
                 VaultRefreshTierClassifier.classifyParsed(400, err, kyErr),
-                "Pair ($err, $kyErr) must fail closed to Tier 2",
+            )
+        }
+        for (kyErr in listOf("""session_expired\"\\é""", "session_expired\u0000")) {
+            assertEquals(
+                VaultRefreshTierClassifier.Tier.REFUSED,
+                VaultRefreshTierClassifier.classifyParsed(400, "invalid_grant", kyErr),
             )
         }
     }

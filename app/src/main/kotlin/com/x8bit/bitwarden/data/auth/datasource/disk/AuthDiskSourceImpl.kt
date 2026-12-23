@@ -265,6 +265,20 @@ class AuthDiskSourceImpl(
         return true
     }
 
+    override fun verifySignedOutOnDisk(userId: String): Boolean {
+        // A commit without changes writes whatever `apply()` hasn't written yet, or failed to.
+        val isWritten = listOf(
+            sharedPreferences,
+            keystoreEncryptedPreferences,
+            encryptedSharedPreferences,
+        )
+            .map { it.edit().commit() }
+            .all { it }
+        return isWritten &&
+            userState?.accounts.orEmpty().keys.none { it.equals(userId, ignoreCase = true) } &&
+            !keystoreEncryptedPreferences.contains(ACCOUNT_TOKENS_KEY.appendIdentifier(userId))
+    }
+
     override fun getAuthenticatorSyncUnlockKey(userId: String): String? =
         getEncryptedString(AUTHENTICATOR_SYNC_UNLOCK_KEY.appendIdentifier(userId))
 

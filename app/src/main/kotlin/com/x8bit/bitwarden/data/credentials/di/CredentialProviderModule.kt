@@ -29,6 +29,7 @@ import com.x8bit.bitwarden.data.credentials.sanitizer.PasskeyAttestationOptionsS
 import com.x8bit.bitwarden.data.platform.manager.AssetManager
 import com.x8bit.bitwarden.data.platform.manager.ciphermatching.CipherMatchingManager
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import dagger.Module
 import dagger.Provides
@@ -56,6 +57,7 @@ object CredentialProviderModule {
         dispatcherManager: DispatcherManager,
         pendingIntentManager: CredentialManagerPendingIntentManager,
         clock: Clock,
+        vaultLockManager: VaultLockManager,
     ): CredentialProviderProcessor =
         CredentialProviderProcessorImpl(
             context = context,
@@ -63,6 +65,7 @@ object CredentialProviderModule {
             bitwardenCredentialManager = bitwardenCredentialManager,
             pendingIntentManager = pendingIntentManager,
             clock = clock,
+            vaultLockManager = vaultLockManager,
             dispatcherManager = dispatcherManager,
         )
 

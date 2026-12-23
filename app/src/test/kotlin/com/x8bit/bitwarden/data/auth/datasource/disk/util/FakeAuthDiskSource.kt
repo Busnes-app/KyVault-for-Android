@@ -193,6 +193,10 @@ class FakeAuthDiskSource : AuthDiskSource {
         return true
     }
 
+    override fun verifySignedOutOnDisk(userId: String): Boolean =
+        userState?.accounts.orEmpty().keys.none { it.equals(userId, ignoreCase = true) } &&
+            getAccountTokens(userId = userId) == null
+
     @Suppress("DEPRECATION")
     override fun scrubOrdinaryCredentialsSynchronously(userId: String): Boolean {
         storeDeviceKey(userId = userId, deviceKey = null)

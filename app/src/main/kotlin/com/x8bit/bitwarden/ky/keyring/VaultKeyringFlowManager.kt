@@ -882,6 +882,10 @@ class VaultKeyringFlowManager(
                     )
                 }
 
+                if (accountStore.isWipePending(userId) || accountStore.isSignOutPending(userId)) {
+                    // Finish what an earlier wipe or sign-out left, so this starts afresh.
+                    accountStore.clearAccount(userId)
+                }
                 val isFreshRegistration = !accountStore.hasValidKindRecord(userId)
                 if (isFreshRegistration) {
                     val purged = try {
@@ -917,92 +921,98 @@ class VaultKeyringFlowManager(
                     }
                 }
 
-                accountStore.withAccountRegistrationLock(userId) {
-                    lifecycleGate.withGate {
-                        if (isExistingOrdinaryLocalAccount(userId)) {
-                            return@withGate UnlockWithKeyringOutcome.Failed(
-                                VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
-                                EXISTING_ORDINARY_ACCOUNT_MESSAGE,
-                            )
-                        }
-                        if (!lifecycleGate.isFlowCurrent(
-                                snapshot = ctx.flowSnapshot,
-                                currentActiveUserId = authDiskSource?.userState?.activeUserId,
-                                checkActiveUserUnchanged = true,
-                            ) ||
-                            !lifecycleGate.isSessionCurrent(ctx.targetSessionSnapshot)
-                        ) {
-                            return@withGate UnlockWithKeyringOutcome.Failed(
-                                VaultKeyringErrorCode.SEED_MISSING,
-                                "Keyring sign-in flow was cancelled or superseded.",
-                            )
-                        }
-                        val targetSessionSnapshot = ctx.targetSessionSnapshot
-                        val hadProvenanceBefore =
-                            authDiskSource?.hasKeyringAccountProvenance(userId) == true
-                        val previousMetadata = accountStore.getMetadata(userId)
-                        val createdKindRecord = previousMetadata == null
-                        val failure = persistKindAndProvenanceLocked(
-                            metadata = metadata,
-                            ctx = ctx,
-                            createdKindRecord = createdKindRecord,
-                            previousMetadata = previousMetadata,
-                        )
-                        if (failure != null) {
-                            return@withGate failure
-                        }
-                        val postCommitSnapshot = try {
-                            val callback = ctx.onAccountKindCommitted
-                            if (callback != null) {
-                                callback.invoke(
-                                    verifiedKey,
-                                    metadata,
-                                    targetSessionSnapshot,
-                                ) ?: lifecycleGate.postCommitFlowSnapshot(
-                                    original = ctx.flowSnapshot,
-                                    committedTarget = targetSessionSnapshot,
+                accountStore.prepareAccess(userId).use { access ->
+                    accountStore.withAccountRegistrationLock(userId) {
+                        lifecycleGate.withGate {
+                            if (isExistingOrdinaryLocalAccount(userId)) {
+                                return@withGate UnlockWithKeyringOutcome.Failed(
+                                    VaultKeyringErrorCode.EXISTING_ORDINARY_ACCOUNT,
+                                    EXISTING_ORDINARY_ACCOUNT_MESSAGE,
                                 )
-                            } else {
-                                if (!lifecycleGate.isFlowCurrent(ctx.flowSnapshot) ||
-                                    !lifecycleGate.isSessionCurrent(targetSessionSnapshot)
-                                ) {
-                                    throw CancellationException(
-                                        "Keyring sign-in invalidated during account commit.",
+                            }
+                            if (!lifecycleGate.isFlowCurrent(
+                                    snapshot = ctx.flowSnapshot,
+                                    currentActiveUserId = authDiskSource?.userState?.activeUserId,
+                                    checkActiveUserUnchanged = true,
+                                ) ||
+                                !lifecycleGate.isSessionCurrent(ctx.targetSessionSnapshot)
+                            ) {
+                                return@withGate UnlockWithKeyringOutcome.Failed(
+                                    VaultKeyringErrorCode.SEED_MISSING,
+                                    "Keyring sign-in flow was cancelled or superseded.",
+                                )
+                            }
+                            val targetSessionSnapshot = ctx.targetSessionSnapshot
+                            val hadProvenanceBefore =
+                                authDiskSource?.hasKeyringAccountProvenance(userId) == true
+                            val previousMetadata = accountStore.getMetadata(userId)
+                            val createdKindRecord = previousMetadata == null
+                            val failure = persistKindAndProvenanceLocked(
+                                metadata = metadata,
+                                ctx = ctx,
+                                createdKindRecord = createdKindRecord,
+                                previousMetadata = previousMetadata,
+                            )
+                            if (failure != null) {
+                                return@withGate failure
+                            }
+                            val postCommitSnapshot = try {
+                                val callback = ctx.onAccountKindCommitted
+                                if (callback != null) {
+                                    callback.invoke(
+                                        verifiedKey,
+                                        metadata,
+                                        targetSessionSnapshot,
+                                    ) ?: lifecycleGate.postCommitFlowSnapshot(
+                                        original = ctx.flowSnapshot,
+                                        committedTarget = targetSessionSnapshot,
+                                    )
+                                } else {
+                                    if (!lifecycleGate.isFlowCurrent(ctx.flowSnapshot) ||
+                                        !lifecycleGate.isSessionCurrent(targetSessionSnapshot)
+                                    ) {
+                                        throw CancellationException(
+                                            "Keyring sign-in invalidated during account commit.",
+                                        )
+                                    }
+                                    accountStore.commitSignIn(userId)
+                                    lifecycleGate.postCommitFlowSnapshot(
+                                        original = ctx.flowSnapshot,
+                                        committedTarget = targetSessionSnapshot,
                                     )
                                 }
-                                lifecycleGate.postCommitFlowSnapshot(
-                                    original = ctx.flowSnapshot,
-                                    committedTarget = targetSessionSnapshot,
-                                )
+                            } catch (e: Throwable) {
+                                // Restore exact pre-commit kind and provenance state: never delete
+                                // durable provenance or a kind record that this flow did not
+                                // create.
+                                if (previousMetadata == null) {
+                                    accountStore.clearAccount(userId)
+                                } else {
+                                    accountStore.restoreMetadataOnRollback(previousMetadata)
+                                }
+                                if (!hadProvenanceBefore) {
+                                    authDiskSource?.storeKeyringAccountProvenance(
+                                        userId = userId,
+                                        isKeyring = false,
+                                    )
+                                }
+                                throw e
                             }
-                        } catch (e: Throwable) {
-                            // Restore exact pre-commit kind and provenance state: never delete
-                            // durable provenance or a kind record that this flow did not create.
-                            if (previousMetadata == null) {
-                                accountStore.clearAccount(userId)
-                            } else {
-                                accountStore.restoreMetadataOnRollback(previousMetadata)
-                            }
-                            if (!hadProvenanceBefore) {
-                                authDiskSource?.storeKeyringAccountProvenance(
-                                    userId = userId,
-                                    isKeyring = false,
-                                )
-                            }
-                            throw e
+                            accountStore.confirmAccess(access)
+                            // Advance the per-UUID registration epoch only at the atomic commit
+                            // point (after kind, provenance, tokens, and userState have all committed)
+                            // so a failed or cancelled sign-in never skips a queued logout vault
+                            // deletion.
+                            accountStore.advanceRegistrationEpoch(userId)
+                            committed = true
+                            UnlockWithKeyringOutcome.Unlocked(
+                                verifiedKey = verifiedKey,
+                                metadata = metadata,
+                                wasFirstOpenInitialized = wasFirstOpenInitialized,
+                                sessionSnapshot = targetSessionSnapshot,
+                                postCommitFlowSnapshot = postCommitSnapshot,
+                            )
                         }
-                        // Advance the per-UUID registration epoch only at the atomic commit point
-                        // (after kind, provenance, tokens, and userState have all committed) so a
-                        // failed or cancelled sign-in never skips a queued logout vault deletion.
-                        accountStore.advanceRegistrationEpoch(userId)
-                        committed = true
-                        UnlockWithKeyringOutcome.Unlocked(
-                            verifiedKey = verifiedKey,
-                            metadata = metadata,
-                            wasFirstOpenInitialized = wasFirstOpenInitialized,
-                            sessionSnapshot = targetSessionSnapshot,
-                            postCommitFlowSnapshot = postCommitSnapshot,
-                        )
                     }
                 }
             }
@@ -1304,8 +1314,23 @@ class VaultKeyringFlowManager(
     }
 
     /**
-     * Wipes cached user key (if owned by [vaultUserUuid]) on Tier 2 unknown/refused refresh
-     * while preserving local DB and kind record, leaving other accounts and in-flight flows intact.
+     * Retries everything a sign-out of [vaultUserUuid] has to delete. Returns `true` only once
+     * its cached key, account record, vault database and password history are verified gone.
+     */
+    suspend fun wipeRemainingAccountData(vaultUserUuid: String): Boolean {
+        val isKeyWiped = userKeyStore.wipeAndVerifyForAccount(vaultUserUuid)
+        val isRecordWiped = accountStore.clearAccount(vaultUserUuid)
+        if (isRecordWiped) {
+            authDiskSource?.storeKeyringAccountProvenance(userId = vaultUserUuid, isKeyring = false)
+        }
+        val isVaultWiped = purgeLocalVaultData?.invoke(vaultUserUuid) ?: true
+        return isKeyWiped && isRecordWiped && isVaultWiped
+    }
+
+    /**
+     * Wipes cached user key (if owned by [vaultUserUuid]) when the user's own timeout action
+     * signs the account out, while preserving local DB and kind record, leaving other accounts
+     * and in-flight flows intact.
      */
     fun wipeForTier2(vaultUserUuid: String) {
         val canonicalId = VaultKeyringUuid.canonicalize(vaultUserUuid)

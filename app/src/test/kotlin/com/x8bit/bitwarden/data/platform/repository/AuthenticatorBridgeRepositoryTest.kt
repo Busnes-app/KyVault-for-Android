@@ -9,6 +9,7 @@ import com.bitwarden.core.InitUserCryptoRequest
 import com.bitwarden.core.WrappedAccountCryptographicState
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.crypto.Kdf
+import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
@@ -24,6 +25,9 @@ import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.ScopedVaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.InitializeCryptoResult
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCipher
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.confirmVerified
@@ -45,6 +49,8 @@ import java.time.Instant
 
 class AuthenticatorBridgeRepositoryTest {
 
+    private val lifecycleGate = VaultKeyringLifecycleGate()
+
     private val scopedVaultSdkSource = mockk<ScopedVaultSdkSource>()
     private val vaultDiskSource = mockk<VaultDiskSource>()
     private val fakeAuthDiskSource = FakeAuthDiskSource()
@@ -54,6 +60,7 @@ class AuthenticatorBridgeRepositoryTest {
             authDiskSource = fakeAuthDiskSource,
             vaultDiskSource = vaultDiskSource,
             scopedVaultSdkSource = scopedVaultSdkSource,
+            lifecycleGate = lifecycleGate,
         )
 
     @BeforeEach
@@ -222,6 +229,88 @@ class AuthenticatorBridgeRepositoryTest {
             verify(exactly = 1) {
                 scopedVaultSdkSource.clearCrypto(userId = USER_2_ID)
             }
+        }
+
+    @Test
+    fun `getSharedAccounts should share nothing from accounts whose access is paused`() = runTest {
+        val repository = AuthenticatorBridgeRepositoryImpl(
+            authDiskSource = fakeAuthDiskSource,
+            vaultDiskSource = vaultDiskSource,
+            scopedVaultSdkSource = scopedVaultSdkSource,
+            lifecycleGate = lifecycleGate,
+            vaultKeyringAccountStore = mockk {
+                every { accessPause(any()) } returns
+                    VaultKeyringAccountStore.AccessPause.REFUSED
+            },
+        )
+
+        assertTrue(repository.getSharedAccounts().accounts.isEmpty())
+    }
+
+    @Test
+    fun `getSharedAccounts should leave out a keyring account whose sign-out is pending`() =
+        runTest {
+            val store = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            )
+            store.registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = USER_1_ID,
+                    issuer = "https://id.krotri.app",
+                    orgId = "org-1",
+                    kyUserId = "ky-1",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+            store.commitSignIn(USER_1_ID)
+            val repository = AuthenticatorBridgeRepositoryImpl(
+                authDiskSource = fakeAuthDiskSource,
+                vaultDiskSource = vaultDiskSource,
+                scopedVaultSdkSource = scopedVaultSdkSource,
+                lifecycleGate = lifecycleGate,
+                vaultKeyringAccountStore = store,
+            )
+            assertEquals(BOTH_ACCOUNT_SUCCESS, repository.getSharedAccounts())
+
+            // The app stopped after recording the sign-out, before it deleted anything.
+            assertTrue(store.recordSignOut(USER_1_ID))
+            assertEquals(
+                listOf(USER_2_ID),
+                repository.getSharedAccounts().accounts.map { it.userId },
+            )
+            // Another test verifies the calls in full.
+            clearMocks(scopedVaultSdkSource, vaultDiskSource)
+        }
+
+    @Test
+    fun `getSharedAccounts should leave out an account whose access ends while it is read`() =
+        runTest {
+            val store = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            )
+            val repository = AuthenticatorBridgeRepositoryImpl(
+                authDiskSource = fakeAuthDiskSource,
+                vaultDiskSource = vaultDiskSource,
+                scopedVaultSdkSource = scopedVaultSdkSource,
+                lifecycleGate = lifecycleGate,
+                vaultKeyringAccountStore = store,
+            )
+            assertEquals(BOTH_ACCOUNT_SUCCESS, repository.getSharedAccounts())
+
+            // The first account is refused only after its codes were read.
+            every { scopedVaultSdkSource.clearCrypto(USER_2_ID) } answers {
+                store.recordRefusal(USER_1_ID)
+            }
+
+            assertEquals(
+                listOf(USER_2_ID),
+                repository.getSharedAccounts().accounts.map { it.userId },
+            )
+            // Another test verifies the calls in full.
+            clearMocks(scopedVaultSdkSource, vaultDiskSource)
         }
 
     @Test

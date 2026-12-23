@@ -20,7 +20,9 @@ import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -28,10 +30,17 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
+// Android cuts a toast after two lines, so these stay short.
+private const val SIGN_OUT_INCOMPLETE_MESSAGE: String =
+    "Some data couldn't be deleted yet. The app tries again at its next start."
+
+private const val SIGN_OUT_NOT_STARTED_MESSAGE: String =
+    "You're still signed in: the phone couldn't save the sign-out. Free up storage."
+
 /**
  * Primary implementation of [UserLogoutManager].
  */
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions")
 internal class UserLogoutManagerImpl(
     private val authDiskSource: AuthDiskSource,
     private val generatorDiskSource: GeneratorDiskSource,
@@ -57,19 +66,44 @@ internal class UserLogoutManagerImpl(
         bufferedMutableSharedFlow()
     override val logoutEventFlow: SharedFlow<LogoutEvent> = mutableLogoutEventFlow.asSharedFlow()
 
+    init {
+        // Finish sign-outs that failed or were interrupted before the last restart.
+        vaultKeyringAccountStore?.pendingSignOuts()?.forEach { userId ->
+            // An account that is signed in without keyring evidence is a new, ordinary one.
+            if (!hasKeyringEvidence(userId = userId)) return@forEach
+            logout(userId = userId, reason = LogoutReason.Click(source = "PendingSignOut"))
+        }
+    }
+
     override fun logout(userId: String, reason: LogoutReason) {
-        authDiskSource.userState ?: return
+        if (authDiskSource.userState == null &&
+            vaultKeyringAccountStore?.isSignOutPending(userId) != true
+        ) {
+            return
+        }
         Timber.d("logout reason=$reason")
         val isSecurityStamp = reason == LogoutReason.SecurityStamp
         if (isSecurityStamp) {
             showToast(message = BitwardenString.login_expired)
         }
+        val isKeyring = hasKeyringEvidence(userId = userId)
+        val isUserSignOut = reason is LogoutReason.Click || reason is LogoutReason.AccountDelete
+        if (isKeyring && !isUserSignOut) {
+            pauseKeyringAccount(userId = userId, reason = reason)
+            return
+        }
 
         lifecycleGate.requestAccountInvalidation(userId)
         var ableToSwitchToNewAccount = false
         var deletionEpoch = 0L
-        lifecycleGate.withGate {
+        val hasStarted = lifecycleGate.withGate {
             lifecycleGate.bumpAccountInvalidatedInsideGate(userId)
+            // Nothing is deleted before the sign-out is on disk, or a restart could not finish it.
+            if (isKeyring && vaultKeyringAccountStore?.isSignOutPending(userId) == false &&
+                !vaultKeyringAccountStore.recordSignOut(userId)
+            ) {
+                return@withGate false
+            }
             ableToSwitchToNewAccount = switchUserIfAvailable(
                 currentUserId = userId,
                 isSecurityStamp = isSecurityStamp,
@@ -81,40 +115,45 @@ internal class UserLogoutManagerImpl(
                 authDiskSource.userState = null
             }
 
-            val hasKeyringEvidence = VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
-                userId = userId,
-                authDiskSource = authDiskSource,
-                vaultKeyringAccountStore = vaultKeyringAccountStore,
-                vaultUserKeyStore = vaultUserKeyStore,
-            )
-            val wipedKind = if (hasKeyringEvidence) {
+            val wipedKind = if (isKeyring) {
                 vaultKeyringFlowManager?.wipeForTier1(userId) ?: true
             } else {
                 true
             }
             deletionEpoch = clearAuthAndCryptoSynchronously(userId = userId)
-            if (hasKeyringEvidence && !wipedKind) {
+            if (isKeyring && !wipedKind) {
                 // Re-assert durable provenance when kind removal failed so the account stays closed.
                 authDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
             }
+            true
+        }
+        if (!hasStarted) {
+            Timber.w("Keyring sign-out could not be recorded")
+            mainScope.launch { toastManager.show(message = SIGN_OUT_NOT_STARTED_MESSAGE) }
+            return
         }
         clearAuxiliaryDiskSources(userId = userId)
         if (!ableToSwitchToNewAccount) {
             // Unregister the application from CXP Export since there are no other accounts.
             ioScope.launch { credentialExchangeRegistryManager.unregister() }
         }
-        launchAsyncVaultDataDeletion(userId = userId, deletionEpoch = deletionEpoch)
+        if (isKeyring && vaultKeyringAccountStore != null) {
+            launchKeyringSignOutCompletion(userId = userId, store = vaultKeyringAccountStore)
+        } else {
+            launchAsyncVaultDataDeletion(userId = userId, deletionEpoch = deletionEpoch)
+        }
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
     }
 
-    override fun wipeTokensAndKeyringForTier2(userId: String, reason: LogoutReason) {
-        Timber.d("wipeTokensAndKeyringForTier2 reason=$reason")
+    override fun pauseKeyringAccount(userId: String, reason: LogoutReason) {
+        Timber.d("pauseKeyringAccount reason=$reason")
         lifecycleGate.requestAccountInvalidation(userId)
         lifecycleGate.withGate {
             lifecycleGate.bumpAccountInvalidatedInsideGate(userId)
-            vaultKeyringFlowManager?.wipeForTier2(userId)
+            if (vaultKeyringAccountStore?.recordRefusal(userId) == false) {
+                Timber.w("The refusal could not be stored")
+            }
             vaultSdkSource.clearCrypto(userId = userId)
-            authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
         }
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
     }
@@ -124,6 +163,10 @@ internal class UserLogoutManagerImpl(
         val isSecurityStamp = reason == LogoutReason.SecurityStamp
         if (isSecurityStamp) {
             showToast(message = BitwardenString.login_expired)
+        }
+        if (reason != LogoutReason.Timeout && hasKeyringEvidence(userId = userId)) {
+            pauseKeyringAccount(userId = userId, reason = reason)
+            return
         }
 
         // Save any data that will still need to be retained after otherwise clearing all data
@@ -143,19 +186,14 @@ internal class UserLogoutManagerImpl(
         val shouldShowPlanBadge = settingsDiskSource.getShouldShowPlanBadge(userId = userId)
 
         lifecycleGate.requestAccountInvalidation(userId)
-        var hasKeyringEvidence = false
+        var isKeyring = false
         var deletionEpoch = 0L
         lifecycleGate.withGate {
             lifecycleGate.bumpAccountInvalidatedInsideGate(userId)
-            hasKeyringEvidence = VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
-                userId = userId,
-                authDiskSource = authDiskSource,
-                vaultKeyringAccountStore = vaultKeyringAccountStore,
-                vaultUserKeyStore = vaultUserKeyStore,
-            )
+            isKeyring = hasKeyringEvidence(userId = userId)
             val hadKeyringProvenance = authDiskSource.hasKeyringAccountProvenance(userId = userId)
 
-            if (hasKeyringEvidence) {
+            if (isKeyring) {
                 vaultKeyringFlowManager?.wipeForTier2(userId)
             }
             deletionEpoch = clearAuthAndCryptoSynchronously(userId = userId)
@@ -183,7 +221,7 @@ internal class UserLogoutManagerImpl(
                 )
             }
         }
-        if (!hasKeyringEvidence) {
+        if (!isKeyring) {
             authDiskSource.apply {
                 storeEncryptedPin(userId = userId, encryptedPin = encryptedPin)
                 storePinLength(userId = userId, pinLength = pinLength)
@@ -199,6 +237,20 @@ internal class UserLogoutManagerImpl(
             }
         }
     }
+
+    private fun hasKeyringEvidence(userId: String): Boolean =
+        (vaultKeyringAccountStore?.isSignOutPending(userId) == true && !isSignedIn(userId)) ||
+            VaultKeyringAccountPolicy.hasAccountSpecificKeyringEvidence(
+                userId = userId,
+                authDiskSource = authDiskSource,
+                vaultKeyringAccountStore = vaultKeyringAccountStore,
+                vaultUserKeyStore = vaultUserKeyStore,
+            )
+
+    private fun isSignedIn(userId: String): Boolean =
+        authDiskSource.userState?.accounts?.keys.orEmpty().any {
+            VaultKeyringUuid.equalsCanonical(it, userId)
+        }
 
     private fun clearAuthAndCryptoSynchronously(userId: String): Long {
         val deletionEpoch = vaultKeyringAccountStore?.currentRegistrationEpoch(userId) ?: 0L
@@ -226,6 +278,37 @@ internal class UserLogoutManagerImpl(
             } else {
                 passwordHistoryDiskSource.clearPasswordHistories(userId = userId)
                 vaultDiskSource.deleteVaultData(userId = userId)
+            }
+        }
+    }
+
+    /**
+     * Deletes the remaining local data of a signed-out keyring account and verifies that it is
+     * gone. Until then the sign-out stays recorded, the user is told, and the next start retries.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun launchKeyringSignOutCompletion(userId: String, store: VaultKeyringAccountStore) {
+        unconfinedScope.launch {
+            store.withAccountCreationLock {
+                // A new sign-in to the same account has taken over its data.
+                if (!store.isSignOutPending(userId) || isSignedIn(userId)) {
+                    return@withAccountCreationLock
+                }
+                val isWiped = try {
+                    // The account and its tokens were only removed in memory until this returns.
+                    vaultKeyringFlowManager?.wipeRemainingAccountData(userId) == true &&
+                        authDiskSource.verifySignedOutOnDisk(userId = userId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "Keyring sign-out could not delete all local data")
+                    false
+                }
+                if (isWiped) {
+                    store.finishSignOut(userId)
+                } else {
+                    mainScope.launch { toastManager.show(message = SIGN_OUT_INCOMPLETE_MESSAGE) }
+                }
             }
         }
     }

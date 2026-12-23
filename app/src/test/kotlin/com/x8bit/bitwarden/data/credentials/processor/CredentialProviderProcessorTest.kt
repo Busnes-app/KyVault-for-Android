@@ -33,7 +33,9 @@ import com.x8bit.bitwarden.data.auth.repository.model.VaultUnlockType
 import com.x8bit.bitwarden.data.credentials.manager.BitwardenCredentialManager
 import com.x8bit.bitwarden.data.credentials.manager.CredentialManagerPendingIntentManager
 import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
+import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -71,6 +73,9 @@ class CredentialProviderProcessorTest {
     private val pendingIntentManager: CredentialManagerPendingIntentManager = mockk()
     private val dispatcherManager: DispatcherManager = FakeDispatcherManager()
     private val cancellationSignal: CancellationSignal = mockk()
+    private val vaultLockManager: VaultLockManager = mockk {
+        every { isVaultUnlocked(userId = any()) } returns true
+    }
 
     private val clock = FIXED_CLOCK
 
@@ -82,6 +87,7 @@ class CredentialProviderProcessorTest {
             bitwardenCredentialManager = bitwardenCredentialManager,
             pendingIntentManager = pendingIntentManager,
             clock = clock,
+            vaultLockManager = vaultLockManager,
             dispatcherManager = dispatcherManager,
         )
 
@@ -590,6 +596,28 @@ class CredentialProviderProcessorTest {
             expected.pendingIntent,
             captureSlot.captured.authenticationActions.first().pendingIntent,
         )
+    }
+
+    @Test
+    fun `processGetCredentialRequest should ask for an unlock when vault access has ended`() {
+        // The state still says open, but the check at this way in finds that access is over.
+        mutableUserStateFlow.value = DEFAULT_USER_STATE
+        every { vaultLockManager.isVaultUnlocked(DEFAULT_USER_STATE.activeUserId) } returns false
+        val callback: OutcomeReceiver<BeginGetCredentialResponse, GetCredentialException> = mockk()
+        val captureSlot = slot<BeginGetCredentialResponse>()
+        every { callback.onResult(capture(captureSlot)) } just runs
+        every { context.getString(any()) } returns "mockTitle"
+        every { pendingIntentManager.createFido2UnlockPendingIntent(any()) } returns mockk()
+
+        credentialProviderProcessor.processGetCredentialRequest(
+            request = mockk(),
+            cancellationSignal = cancellationSignal,
+            callback = callback,
+        )
+
+        assertEquals(1, captureSlot.captured.authenticationActions.size)
+        assertTrue(captureSlot.captured.credentialEntries.isEmpty())
+        coVerify(exactly = 0) { bitwardenCredentialManager.getCredentialEntries(any()) }
     }
 
     @Suppress("MaxLineLength")

@@ -1414,6 +1414,29 @@ class AuthDiskSourceTest {
     }
 
     @Test
+    fun `verifySignedOutOnDisk should be true only once the account and its tokens are gone`() {
+        val userId = USER_STATE.activeUserId
+        authDiskSource.storeAccountTokens(
+            userId = userId,
+            accountTokens = AccountTokensJson(accessToken = "accessToken", refreshToken = "token"),
+        )
+        authDiskSource.userState = USER_STATE
+        assertFalse(authDiskSource.verifySignedOutOnDisk(userId = userId))
+
+        // The tokens are left.
+        authDiskSource.userState = null
+        assertFalse(authDiskSource.verifySignedOutOnDisk(userId = userId))
+
+        // The account is left, however its ID is written.
+        authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+        authDiskSource.userState = USER_STATE
+        assertFalse(authDiskSource.verifySignedOutOnDisk(userId = userId.uppercase()))
+
+        authDiskSource.userState = null
+        assertTrue(authDiskSource.verifySignedOutOnDisk(userId = userId))
+    }
+
+    @Test
     fun `storeAccountTokens should update SharedPreferences`() {
         val baseKey = "accountTokens"
         val mockUserId = "mockUserId"

@@ -166,6 +166,7 @@ internal class VaultLockManagerImpl(
         observeUserSwitchingChanges()
         observeVaultTimeoutChanges()
         observeUserLogoutResults()
+        observeAccessTime()
         context.registerReceiver(
             ScreenStateBroadcastReceiver(),
             IntentFilter(Intent.ACTION_SCREEN_ON),
@@ -173,6 +174,9 @@ internal class VaultLockManagerImpl(
     }
 
     override fun isVaultUnlocked(userId: String): Boolean =
+        hasUnlockedStatus(userId = userId) && !lockVaultIfAccessPaused(userId = userId)
+
+    private fun hasUnlockedStatus(userId: String): Boolean =
         mutableVaultUnlockDataStateFlow.value.statusFor(userId) == VaultUnlockData.Status.UNLOCKED
 
     override fun isVaultUnlocking(userId: String): Boolean =
@@ -523,6 +527,9 @@ internal class VaultLockManagerImpl(
         if (unlockSnapshot != null && !lifecycleGate.isUnlockCurrent(unlockSnapshot)) {
             return false
         }
+        if (vaultKeyringAccountStore?.accessPause(userId) != null) {
+            return false
+        }
         if (isKeyringUnlock) {
             val currentUserState = authDiskSource.userState
             val accountPresent = currentUserState?.accounts?.keys?.any {
@@ -565,7 +572,7 @@ internal class VaultLockManagerImpl(
                 mutableVaultUnlockDataStateFlow.update { it.update(userId, null) }
                 return@withGate null
             }
-            val alreadyUnlocked = isVaultUnlocked(userId = userId)
+            val alreadyUnlocked = hasUnlockedStatus(userId = userId)
             mutableVaultUnlockDataStateFlow.update {
                 it.update(userId, VaultUnlockData.Status.UNLOCKED)
             }
@@ -583,7 +590,7 @@ internal class VaultLockManagerImpl(
     private fun setVaultToLocked(userId: String) {
         val wasVaultLocked = lifecycleGate.withGate {
             lifecycleGate.bumpVaultLockedInsideGate(userId)
-            val alreadyLocked = !isVaultUnlocked(userId = userId) &&
+            val alreadyLocked = !hasUnlockedStatus(userId = userId) &&
                 !isVaultUnlocking(userId = userId)
             vaultSdkSource.clearCrypto(userId = userId)
             mutableVaultUnlockDataStateFlow.update {
@@ -703,6 +710,7 @@ internal class VaultLockManagerImpl(
     }
 
     private fun handleOnForeground() {
+        lockVaultsWithPausedAccess()
         val userId = activeUserId ?: return
         userIdTimerJobMap.remove(key = userId)?.job?.cancel()
     }
@@ -744,6 +752,44 @@ internal class VaultLockManagerImpl(
                 setVaultToLocked(it.loggedOutUserId)
             }
             .launchIn(unconfinedScope)
+    }
+
+    /**
+     * Locks each open vault at the moment its time without the server is over. [delay] runs late
+     * while the phone sleeps, so every way into the vault checks this as well.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeAccessTime() {
+        val store = vaultKeyringAccountStore ?: return
+        mutableVaultUnlockDataStateFlow
+            .map { data ->
+                data.filter { it.status == VaultUnlockData.Status.UNLOCKED }.map { it.userId }
+            }
+            .distinctUntilChanged()
+            .flatMapLatest { userIds ->
+                userIds
+                    .map { userId ->
+                        flow<Unit> {
+                            // A success in the meantime gives more time, so look again each time.
+                            while (!lockVaultIfAccessPaused(userId = userId)) {
+                                delay(timeMillis = store.accessTimeLeftMs(userId) ?: return@flow)
+                            }
+                        }
+                    }
+                    .merge()
+            }
+            .launchIn(unconfinedScope)
+    }
+
+    private fun lockVaultsWithPausedAccess() {
+        mutableVaultUnlockDataStateFlow.value.forEach { lockVaultIfAccessPaused(it.userId) }
+    }
+
+    /** Locks the vault of [userId] and returns `true` if access to it is paused. */
+    private fun lockVaultIfAccessPaused(userId: String): Boolean {
+        if (vaultKeyringAccountStore?.accessPause(userId) == null) return false
+        setVaultToLocked(userId = userId)
+        return true
     }
 
     private fun vaultTimeoutChangesForUserFlow(userId: String) =
@@ -1013,6 +1059,7 @@ internal class VaultLockManagerImpl(
      */
     private inner class ScreenStateBroadcastReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            lockVaultsWithPausedAccess()
             userIdTimerJobMap.map { (userId, data) ->
                 val durationSoFarMs = (realtimeManager.elapsedRealtimeMs - data.startTimeMs)
                     .coerceAtLeast(minimumValue = 0L)

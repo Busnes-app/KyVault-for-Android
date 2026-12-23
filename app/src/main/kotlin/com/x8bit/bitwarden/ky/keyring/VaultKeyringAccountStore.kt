@@ -14,6 +14,7 @@ import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.StandardOpenOption
 import java.util.Base64
+import java.util.UUID
 
 /**
  * Non-secret per-account keyring store (`2026-12-10-vault-keyring-unlock-design.md` §7.4–§7.5).
@@ -31,11 +32,13 @@ class VaultKeyringAccountStore(
     private val prefs: SharedPreferences,
     private val packageName: String,
     private val pendingWipeDir: File? = null,
+    private val accessClock: VaultAccessClock? = null,
 ) {
     constructor(context: Context) : this(
         prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
         packageName = context.packageName,
         pendingWipeDir = File(context.filesDir, PENDING_WIPE_DIR_NAME),
+        accessClock = VaultAccessClock(context),
     )
 
     /**
@@ -81,6 +84,25 @@ class VaultKeyringAccountStore(
                 vaultUserUuid = vaultUserUuid,
                 keyVersion = keyVersion,
             )
+    }
+
+    /** Why access to an account is paused. A pause locks the account and deletes nothing. */
+    enum class AccessPause {
+        /** The server refused the session, or it is being signed out. A new sign-in ends this. */
+        REFUSED,
+
+        /**
+         * No success for [VaultAccessClock.LIMIT_MS]. A successful refresh or a new sign-in ends
+         * this, nothing else does.
+         */
+        OUTAGE,
+
+        /** The phone was restarted since the last success. This ends as [OUTAGE] does. */
+        RESTART,
+        ;
+
+        /** Whether the next success ends the pause, without a new sign-in. */
+        val endsWithSuccess: Boolean get() = this != REFUSED
     }
 
     private val stateLock = Any()
@@ -351,6 +373,150 @@ class VaultKeyringAccountStore(
     }
 
     /**
+     * Pauses access to [vaultUserUuid] because the server refused its session. If the refusal
+     * can't be written, the deleted time of the last success keeps the account closed after a
+     * restart. Returns `false` if neither reached the disk; access is closed until then anyway.
+     */
+    fun recordRefusal(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        val isWritten = prefs.edit()
+            .putBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), true)
+            .commit()
+        val isClosed = accessClock?.close(VaultKeyringUuid.canonicalize(vaultUserUuid)) == true
+        isWritten || isClosed
+    }
+
+    /** The current time, to be read before sending the request [prepareAccess] is about. */
+    fun currentTime(): VaultAccessClock.PhoneTime? = accessClock?.currentTime()
+
+    /**
+     * Writes that the server accepted [vaultUserUuid] in a request sent at [at], without letting
+     * it count yet. This waits for the disk: call it before taking the lifecycle gate, check the
+     * session again and call [confirmAccess] inside the gate, and close the result after it.
+     */
+    fun prepareAccess(
+        vaultUserUuid: String,
+        at: VaultAccessClock.PhoneTime? = currentTime(),
+    ): VaultAccessClock.Prepared? = at?.let {
+        accessClock?.prepare(userId = VaultKeyringUuid.canonicalize(vaultUserUuid), at = it)
+    }
+
+    /** Lets the [prepared] success count. A recorded refusal stays. */
+    fun confirmAccess(prepared: VaultAccessClock.Prepared?) {
+        synchronized(stateLock) {
+            prepared?.let { accessClock?.confirm(it) }
+        }
+    }
+
+    /** Returns why access to [vaultUserUuid] is paused, or `null` when it is not. */
+    fun accessPause(vaultUserUuid: String): AccessPause? = synchronized(stateLock) {
+        when {
+            prefs.getBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), false) -> AccessPause.REFUSED
+            // Its data is about to be deleted, so nothing may use it any more.
+            isKeyringAccount(vaultUserUuid) && isSignOutPending(vaultUserUuid) -> {
+                AccessPause.REFUSED
+            }
+            accessTimeLeftMs(vaultUserUuid) != 0L -> null
+            accessClock?.isWaitingAfterRestart(
+                VaultKeyringUuid.canonicalize(vaultUserUuid),
+            ) == true -> AccessPause.RESTART
+
+            else -> AccessPause.OUTAGE
+        }
+    }
+
+    /**
+     * Returns how long [vaultUserUuid] may still be used without a new success, or `null` when
+     * there is no limit because it is not a keyring account.
+     */
+    fun accessTimeLeftMs(vaultUserUuid: String): Long? = synchronized(stateLock) {
+        accessClock
+            ?.takeIf { isKeyringAccount(vaultUserUuid) }
+            ?.timeLeftMs(VaultKeyringUuid.canonicalize(vaultUserUuid))
+    }
+
+    /**
+     * Records a user's sign-out before it deletes anything, so an unfinished one is resumed. It
+     * names the sign-in it ends. Returns `false`, with nothing recorded, if it can't be written.
+     */
+    fun recordSignOut(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        val key = accessKey(SIGN_OUT_PREFIX, vaultUserUuid)
+        val signInId = prefs.getString(accessKey(SIGN_IN_PREFIX, vaultUserUuid), null).orEmpty()
+        val isWritten = prefs.edit().putString(key, "$signInId/$vaultUserUuid").commit()
+        if (!isWritten) {
+            // A failed commit has still changed the values in memory.
+            prefs.edit().remove(key).commit()
+        }
+        isWritten
+    }
+
+    /**
+     * Returns `true` while a sign-out of [vaultUserUuid] has not finished deleting its data. The
+     * record of an earlier sign-in's end never counts for a later sign-in.
+     */
+    fun isSignOutPending(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        val record = prefs.getString(accessKey(SIGN_OUT_PREFIX, vaultUserUuid), null)
+            ?: return@synchronized false
+        val signInId = prefs.getString(accessKey(SIGN_IN_PREFIX, vaultUserUuid), null)
+        signInId == null || signInId == record.substringBefore('/')
+    }
+
+    /** Returns every account whose sign-out has not finished deleting its data. */
+    fun pendingSignOuts(): List<String> = synchronized(stateLock) {
+        prefs.all
+            .filterKeys { it.startsWith(SIGN_OUT_PREFIX) }
+            .values
+            .filterIsInstance<String>()
+            .map { it.substringAfter('/') }
+            .filter { isSignOutPending(it) }
+    }
+
+    /**
+     * Forgets the sign-out of [vaultUserUuid] once its data is verified gone. If that can't be
+     * written, the next start only repeats a finished deletion, never one of a later sign-in.
+     */
+    fun finishSignOut(vaultUserUuid: String) {
+        synchronized(stateLock) {
+            prefs.edit().remove(accessKey(SIGN_OUT_PREFIX, vaultUserUuid)).commit()
+        }
+    }
+
+    /**
+     * The last step of a new sign-in: names it, and ends any access pause and any unfinished
+     * sign-out of [vaultUserUuid]. Throws, with the earlier state in place, if it can't be
+     * written, so the caller rolls the sign-in back. Access starts with [confirmAccess] after it.
+     */
+    fun commitSignIn(vaultUserUuid: String) {
+        synchronized(stateLock) {
+            val refusedKey = accessKey(REFUSED_PREFIX, vaultUserUuid)
+            val signOutKey = accessKey(SIGN_OUT_PREFIX, vaultUserUuid)
+            val signInKey = accessKey(SIGN_IN_PREFIX, vaultUserUuid)
+            val wasRefused = prefs.getBoolean(refusedKey, false)
+            val previousSignOut = prefs.getString(signOutKey, null)
+            val previousSignIn = prefs.getString(signInKey, null)
+            val isWritten = prefs.edit()
+                .remove(refusedKey)
+                .remove(signOutKey)
+                .putString(signInKey, UUID.randomUUID().toString())
+                .commit()
+            if (!isWritten) {
+                // A failed commit has still changed the values in memory.
+                prefs.edit()
+                    .apply { if (wasRefused) putBoolean(refusedKey, true) }
+                    .putString(signOutKey, previousSignOut)
+                    .putString(signInKey, previousSignIn)
+                    .commit()
+                throw VaultKeyringException(
+                    VaultKeyringErrorCode.UNAVAILABLE,
+                    "Failed to persist the sign-in.",
+                )
+            }
+        }
+    }
+
+    private fun accessKey(prefix: String, vaultUserUuid: String): String =
+        prefix + VaultKeyringUuid.canonicalize(vaultUserUuid)
+
+    /**
      * Advances the per-account registration epoch for [vaultUserUuid], invalidating any queued
      * asynchronous deletion job launched by an earlier logout for the same UUID.
      */
@@ -399,6 +565,7 @@ class VaultKeyringAccountStore(
             for (userId in storedIds) {
                 onUserWiped?.invoke(userId)
             }
+            accessClock?.closeAll()
             if (!prefs.edit().clear().commit()) {
                 return@synchronized false
             }
@@ -491,6 +658,7 @@ class VaultKeyringAccountStore(
      * returns `false` without emitting a cleared change event.
      */
     fun clearAll(): Boolean = synchronized(stateLock) {
+        accessClock?.closeAll()
         val committed = prefs.edit().clear().commit()
         if (committed) {
             clearAllWipeMarkersLocked()
@@ -523,6 +691,8 @@ class VaultKeyringAccountStore(
             .putString(key(userId, FIELD_KY_USER_ID), metadata.kyUserId)
             .putBoolean(key(userId, FIELD_HAS_MP), metadata.hasMasterPassword)
             .remove(key(userId, LEGACY_FIELD_HAS_WRAP))
+            // Names this sign-in from its first write on, so no earlier sign-out can fit it.
+            .putString(accessKey(SIGN_IN_PREFIX, userId), UUID.randomUUID().toString())
             .commit()
         if (!kindCommitted) {
             val rollback = prefs.edit()
@@ -798,7 +968,10 @@ class VaultKeyringAccountStore(
             for (field in ALL_FIELDS) {
                 editor.remove(key(id, field))
             }
+            editor.remove(accessKey(REFUSED_PREFIX, id))
+            editor.remove(accessKey(SIGN_IN_PREFIX, id))
         }
+        accessClock?.close(canonicalId)
     }
 
     private fun key(userId: String, field: String): String = "$KEY_PREFIX${userId}_$field"
@@ -810,6 +983,11 @@ class VaultKeyringAccountStore(
         private const val WIPE_USER_MARKER_PREFIX = "wipe_user_"
         private const val KEY_PREFIX = "vault_kr_"
         private const val KIND_KEYRING_V1 = "keyring/1"
+
+        // Outside KEY_PREFIX, so these never count as part of a kind record.
+        private const val REFUSED_PREFIX = "vault_access_refused_"
+        private const val SIGN_IN_PREFIX = "vault_sign_in_id_"
+        private const val SIGN_OUT_PREFIX = "vault_sign_out_pending_"
 
         private const val FIELD_KIND = "kind"
         private const val LEGACY_FIELD_HAS_WRAP = "has_wrap"

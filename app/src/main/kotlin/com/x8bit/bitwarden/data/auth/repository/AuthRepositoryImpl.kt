@@ -715,6 +715,7 @@ internal class AuthRepositoryImpl(
             token to lifecycleGate.captureSessionSnapshot(userId)
         } ?: return IllegalStateException("Must be logged in.").asFailure()
         var refreshTierHandled = false
+        val askedAt = vaultKeyringAccountStore?.currentTime()
         return identityService
             .refreshTokenSynchronously(
                 userId = userId,
@@ -738,7 +739,7 @@ internal class AuthRepositoryImpl(
                             refreshSessionSnapshot = refreshSessionSnapshot,
                             refreshToken = refreshToken,
                         ) {
-                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                            if (isKeyringAccount(userId)) {
                                 val tier = VaultRefreshTierClassifier.classifyParsed(
                                     statusCode = 400,
                                     error = refreshTokenResponse.error,
@@ -766,7 +767,7 @@ internal class AuthRepositoryImpl(
                             refreshSessionSnapshot = refreshSessionSnapshot,
                             refreshToken = refreshToken,
                         ) {
-                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                            if (isKeyringAccount(userId)) {
                                 applyRefreshTier(
                                     userId = userId,
                                     tier = VaultRefreshTierClassifier.classify(
@@ -792,7 +793,7 @@ internal class AuthRepositoryImpl(
                             refreshSessionSnapshot = refreshSessionSnapshot,
                             refreshToken = refreshToken,
                         ) {
-                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                            if (isKeyringAccount(userId)) {
                                 applyRefreshTier(
                                     userId = userId,
                                     tier = VaultRefreshTierClassifier.classify(
@@ -818,7 +819,7 @@ internal class AuthRepositoryImpl(
                             refreshSessionSnapshot = refreshSessionSnapshot,
                             refreshToken = refreshToken,
                         ) {
-                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
+                            if (isKeyringAccount(userId)) {
                                 applyRefreshTier(
                                     userId = userId,
                                     tier = VaultRefreshTierClassifier.classify(
@@ -837,26 +838,33 @@ internal class AuthRepositoryImpl(
                         // tokens only if the account still holds the same session snapshot and
                         // refresh token. Plain vault locks and account switches do not move
                         // sessionEpochs.
-                        val stored = lifecycleGate.withGate {
-                            val currentRefreshToken = authDiskSource
-                                .getAccountTokens(userId = userId)
-                                ?.refreshToken
-                            if (!lifecycleGate.isSessionCurrent(refreshSessionSnapshot) ||
-                                authDiskSource.userState?.accounts?.get(userId) == null ||
-                                currentRefreshToken != refreshToken
-                            ) {
-                                false
-                            } else {
-                                authDiskSource.storeAccountTokens(
-                                    userId = userId,
-                                    accountTokens = AccountTokensJson(
-                                        accessToken = refreshTokenResponse.accessToken,
-                                        refreshToken = refreshTokenResponse.refreshToken,
-                                        expiresAtSec = clock.instant().epochSecond +
-                                            refreshTokenResponse.expiresIn,
-                                    ),
-                                )
-                                true
+                        // Only a keyring account has a time limit to write down.
+                        val prepared = vaultKeyringAccountStore
+                            ?.takeIf { isKeyringAccount(userId) }
+                            ?.prepareAccess(userId, at = askedAt)
+                        val stored = prepared.use { access ->
+                            lifecycleGate.withGate {
+                                val currentRefreshToken = authDiskSource
+                                    .getAccountTokens(userId = userId)
+                                    ?.refreshToken
+                                if (!lifecycleGate.isSessionCurrent(refreshSessionSnapshot) ||
+                                    authDiskSource.userState?.accounts?.get(userId) == null ||
+                                    currentRefreshToken != refreshToken
+                                ) {
+                                    false
+                                } else {
+                                    authDiskSource.storeAccountTokens(
+                                        userId = userId,
+                                        accountTokens = AccountTokensJson(
+                                            accessToken = refreshTokenResponse.accessToken,
+                                            refreshToken = refreshTokenResponse.refreshToken,
+                                            expiresAtSec = clock.instant().epochSecond +
+                                                refreshTokenResponse.expiresIn,
+                                        ),
+                                    )
+                                    vaultKeyringAccountStore?.confirmAccess(access)
+                                    true
+                                }
                             }
                         }
                         if (stored) {
@@ -870,29 +878,31 @@ internal class AuthRepositoryImpl(
             }
             .onFailure { throwable ->
                 if (!refreshTierHandled) {
-                    val bitwardenError = throwable.toBitwardenError()
-                    if (bitwardenError is BitwardenError.Http) {
-                        runIfRefreshFailureCurrent(
-                            userId = userId,
-                            refreshSessionSnapshot = refreshSessionSnapshot,
-                            refreshToken = refreshToken,
-                        ) {
-                            if (vaultKeyringAccountStore?.hasKeyringWrap(userId) == true) {
-                                val tier = VaultRefreshTierClassifier.classify(
-                                    statusCode = bitwardenError.code,
-                                    responseBody = bitwardenError.responseBodyString,
-                                )
-                                applyRefreshTier(
-                                    userId = userId,
-                                    tier = tier,
-                                    reason = LogoutReason.InvalidGrant,
-                                )
-                            }
+                    // Without an HTTP answer (offline, timeout, TLS) both fields are null.
+                    val httpError = throwable.toBitwardenError() as? BitwardenError.Http
+                    runIfRefreshFailureCurrent(
+                        userId = userId,
+                        refreshSessionSnapshot = refreshSessionSnapshot,
+                        refreshToken = refreshToken,
+                    ) {
+                        if (isKeyringAccount(userId)) {
+                            applyRefreshTier(
+                                userId = userId,
+                                tier = VaultRefreshTierClassifier.classify(
+                                    statusCode = httpError?.code,
+                                    responseBody = httpError?.responseBodyString,
+                                ),
+                                reason = LogoutReason.InvalidGrant,
+                            )
                         }
                     }
                 }
             }
     }
+
+    private fun isKeyringAccount(userId: String): Boolean =
+        vaultKeyringAccountStore?.hasKeyringWrap(userId) == true ||
+            authDiskSource.hasKeyringAccountProvenance(userId)
 
     /**
      * Runs [action] under [lifecycleGate] only if the failing refresh attempt still belongs to
@@ -922,18 +932,16 @@ internal class AuthRepositoryImpl(
         reason: LogoutReason,
     ) {
         when (tier) {
-            VaultRefreshTierClassifier.Tier.TIER_1_CONFIRMED_REVOCATION -> {
-                // Spec §7.6 Tier 1: wipe cached key, alias, metadata, tokens, and local DB.
-                userLogoutManager.logout(userId = userId, reason = reason)
+            VaultRefreshTierClassifier.Tier.REFUSED -> {
+                userLogoutManager.pauseKeyringAccount(userId = userId, reason = reason)
             }
 
-            VaultRefreshTierClassifier.Tier.TIER_2_UNKNOWN_OR_REFUSED -> {
-                // Spec §7.6 Tier 2: wipe cached key, alias, and tokens; keep encrypted local DB.
-                userLogoutManager.wipeTokensAndKeyringForTier2(userId = userId, reason = reason)
-            }
-
-            VaultRefreshTierClassifier.Tier.TIER_3_EXPIRED_OR_TRANSIENT -> {
-                // Spec §7.6 Tier 3: keep cached user key and local DB untouched.
+            VaultRefreshTierClassifier.Tier.EXPIRED,
+            VaultRefreshTierClassifier.Tier.UNAVAILABLE,
+                -> {
+                if (vaultKeyringAccountStore?.accessPause(userId) != null) {
+                    vaultRepository.lockVault(userId = userId, isUserInitiated = false)
+                }
             }
         }
     }

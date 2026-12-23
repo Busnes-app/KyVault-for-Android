@@ -2308,10 +2308,99 @@ class VaultKeyringSignInCoordinatorTest {
         var unlockedKeyBytes: ByteArray? = null,
     )
 
+    @Test
+    fun `signing in again ends a pause and replaces a cached key the Keystore cannot use`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+            val basePrefs = InMemoryPrefs()
+            var isCommitFailing = false
+            val prefs = object : android.content.SharedPreferences by basePrefs {
+                override fun edit(): android.content.SharedPreferences.Editor =
+                    if (isCommitFailing) {
+                        mockk(relaxed = true) { every { commit() } returns false }
+                    } else {
+                        basePrefs.edit()
+                    }
+            }
+            val backend = FakeKeyStoreBackend()
+            val h = createHarness(prefs = prefs, keyStoreBackend = backend)
+            assertTrue(h.coordinator.commitBiometricCacheSave(signInToCacheOffer(h).cipher))
+
+            h.accountStore.recordRefusal(testUserUuid)
+            h.accountStore.recordSignOut(testUserUuid)
+            isCommitFailing = true
+            assertFalse(h.accountStore.clearAccount(testUserUuid))
+            isCommitFailing = false
+            assertTrue(h.accountStore.isWipePending(testUserUuid))
+            backend.isDecryptFailing = true
+
+            val offer = signInToCacheOffer(h)
+
+            assertNull(h.accountStore.accessPause(testUserUuid))
+            assertFalse(h.accountStore.isWipePending(testUserUuid))
+            assertTrue(h.accountStore.pendingSignOuts().isEmpty())
+            assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
+            assertTrue(h.coordinator.commitBiometricCacheSave(offer.cipher))
+            backend.isDecryptFailing = false
+            assertTrue(
+                h.userKeyStore.prepareUnlock(testUserUuid, issuerOrigin)
+                    is VaultUserKeyStore.PrepareResult.Ready,
+            )
+        }
+
+    @Test
+    fun `sign-in whose last write fails is rolled back and keeps the pause`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val prefs = RestartablePreferences()
+        val h = createHarness(prefs = prefs)
+        signInToCacheOffer(h)
+        val earlierTokens = AccountTokensJson(accessToken = "earlier", refreshToken = "earlier")
+        h.authDiskSource.storeAccountTokens(testUserUuid, earlierTokens)
+        h.accountStore.recordRefusal(testUserUuid)
+        prefs.isDiskFull = true
+
+        assertTrue(
+            h.coordinator.startSignIn(allowLoopbackHttp = true)
+                is VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl,
+        )
+        h.flowManager
+            .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+            .await()
+        val state = withTimeout(5_000L) {
+            h.coordinator.stateFlow.first { it is VaultKeyringSignInCoordinator.SignInState.Error }
+        } as VaultKeyringSignInCoordinator.SignInState.Error
+
+        assertEquals(VaultKeyringErrorCode.UNAVAILABLE, state.code)
+        h.authDiskSource.assertAccountTokens(testUserUuid, earlierTokens)
+        assertEquals(
+            VaultKeyringAccountStore.AccessPause.REFUSED,
+            h.accountStore.accessPause(testUserUuid),
+        )
+        assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
+    }
+
+    private suspend fun signInToCacheOffer(
+        h: Harness,
+    ): VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave {
+        val startResult = h.coordinator.startSignIn(allowLoopbackHttp = true)
+        assertTrue(startResult is VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl)
+        assertTrue(
+            h.flowManager
+                .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                .await(),
+        )
+        return withTimeout(5_000L) {
+            h.coordinator.stateFlow.first {
+                it is VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+            } as VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+        }
+    }
+
     private fun createHarness(
         generatedSdkUserKeyB64: String = Base64.getEncoder().encodeToString(ByteArray(64) { 0x01 }),
+        prefs: android.content.SharedPreferences = InMemoryPrefs(),
+        keyStoreBackend: VaultUserKeyStore.KeyStoreBackend = FakeKeyStoreBackend(),
     ): Harness {
-        val prefs = InMemoryPrefs()
         val accountStore = VaultKeyringAccountStore(
             prefs = prefs,
             packageName = "org.kysecurity.vault",
@@ -2319,7 +2408,7 @@ class VaultKeyringSignInCoordinatorTest {
         val userKeyStore = VaultUserKeyStore(
             recordDir = tempDir,
             isDeviceSecure = { true },
-            keyStoreBackend = FakeKeyStoreBackend(),
+            keyStoreBackend = keyStoreBackend,
         )
         val authDiskSource = FakeAuthDiskSource()
         val environmentRepository = FakeEnvironmentRepository()
@@ -2800,6 +2889,8 @@ class VaultKeyringSignInCoordinatorTest {
                     }
                     val coordinatorRef =
                         java.util.concurrent.atomic.AtomicReference<VaultKeyringSignInCoordinator?>(null)
+                    // The sign-in purges first, the queued sign-out after it.
+                    val isSignInPurge = java.util.concurrent.atomic.AtomicBoolean(true)
                     val flowManager = VaultKeyringFlowManager(
                         apiClient = VaultKeyringApiClient(),
                         accountStore = accountStore,
@@ -2813,11 +2904,17 @@ class VaultKeyringSignInCoordinatorTest {
                         // Simulate failure or cancellation right inside commitUnlockAtomically:
                         // previously advanceRegistrationEpoch ran before this point and suppressed
                         // the queued logout deletion.
-                        purgeLocalVaultData = {
-                            if (mode == "cancelled") {
-                                coordinatorRef.get()?.cancelSignIn()
+                        purgeLocalVaultData = { userId ->
+                            if (isSignInPurge.getAndSet(false)) {
+                                if (mode == "cancelled") {
+                                    coordinatorRef.get()?.cancelSignIn()
+                                }
+                                mode != "failed"
+                            } else {
+                                passwordHistoryDiskSource.clearPasswordHistories(userId)
+                                vaultDiskSource.deleteVaultData(userId)
+                                true
                             }
-                            mode != "failed"
                         },
                         lifecycleGate = lifecycleGate,
                     )
@@ -2982,6 +3079,7 @@ class VaultKeyringSignInCoordinatorTest {
     private class FakeKeyStoreBackend : VaultUserKeyStore.KeyStoreBackend {
         private val keys = mutableMapOf<String, SecretKey>()
         private val rnd = SecureRandom()
+        var isDecryptFailing = false
         override fun getKey(alias: String): SecretKey? = keys[alias]
         override fun generateKey(alias: String): SecretKey {
             val raw = ByteArray(32).also { rnd.nextBytes(it) }
@@ -2996,10 +3094,12 @@ class VaultKeyringSignInCoordinatorTest {
                 init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
             }
         }
-        override fun createDecryptCipher(key: SecretKey, iv: ByteArray): Cipher =
-            Cipher.getInstance("AES/GCM/NoPadding").apply {
+        override fun createDecryptCipher(key: SecretKey, iv: ByteArray): Cipher {
+            if (isDecryptFailing) throw java.security.ProviderException("unusable")
+            return Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             }
+        }
     }
 
     private class InMemoryPrefs : android.content.SharedPreferences {

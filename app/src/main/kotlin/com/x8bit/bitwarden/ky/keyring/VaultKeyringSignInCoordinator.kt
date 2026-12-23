@@ -679,10 +679,14 @@ class VaultKeyringSignInCoordinator(
                 return
             }
 
+            // A cached key the Keystore cannot use is offered again, so signing in replaces it.
             val alreadyCached = userKeyStore.hasCachedKeyFor(
                 vaultUserUuid = userId,
                 issuer = outcome.metadata.issuer,
-            )
+            ) && userKeyStore.prepareUnlock(
+                expectedVaultUserUuid = userId,
+                expectedIssuer = outcome.metadata.issuer,
+            ) is VaultUserKeyStore.PrepareResult.Ready
             val recordScope = accountStore.getRecordScope(userId)
             if (!alreadyCached && recordScope != null) {
                 when (val prepared = userKeyStore.prepareSave()) {
@@ -736,6 +740,7 @@ class VaultKeyringSignInCoordinator(
                     VaultUserKeyStore.PrepareResult.NoDeviceLock,
                     VaultUserKeyStore.PrepareResult.DifferentAccount,
                     VaultUserKeyStore.PrepareResult.Invalidated,
+                    VaultUserKeyStore.PrepareResult.Unavailable,
                         -> {
                         clearInProgressToIdleIfCurrent(uiFlowId)
                     }
@@ -817,6 +822,7 @@ class VaultKeyringSignInCoordinator(
             ) {
                 throw CancellationException("Krotri sign-in invalidated during account commit.")
             }
+            accountStore.commitSignIn(userId)
             commitSucceeded = true
             return postCommitFlowSnapshot
         } finally {

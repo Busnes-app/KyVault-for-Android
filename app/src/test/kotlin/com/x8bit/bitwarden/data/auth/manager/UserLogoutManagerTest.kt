@@ -1,11 +1,15 @@
 package com.x8bit.bitwarden.data.auth.manager
 
+import android.content.SharedPreferences
 import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
+import com.bitwarden.core.di.CoreModule
 import com.bitwarden.core.data.manager.toast.ToastManager
+import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.network.model.KdfTypeJson
 import com.bitwarden.ui.platform.base.MainDispatcherExtension
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSourceImpl
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
@@ -20,6 +24,7 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.GeneratorDiskSou
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.ky.keyring.RestartablePreferences
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
@@ -31,11 +36,14 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import java.time.Instant
+import com.x8bit.bitwarden.ky.keyring.completeSignIn
 
 @ExtendWith(MainDispatcherExtension::class)
 class UserLogoutManagerTest {
@@ -44,6 +52,7 @@ class UserLogoutManagerTest {
         every { clearData(any()) } just runs
         every { hasKeyringAccountProvenance(any()) } returns false
         every { storeKeyringAccountProvenance(any(), any()) } returns true
+        every { verifySignedOutOnDisk(any()) } returns true
     }
     private val generatorDiskSource: GeneratorDiskSource = mockk {
         every { clearData(any()) } just runs
@@ -425,58 +434,14 @@ class UserLogoutManagerTest {
     }
 
     @Test
-    fun `softLogout and wipeTokensAndKeyringForTier2 pass target userId to keyring flow manager`() {
-        setupSoftLogoutStubs(userId = USER_ID_2)
-        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_2) } returns true
-        every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_2) } returns false
-        every { authDiskSource.storeAccountTokens(userId = USER_ID_1, accountTokens = null) } just runs
-
-        userLogoutManager.softLogout(userId = USER_ID_2, reason = LogoutReason.Timeout)
-        userLogoutManager.wipeTokensAndKeyringForTier2(
-            userId = USER_ID_1,
-            reason = LogoutReason.RefreshForbidden,
-        )
-
-        verify(exactly = 1) {
-            vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
-            vaultKeyringFlowManager.wipeForTier2(USER_ID_1)
-        }
-    }
-
-    @Test
-    fun `softLogout skips PIN restore for keyring account while Tier 2 keeps non-keyring PIN`() {
-        val mockKeyringAccountStore = mockk<VaultKeyringAccountStore> {
-            every { isKeyringAccount(USER_ID_1) } returns true
-            every { isKeyringAccount(USER_ID_2) } returns false
-            every { currentRegistrationEpoch(any()) } returns 0L
-            coEvery { withAccountCreationLock(any<suspend () -> Unit>()) } coAnswers {
-                firstArg<suspend () -> Unit>().invoke()
-            }
-        }
-        val manager = UserLogoutManagerImpl(
-            lifecycleGate = VaultKeyringLifecycleGate(),
-            authDiskSource = authDiskSource,
-            generatorDiskSource = generatorDiskSource,
-            passwordHistoryDiskSource = passwordHistoryDiskSource,
-            pushDiskSource = pushDiskSource,
-            settingsDiskSource = settingsDiskSource,
-            toastManager = toastManager,
-            vaultDiskSource = vaultDiskSource,
-            vaultSdkSource = vaultSdkSource,
-            dispatcherManager = FakeDispatcherManager(),
-            credentialExchangeRegistryManager = credentialExchangeRegistryManager,
-            userNotificationPolicyManager = userNotificationPolicyManager,
-            vaultKeyringFlowManager = vaultKeyringFlowManager,
-            vaultKeyringAccountStore = mockKeyringAccountStore,
-        )
+    fun `softLogout by timeout wipes the cached key of a keyring account and restores no PIN`() {
         setupSoftLogoutStubs(userId = USER_ID_1)
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
         every { settingsDiskSource.getShouldShowPlanBadge(userId = USER_ID_1) } returns false
-        every {
-            authDiskSource.storeAccountTokens(userId = USER_ID_2, accountTokens = null)
-        } just runs
 
-        // Keyring account softLogout does NOT restore PIN material.
-        manager.softLogout(userId = USER_ID_1, reason = LogoutReason.Timeout)
+        userLogoutManager.softLogout(userId = USER_ID_1, reason = LogoutReason.Timeout)
+
+        verify(exactly = 1) { vaultKeyringFlowManager.wipeForTier2(USER_ID_1) }
         verify(exactly = 0) {
             authDiskSource.storeEncryptedPin(userId = USER_ID_1, encryptedPin = any())
             authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
@@ -488,24 +453,240 @@ class UserLogoutManagerTest {
                 pinProtectedUserKeyEnvelope = any(),
             )
         }
+    }
 
-        // Non-keyring account Tier 2 wipe does NOT clear PIN material.
-        manager.wipeTokensAndKeyringForTier2(
-            userId = USER_ID_2,
-            reason = LogoutReason.RefreshForbidden,
+    @Test
+    fun `only the user can sign out a keyring account and every other reason pauses it`() {
+        val reasons = listOf(
+            LogoutReason.Biometrics.Lockout,
+            LogoutReason.Biometrics.NoLongerSupported,
+            LogoutReason.InvalidGrant,
+            LogoutReason.InvalidState(source = "test"),
+            LogoutReason.LeftOrganization,
+            LogoutReason.Notification,
+            LogoutReason.PasswordReset,
+            LogoutReason.RefreshForbidden,
+            LogoutReason.RefreshUnauthorized,
+            LogoutReason.SecurityStamp,
+            LogoutReason.TooManyUnlockAttempts,
         )
-        verify(exactly = 0) {
-            authDiskSource.storeEncryptedPin(userId = USER_ID_2, encryptedPin = any())
-            authDiskSource.storePinLength(userId = USER_ID_2, pinLength = any())
-            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
-                userId = USER_ID_2,
-                pinProtectedUserKeyEnvelope = any(),
-            )
+        every { authDiskSource.userState } returns MULTI_USER_STATE
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+        for (reason in reasons) {
+            for (isSoft in listOf(false, true)) {
+                val store = createKeyringStore()
+                val manager = createKeyringManager(store = store)
+
+                if (isSoft) {
+                    manager.softLogout(userId = USER_ID_1, reason = reason)
+                } else {
+                    manager.logout(userId = USER_ID_1, reason = reason)
+                }
+
+                assertEquals(
+                    VaultKeyringAccountStore.AccessPause.REFUSED,
+                    store.accessPause(USER_ID_1),
+                    "$reason",
+                )
+                assertNull(store.accessPause(USER_ID_2))
+                assertTrue(store.pendingSignOuts().isEmpty())
+            }
         }
-        verify(exactly = 1) {
-            vaultKeyringFlowManager.wipeForTier2(USER_ID_2)
+        verify(exactly = 2 * reasons.size) { vaultSdkSource.clearCrypto(userId = USER_ID_1) }
+        coVerify(exactly = 0) {
+            vaultKeyringFlowManager.wipeForTier1(any())
+            vaultKeyringFlowManager.wipeForTier2(any())
+            vaultKeyringFlowManager.wipeRemainingAccountData(any())
+            vaultDiskSource.deleteVaultData(any())
+            authDiskSource.clearData(any())
+            authDiskSource.userState = any()
         }
     }
+
+    @Test
+    fun `pauseKeyringAccount ends a sign-in that started before the refusal`() {
+        val gate = VaultKeyringLifecycleGate()
+        val store = createKeyringStore()
+        val olderSession = gate.captureSessionSnapshot(USER_ID_1)
+        val otherSession = gate.captureSessionSnapshot(USER_ID_2)
+
+        createKeyringManager(store = store, gate = gate)
+            .pauseKeyringAccount(userId = USER_ID_1, reason = LogoutReason.InvalidGrant)
+
+        assertFalse(gate.isSessionCurrent(olderSession))
+        assertTrue(gate.isSessionCurrent(otherSession))
+        assertEquals(
+            VaultKeyringAccountStore.AccessPause.REFUSED,
+            store.accessPause(USER_ID_1),
+        )
+    }
+
+    @Test
+    fun `keyring sign-out that cannot delete everything is shown and finished after a restart`() {
+        val prefs = FakeSharedPreferences()
+        val store = createKeyringStore(prefs = prefs)
+        var userState: UserStateJson? = MULTI_USER_STATE
+        every { authDiskSource.userState } answers { userState }
+        every { authDiskSource.userState = any() } answers { userState = firstArg() }
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returnsMany
+            listOf(true, false)
+        every { toastManager.show(message = any()) } just runs
+        coEvery {
+            vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1)
+        } throws IllegalStateException("disk")
+        every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns true
+
+        createKeyringManager(store = store)
+            .logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+
+        assertEquals(listOf(USER_ID_1), store.pendingSignOuts())
+        verify(exactly = 1) { toastManager.show(message = any()) }
+
+        coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1) } returns true
+        val restartedStore = createKeyringStore(prefs = prefs)
+        createKeyringManager(store = restartedStore)
+
+        assertTrue(restartedStore.pendingSignOuts().isEmpty())
+        assertEquals(SINGLE_USER_STATE_2, userState)
+        verify(exactly = 1) { toastManager.show(message = any()) }
+        coVerify(exactly = 2) { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1) }
+        coVerify(exactly = 0) {
+            vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_2)
+            vaultKeyringFlowManager.wipeForTier1(USER_ID_2)
+            authDiskSource.clearData(USER_ID_2)
+        }
+    }
+
+    @Test
+    fun `keyring sign-out is finished only once the account and tokens are gone from the disk`() {
+        for (hasFullDisk in listOf(false, true)) {
+            for (isTokenFile in listOf(false, true)) {
+                val storePrefs = FakeSharedPreferences()
+                val statePrefs = RestartablePreferences()
+                val tokenPrefs = RestartablePreferences()
+                every { toastManager.show(message = any()) } just runs
+                coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(any()) } returns true
+                every { vaultKeyringFlowManager.wipeForTier1(any()) } returns true
+                val authDiskSource = createAuthDiskSource(statePrefs, tokenPrefs)
+                authDiskSource.userState = MULTI_USER_STATE
+                authDiskSource.storeKeyringAccountProvenance(USER_ID_1, isKeyring = true)
+                authDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                val store = createKeyringStore(prefs = storePrefs)
+                listOf(statePrefs, tokenPrefs).forEach { it.isApplyDelayed = true }
+                (if (isTokenFile) tokenPrefs else statePrefs).isDiskFull = hasFullDisk
+
+                createKeyringManager(store = store, authDiskSource = authDiskSource)
+                    .logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+
+                assertEquals(
+                    if (hasFullDisk) listOf(USER_ID_1) else emptyList(),
+                    store.pendingSignOuts(),
+                )
+
+                // The phone lost power: only what reached the disk is left.
+                val newStatePrefs = statePrefs.restarted()
+                val newTokenPrefs = tokenPrefs.restarted()
+                val newAuthDiskSource = createAuthDiskSource(newStatePrefs, newTokenPrefs)
+                val newStore = createKeyringStore(prefs = storePrefs)
+                if (!hasFullDisk) {
+                    assertEquals(setOf(USER_ID_2), newAuthDiskSource.userState?.accounts?.keys)
+                    assertNull(newAuthDiskSource.getAccountTokens(USER_ID_1))
+                }
+                createKeyringManager(store = newStore, authDiskSource = newAuthDiskSource)
+
+                assertTrue(newStore.pendingSignOuts().isEmpty())
+                val lastAuthDiskSource =
+                    createAuthDiskSource(newStatePrefs.restarted(), newTokenPrefs.restarted())
+                assertEquals(setOf(USER_ID_2), lastAuthDiskSource.userState?.accounts?.keys)
+                assertNull(lastAuthDiskSource.getAccountTokens(USER_ID_1))
+            }
+        }
+        verify(exactly = 2) { toastManager.show(message = any()) }
+    }
+
+    private fun createAuthDiskSource(
+        statePrefs: SharedPreferences,
+        tokenPrefs: SharedPreferences,
+    ): AuthDiskSource = AuthDiskSourceImpl(
+        encryptedSharedPreferences = FakeSharedPreferences(),
+        keystoreEncryptedPreferences = tokenPrefs,
+        sharedPreferences = statePrefs,
+        legacySecureStorageMigrator = mockk(relaxed = true),
+        json = CoreModule.providesJson(buildInfoManager = mockk(relaxed = true)),
+    )
+
+    @Test
+    fun `keyring sign-out that cannot be recorded deletes nothing and is shown`() {
+        val prefs = RestartablePreferences()
+        val store = createKeyringStore(prefs = prefs)
+        every { authDiskSource.userState } returns MULTI_USER_STATE
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+        every { toastManager.show(message = any()) } just runs
+        val manager = createKeyringManager(store = store)
+        prefs.isDiskFull = true
+
+        manager.logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+
+        verify(exactly = 1) { toastManager.show(message = any()) }
+        coVerify(exactly = 0) {
+            vaultKeyringFlowManager.wipeForTier1(any())
+            vaultKeyringFlowManager.wipeRemainingAccountData(any())
+            vaultDiskSource.deleteVaultData(any())
+            authDiskSource.clearData(any())
+            authDiskSource.userState = any()
+            settingsDiskSource.clearData(any())
+        }
+        assertFalse(store.isSignOutPending(USER_ID_1))
+    }
+
+    @Test
+    fun `restart does not finish the sign-out of an earlier sign-in`() {
+        val prefs = RestartablePreferences()
+        val store = createKeyringStore(prefs = prefs)
+        every { authDiskSource.userState } returns MULTI_USER_STATE
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+        store.completeSignIn(USER_ID_1)
+        assertTrue(store.recordSignOut(USER_ID_1))
+        val (key, record) = prefs.all.entries.single { it.key.startsWith("vault_sign_out") }
+        store.completeSignIn(USER_ID_1)
+        prefs.edit().putString(key, record as String).commit()
+
+        createKeyringManager(store = createKeyringStore(prefs = prefs.restarted()))
+
+        coVerify(exactly = 0) {
+            vaultKeyringFlowManager.wipeForTier1(any())
+            vaultKeyringFlowManager.wipeRemainingAccountData(any())
+            authDiskSource.clearData(any())
+        }
+    }
+
+    private fun createKeyringStore(
+        prefs: SharedPreferences = FakeSharedPreferences(),
+    ): VaultKeyringAccountStore = VaultKeyringAccountStore(
+        prefs = prefs,
+        packageName = "org.kysecurity.vault",
+    )
+
+    private fun createKeyringManager(
+        store: VaultKeyringAccountStore,
+        gate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+        authDiskSource: AuthDiskSource = this.authDiskSource,
+    ): UserLogoutManagerImpl = UserLogoutManagerImpl(
+        authDiskSource = authDiskSource,
+        generatorDiskSource = generatorDiskSource,
+        passwordHistoryDiskSource = passwordHistoryDiskSource,
+        pushDiskSource = pushDiskSource,
+        settingsDiskSource = settingsDiskSource,
+        toastManager = toastManager,
+        vaultDiskSource = vaultDiskSource,
+        vaultSdkSource = vaultSdkSource,
+        dispatcherManager = FakeDispatcherManager(),
+        credentialExchangeRegistryManager = credentialExchangeRegistryManager,
+        userNotificationPolicyManager = userNotificationPolicyManager,
+        vaultKeyringFlowManager = vaultKeyringFlowManager,
+        vaultKeyringAccountStore = store,
+        lifecycleGate = gate,
+    )
 
     @Test
     fun `ordinary account logout does not enter keyring cleanup even when keyring commit fails`() {
@@ -792,4 +973,9 @@ private val MULTI_USER_STATE = UserStateJson(
         USER_ID_1 to ACCOUNT_1,
         USER_ID_2 to ACCOUNT_2,
     ),
+)
+
+private val ACCOUNT_TOKENS_1 = AccountTokensJson(
+    accessToken = "accessToken",
+    refreshToken = "refreshToken",
 )

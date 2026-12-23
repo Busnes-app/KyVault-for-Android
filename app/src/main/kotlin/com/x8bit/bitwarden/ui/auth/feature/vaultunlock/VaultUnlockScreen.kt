@@ -32,8 +32,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.bitwarden.ui.platform.base.util.EventsEffect
+import com.bitwarden.ui.platform.base.util.LifecycleEventEffect
 import com.bitwarden.ui.platform.base.util.standardHorizontalMargin
 import com.bitwarden.ui.platform.components.account.BitwardenAccountActionItem
 import com.bitwarden.ui.platform.components.account.BitwardenAccountSwitcher
@@ -56,6 +60,7 @@ import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.MainViewModel
 import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ui.auth.feature.keyring.KeyringSignInDialogHost
 import com.x8bit.bitwarden.ui.auth.feature.keyring.launchBrowserInstallUrl
 import com.x8bit.bitwarden.ui.auth.feature.vaultunlock.util.inputFieldVisibilityToggleTestTag
@@ -71,7 +76,12 @@ import com.x8bit.bitwarden.ui.platform.composition.LocalCredentialProviderComple
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import javax.crypto.Cipher
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** How often the server is asked again while access waits for its answer on this screen. */
+private val ACCESS_RETRY_DELAY: Duration = 30.seconds
 
 /**
  * Time slice to delay auto-focusing on the password/pin field. Because of the refresh that
@@ -100,6 +110,24 @@ fun VaultUnlockScreen(
     LaunchedEffect(state.requiresBiometricsLogin) {
         if (state.requiresBiometricsLogin && !biometricsManager.isBiometricsSupported) {
             viewModel.trySendAction(VaultUnlockAction.BiometricsNoLongerSupported)
+        }
+    }
+
+    LifecycleEventEffect { _, event ->
+        if (event == Lifecycle.Event.ON_RESUME) {
+            viewModel.trySendAction(VaultUnlockAction.Resumed)
+        }
+    }
+    if (state.accessPause?.endsWithSuccess == true) {
+        // The server may answer again while the user is looking at this screen.
+        val lifecycleOwner = LocalLifecycleOwner.current
+        LaunchedEffect(lifecycleOwner) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(ACCESS_RETRY_DELAY)
+                    viewModel.trySendAction(VaultUnlockAction.Resumed)
+                }
+            }
         }
     }
 
@@ -370,6 +398,36 @@ fun VaultUnlockScreen(
                     style = BitwardenTheme.typography.bodyMedium,
                     color = BitwardenTheme.colorScheme.status.error,
                     modifier = Modifier.standardHorizontalMargin(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+            state.accessPause?.let { accessPause ->
+                Text(
+                    text = when (accessPause) {
+                        VaultKeyringAccountStore.AccessPause.REFUSED -> {
+                            "Your sign-in is no longer accepted. Sign in with Krotri again to " +
+                                "open your vault. Your data on this phone is kept."
+                        }
+
+                        VaultKeyringAccountStore.AccessPause.OUTAGE -> {
+                            "Krotri Vault has not confirmed your sign-in for 24 hours, so your " +
+                                "vault is locked. Your data on this phone is kept. Connect to " +
+                                "the internet and open the app again, or sign in with Krotri."
+                        }
+
+                        VaultKeyringAccountStore.AccessPause.RESTART -> {
+                            "Connect to the internet once after restarting your phone. Your " +
+                                "vault can then be unlocked again. Your data on this phone is " +
+                                "kept. If it stays locked while you are online, sign in with " +
+                                "Krotri."
+                        }
+                    },
+                    textAlign = TextAlign.Start,
+                    style = BitwardenTheme.typography.bodyMedium,
+                    color = BitwardenTheme.colorScheme.status.error,
+                    modifier = Modifier
+                        .testTag("AccessPausedText")
+                        .standardHorizontalMargin(),
                 )
                 Spacer(modifier = Modifier.height(12.dp))
             }

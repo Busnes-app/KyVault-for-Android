@@ -25,6 +25,7 @@ import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.ScopedVaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import dagger.Module
 import dagger.Provides
@@ -45,10 +46,14 @@ object PlatformRepositoryModule {
         authDiskSource: AuthDiskSource,
         vaultDiskSource: VaultDiskSource,
         scopedVaultSdkSource: ScopedVaultSdkSource,
+        vaultKeyringAccountStore: VaultKeyringAccountStore,
+        lifecycleGate: VaultKeyringLifecycleGate,
     ): AuthenticatorBridgeRepository = AuthenticatorBridgeRepositoryImpl(
         authDiskSource = authDiskSource,
         vaultDiskSource = vaultDiskSource,
         scopedVaultSdkSource = scopedVaultSdkSource,
+        vaultKeyringAccountStore = vaultKeyringAccountStore,
+        lifecycleGate = lifecycleGate,
     )
 
     @Provides

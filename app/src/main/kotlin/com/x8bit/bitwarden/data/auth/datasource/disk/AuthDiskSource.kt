@@ -481,4 +481,10 @@ interface AuthDiskSource : AppIdProvider {
      * Returns `true` only when every `commit()` succeeds.
      */
     fun scrubOrdinaryCredentialsSynchronously(userId: String): Boolean = true
+
+    /**
+     * Waits until every earlier change is on the disk. Returns `true` only if that worked and
+     * neither the account of [userId] nor its tokens are left.
+     */
+    fun verifySignedOutOnDisk(userId: String): Boolean
 }

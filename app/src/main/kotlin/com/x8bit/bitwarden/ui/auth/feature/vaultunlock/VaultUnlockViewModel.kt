@@ -4,6 +4,7 @@ import android.os.Parcelable
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.base.DeferredBackgroundEvent
 import com.bitwarden.ui.platform.base.util.hexToColor
@@ -52,11 +53,13 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 import javax.crypto.Cipher
@@ -81,6 +84,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
     private val vaultKeyringAccountStore: VaultKeyringAccountStore,
     private val vaultKeyringSignInCoordinator: VaultKeyringSignInCoordinator,
     private val vaultAppLinksPreflightClient: VaultAppLinksPreflightClient,
+    private val dispatcherManager: DispatcherManager,
     savedStateHandle: SavedStateHandle,
 ) : BaseViewModel<VaultUnlockState, VaultUnlockEvent, VaultUnlockAction>(
     // We load the state from the savedStateHandle for testing purposes.
@@ -115,6 +119,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
             (isKeyringAccount || hasKeyringAnomaly) &&
             (hasKeyringAnomaly ||
                 vaultAppLinksPreflightClient.isHostedKrotriEnvironment(activeAccount.environment))
+        val accessPause = vaultKeyringAccountStore.accessPause(activeAccount.userId)
         val specialCircumstance = specialCircumstanceManager.specialCircumstance
         val showAccountMenu =
             route.unlockType == UnlockType.STANDARD &&
@@ -135,6 +140,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
             isBiometricEnabled = activeAccount.isBiometricsEnabled,
             isBiometricsValid = if (isKeyringAccount || hasKeyringAnomaly) {
                 !hasKeyringAnomaly &&
+                    accessPause == null &&
                     keyringIssuer != null &&
                     vaultUserKeyStore.hasCachedKeyFor(
                         vaultUserUuid = activeAccount.userId,
@@ -154,6 +160,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
             isFromLockFlow = vaultLockManager.isFromLockFlow,
             isKrotriUnlockAvailable = isHostedKeyring,
             hasKeyringAnomaly = hasKeyringAnomaly,
+            accessPause = accessPause,
         )
     },
 ) {
@@ -189,6 +196,8 @@ class VaultUnlockViewModel @AssistedInject constructor(
      */
     private var pendingKeyringPrompt: PendingKeyringPrompt? = null
 
+    private var accessRetryJob: Job? = null
+
     init {
         authRepository
             .userStateFlow
@@ -204,6 +213,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
             .launchIn(viewModelScope)
 
         promptForBiometricsIfAvailable()
+        retryAccessAfterOutage()
 
         // only when navigating from vault to lock we should not display biometrics
         // subsequent views of the lock screen should display biometrics if available
@@ -229,6 +239,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
             is VaultUnlockAction.SwitchAccountClick -> handleSwitchAccountClick(action)
             VaultUnlockAction.BiometricsLockOut -> handleBiometricsLockOut()
             VaultUnlockAction.BiometricsUnlockClick -> handleBiometricsUnlockClick()
+            VaultUnlockAction.Resumed -> handleResumed()
             is VaultUnlockAction.BiometricsUnlockSuccess -> handleBiometricsUnlockSuccess(action)
             VaultUnlockAction.UnlockClick -> handleUnlockClick()
             VaultUnlockAction.KrotriUnlockClick -> {
@@ -330,7 +341,29 @@ class VaultUnlockViewModel @AssistedInject constructor(
         authRepository.logout(reason = LogoutReason.Biometrics.Lockout)
     }
 
+    /** Access may have ended while this screen was open or out of sight. */
+    private fun handleResumed() {
+        if (vaultKeyringAccountStore.accessPause(state.userId) == state.accessPause) {
+            retryAccessAfterOutage()
+        } else {
+            showCurrentAccess()
+        }
+    }
+
+    private fun showCurrentAccess() {
+        handleUserStateUpdateReceive(
+            VaultUnlockAction.Internal.UserStateUpdateReceive(
+                userState = authRepository.userStateFlow.value,
+            ),
+        )
+    }
+
     private fun handleBiometricsUnlockClick() {
+        if (vaultKeyringAccountStore.accessPause(state.userId) != null) {
+            pendingKeyringPrompt = null
+            showCurrentAccess()
+            return
+        }
         if (vaultKeyringAccountStore.isKeyringAccount(state.userId)) {
             val kind = vaultKeyringAccountStore.getAccountKind(state.userId)
             if (kind == null) {
@@ -361,6 +394,18 @@ class VaultUnlockViewModel @AssistedInject constructor(
                             cipher = prepared.cipher,
                         ),
                     )
+                }
+
+                VaultUserKeyStore.PrepareResult.Unavailable -> {
+                    pendingKeyringPrompt = null
+                    mutableStateFlow.update {
+                        it.copy(
+                            dialog = VaultUnlockState.VaultUnlockDialog.Error(
+                                title = BitwardenString.an_error_has_occurred.asText(),
+                                message = BitwardenString.generic_error_message.asText(),
+                            ),
+                        )
+                    }
                 }
 
                 VaultUserKeyStore.PrepareResult.DifferentAccount,
@@ -433,6 +478,10 @@ class VaultUnlockViewModel @AssistedInject constructor(
 
                     VaultUserKeyStore.DecryptResult.Invalidated -> {
                         VaultUnlockResult.BiometricDecodingError(error = null)
+                    }
+
+                    VaultUserKeyStore.DecryptResult.Unavailable -> {
+                        VaultUnlockResult.GenericError(error = null)
                     }
                 }
                 if (!isPromptStillCurrent(boundPrompt)) {
@@ -870,6 +919,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
                         userState.activeAccount.environment,
                     ))
             val hasNoMasterPassword = !userState.activeAccount.hasMasterPassword
+            val accessPause = vaultKeyringAccountStore.accessPause(userState.activeUserId)
             it.copy(
                 userId = userState.activeUserId,
                 initials = activeAccountSummary.initials,
@@ -884,6 +934,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
                 isBiometricEnabled = userState.activeAccount.isBiometricsEnabled,
                 isBiometricsValid = if (isKeyring || hasAnomaly) {
                     !hasAnomaly &&
+                        accessPause == null &&
                         keyringIssuer != null &&
                         vaultUserKeyStore.hasCachedKeyFor(
                             vaultUserUuid = userState.activeUserId,
@@ -897,6 +948,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
                 hasMasterPassword = userState.activeAccount.hasMasterPassword,
                 isKrotriUnlockAvailable = isHostedKeyring,
                 hasKeyringAnomaly = hasAnomaly,
+                accessPause = accessPause,
                 keystoreAuthorizationFailureCount = if (it.userId != userState.activeUserId) {
                     0
                 } else {
@@ -907,6 +959,26 @@ class VaultUnlockViewModel @AssistedInject constructor(
 
         // If the new account has biometrics available, automatically prompt for biometrics.
         promptForBiometricsIfAvailable()
+        retryAccessAfterOutage()
+    }
+
+    /**
+     * Asks the server for a new token while access waits for its next answer. A success ends the
+     * pause, so the user does not have to sign in again.
+     */
+    private fun retryAccessAfterOutage() {
+        val userId = state.userId
+        val accessPause = state.accessPause
+        if (accessPause?.endsWithSuccess != true) return
+        if (accessRetryJob?.isActive == true) return
+        accessRetryJob = viewModelScope.launch {
+            withContext(dispatcherManager.io) {
+                authRepository.refreshAccessTokenSynchronously(userId = userId)
+            }
+            if (vaultKeyringAccountStore.accessPause(userId) != accessPause) {
+                showCurrentAccess()
+            }
+        }
     }
 
     private fun promptForBiometricsIfAvailable() {
@@ -932,6 +1004,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
                 VaultUserKeyStore.PrepareResult.DifferentAccount,
                 VaultUserKeyStore.PrepareResult.NoDeviceLock,
                 VaultUserKeyStore.PrepareResult.Invalidated,
+                VaultUserKeyStore.PrepareResult.Unavailable,
                     -> {
                     pendingKeyringPrompt = null
                 }
@@ -1002,6 +1075,7 @@ data class VaultUnlockState(
     val keystoreAuthorizationFailureCount: Int = 0,
     val isKrotriUnlockAvailable: Boolean = false,
     val hasKeyringAnomaly: Boolean = false,
+    val accessPause: VaultKeyringAccountStore.AccessPause? = null,
     val keyringDialog: KeyringSignInDialog? = null,
 ) : Parcelable {
 
@@ -1168,6 +1242,11 @@ sealed class VaultUnlockAction {
      * The user has clicked the biometrics button.
      */
     data object BiometricsUnlockClick : VaultUnlockAction()
+
+    /**
+     * The screen has come to the foreground.
+     */
+    data object Resumed : VaultUnlockAction()
 
     /**
      * The user has received a successful response from the biometrics call.
