@@ -46,6 +46,7 @@ class PendingRequestsViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
 ) : BaseViewModel<PendingRequestsState, PendingRequestsEvent, PendingRequestsAction>(
     initialState = savedStateHandle[KEY_STATE] ?: PendingRequestsState(
+        userId = requireNotNull(authRepository.activeUserId),
         authRequests = emptyList(),
         viewState = PendingRequestsState.ViewState.Loading,
         isPullToRefreshSettingEnabled = settingsRepository.getPullToRefreshEnabledFlow().value,
@@ -98,6 +99,7 @@ class PendingRequestsViewModel @Inject constructor(
             }
             state.authRequests.forEach { request ->
                 authRepository.updateAuthRequest(
+                    userId = state.userId,
                     requestId = request.id,
                     masterPasswordHash = request.masterPasswordHash,
                     publicKey = request.publicKey,
@@ -124,7 +126,12 @@ class PendingRequestsViewModel @Inject constructor(
     private fun handlePendingRequestRowClicked(
         action: PendingRequestsAction.PendingRequestRowClick,
     ) {
-        sendEvent(PendingRequestsEvent.NavigateToLoginApproval(action.fingerprint))
+        sendEvent(
+            PendingRequestsEvent.NavigateToLoginApproval(
+                fingerprint = action.fingerprint,
+                userId = state.userId,
+            ),
+        )
     }
 
     private fun handleInternalAction(action: PendingRequestsAction.Internal) {
@@ -211,7 +218,7 @@ class PendingRequestsViewModel @Inject constructor(
     private fun updateAuthRequestList() {
         authJob.cancel()
         authJob = authRepository
-            .getAuthRequestsWithUpdates()
+            .getAuthRequestsWithUpdates(userId = state.userId)
             .map { PendingRequestsAction.Internal.AuthRequestsResultReceive(it) }
             .onEach(::sendAction)
             .launchIn(viewModelScope)
@@ -223,6 +230,8 @@ class PendingRequestsViewModel @Inject constructor(
  */
 @Parcelize
 data class PendingRequestsState(
+    // The account whose requests this screen shows, also if another one becomes active.
+    val userId: String,
     val authRequests: List<AuthRequest>,
     val viewState: ViewState,
     private val isPullToRefreshSettingEnabled: Boolean,
@@ -318,6 +327,7 @@ sealed class PendingRequestsEvent {
      */
     data class NavigateToLoginApproval(
         val fingerprint: String,
+        val userId: String,
     ) : PendingRequestsEvent()
 
     /**

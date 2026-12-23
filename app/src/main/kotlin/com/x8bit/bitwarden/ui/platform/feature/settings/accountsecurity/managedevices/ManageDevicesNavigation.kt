@@ -10,7 +10,7 @@ import com.x8bit.bitwarden.ui.platform.feature.vaultunlocked.VaultUnlockedGraph
  */
 fun EntryProviderScope<VaultUnlockedGraph>.manageDevicesDestination(
     onNavigateBack: () -> Unit,
-    onNavigateToLoginApproval: (fingerprintPhrase: String) -> Unit,
+    onNavigateToLoginApproval: (fingerprintPhrase: String, userId: String) -> Unit,
 ) {
     slideUpEntry<VaultUnlockedGraph.ManageDevicesRoute> {
         ManageDevicesScreen(

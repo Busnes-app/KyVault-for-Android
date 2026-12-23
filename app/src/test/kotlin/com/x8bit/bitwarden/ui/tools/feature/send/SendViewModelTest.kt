@@ -61,7 +61,8 @@ class SendViewModelTest : BaseViewModelTest() {
         every { setText(text = any<String>(), toastDescriptorOverride = any<Text>()) } just runs
     }
     private val environmentRepo: EnvironmentRepository = mockk {
-        every { environment } returns Environment.Prod.Us
+        every { environment } returns Environment.Prod.Eu
+        every { activeAccountEnvironment } returns Environment.Prod.Us
     }
     private val mutableUserStateFlow = MutableStateFlow<UserState?>(DEFAULT_USER_STATE)
     private val authRepo: AuthRepository = mockk {

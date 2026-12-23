@@ -24,7 +24,7 @@ import kotlinx.coroutines.runBlocking
 internal class SdkClientManagerImpl(
     nativeLibraryManager: NativeLibraryManager,
     dispatcherManager: DispatcherManager,
-    sdkRepoFactory: SdkRepositoryFactory,
+    private val sdkRepoFactory: SdkRepositoryFactory,
     sdkPlatformApiFactory: SdkPlatformApiFactory,
     sdkLoggerFactory: SdkLoggerFactory,
     private val featureFlagManager: FeatureFlagManager,
@@ -85,26 +85,28 @@ internal class SdkClientManagerImpl(
         userId: String,
     ): Client = userIdToClientMap
         .getOrPut(key = userId) {
-            CachedClient(client = clientProvider(userId, null, null), environment = null)
+            CachedClient(
+                client = clientProvider(userId, null, null),
+                servers = getServers(userId = userId, environment = null),
+            )
         }
         .client
 
-    override suspend fun getOrCreateClient(
+    override suspend fun prepareClient(
         userId: String,
         environment: Environment,
-    ): Client {
-        // A client keeps the server it was made for, so one made for another server is replaced.
-        userIdToClientMap[userId]
-            ?.takeUnless { it.environment == environment }
-            ?.let { destroyClient(userId = userId) }
-        return userIdToClientMap
-            .getOrPut(key = userId) {
-                CachedClient(
-                    client = clientProvider(userId, null, environment),
-                    environment = environment,
-                )
-            }
-            .client
+    ): Boolean {
+        val servers = getServers(userId = userId, environment = environment)
+        val cachedClient = userIdToClientMap[userId]
+        if (cachedClient?.servers == servers) return false
+        // A client keeps the servers it was made for, so one made for others is replaced. It is
+        // closed only after the new one exists.
+        userIdToClientMap[userId] = CachedClient(
+            client = clientProvider(userId, null, environment),
+            servers = servers,
+        )
+        cachedClient?.client?.close()
+        return true
     }
 
     override suspend fun <T> singleUseClient(
@@ -124,11 +126,27 @@ internal class SdkClientManagerImpl(
     }
 
     /**
-     * A [client] and the server it was made for. The [environment] is null when it uses the
-     * settings stored for the account.
+     * The servers a client for these values uses. Without an [environment] these are the ones
+     * stored for the account.
+     */
+    private fun getServers(userId: String, environment: Environment?): Servers =
+        sdkRepoFactory
+            .getClientSettings(userId = userId, environment = environment)
+            .let { Servers(identityUrl = it.identityUrl, apiUrl = it.apiUrl) }
+
+    /**
+     * A [client] and the [servers] it was made for.
      */
     private data class CachedClient(
         val client: Client,
-        val environment: Environment?,
+        val servers: Servers,
+    )
+
+    /**
+     * The addresses a client sends its requests to.
+     */
+    private data class Servers(
+        val identityUrl: String,
+        val apiUrl: String,
     )
 }

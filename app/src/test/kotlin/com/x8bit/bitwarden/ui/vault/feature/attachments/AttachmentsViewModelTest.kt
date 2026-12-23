@@ -49,7 +49,8 @@ class AttachmentsViewModelTest : BaseViewModelTest() {
         every { userStateFlow } returns mutableUserStateFlow
     }
     private val environmentRepository: EnvironmentRepository = mockk {
-        every { environment } returns Environment.Prod.Us
+        every { environment } returns Environment.Prod.Eu
+        every { activeAccountEnvironment } returns Environment.Prod.Us
     }
     private val mutableVaultItemStateFlow =
         MutableStateFlow<DataState<CipherView?>>(DataState.Loading)
@@ -163,7 +164,7 @@ class AttachmentsViewModelTest : BaseViewModelTest() {
                 )
             }
             verify(exactly = 1) {
-                environmentRepository.environment
+                environmentRepository.activeAccountEnvironment
             }
         }
 

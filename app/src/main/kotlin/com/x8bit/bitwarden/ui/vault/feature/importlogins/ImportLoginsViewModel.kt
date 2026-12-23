@@ -30,8 +30,8 @@ class ImportLoginsViewModel @Inject constructor(
     private val snackbarRelayManager: SnackbarRelayManager<SnackbarRelay>,
 ) : BaseViewModel<ImportLoginsState, ImportLoginsEvent, ImportLoginsAction>(
     initialState = run {
-        val vaultUrl = environmentRepository.environment.environmentUrlData.webVault
-            ?: environmentRepository.environment.environmentUrlData.base
+        val vaultUrl = environmentRepository.activeAccountEnvironment.environmentUrlData.webVault
+            ?: environmentRepository.activeAccountEnvironment.environmentUrlData.base
         ImportLoginsState(
             dialogState = null,
             viewState = ImportLoginsState.ViewState.InitialContent,

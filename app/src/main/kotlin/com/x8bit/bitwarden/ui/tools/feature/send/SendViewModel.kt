@@ -83,6 +83,9 @@ class SendViewModel @Inject constructor(
         },
 ) {
 
+    private val accountWebSendUrl: String
+        get() = environmentRepo.activeAccountEnvironment.baseWebSendUrl
+
     init {
         settingsRepo
             .getPullToRefreshEnabledFlow()
@@ -275,7 +278,7 @@ class SendViewModel @Inject constructor(
                         viewState = dataState
                             .data
                             ?.toViewState(
-                                baseWebSendUrl = environmentRepo.environment.baseWebSendUrl,
+                                baseWebSendUrl = accountWebSendUrl,
                             )
                             ?: SendState.ViewState.Error(
                                 message = BitwardenString.generic_error_message.asText(),
@@ -293,7 +296,7 @@ class SendViewModel @Inject constructor(
                 mutableStateFlow.update {
                     it.copy(
                         viewState = data.toViewState(
-                            baseWebSendUrl = environmentRepo.environment.baseWebSendUrl,
+                            baseWebSendUrl = accountWebSendUrl,
                         ),
                         dialogState = null,
                         isRefreshing = false,
@@ -311,7 +314,7 @@ class SendViewModel @Inject constructor(
                 mutableStateFlow.update {
                     it.copy(
                         viewState = dataState.data.toViewState(
-                            baseWebSendUrl = environmentRepo.environment.baseWebSendUrl,
+                            baseWebSendUrl = accountWebSendUrl,
                         ),
                     )
                 }

@@ -132,14 +132,20 @@ private fun EntryProviderScope<VaultUnlockedGraph>.vaultUnlockedDestinations(
     loginApprovalDestination(onNavigateBack = { navigationController.navigateBack() })
     pendingRequestsDestination(
         onNavigateBack = { navigationController.navigateBack() },
-        onNavigateToLoginApproval = {
-            navigationController.navigateToLoginApproval(fingerprint = it)
+        onNavigateToLoginApproval = { fingerprint, userId ->
+            navigationController.navigateToLoginApproval(
+                fingerprint = fingerprint,
+                userId = userId,
+            )
         },
     )
     manageDevicesDestination(
         onNavigateBack = { navigationController.navigateBack() },
-        onNavigateToLoginApproval = {
-            navigationController.navigateToLoginApproval(fingerprint = it)
+        onNavigateToLoginApproval = { fingerprint, userId ->
+            navigationController.navigateToLoginApproval(
+                fingerprint = fingerprint,
+                userId = userId,
+            )
         },
     )
     vaultAddEditDestination(

@@ -22,10 +22,12 @@ interface SdkClientManager {
     suspend fun getOrCreateClient(userId: String): Client
 
     /**
-     * Same as [getOrCreateClient], for a [userId] that is signing in and has no stored account yet.
-     * A newly created [Client] uses the given [environment], where the sign-in started.
+     * Makes sure that the cached [Client] of a [userId] that is signing in uses the servers of the
+     * given [environment], where the sign-in started. A cached one that already does is kept.
+     *
+     * @return Whether this call created the [Client].
      */
-    suspend fun getOrCreateClient(userId: String, environment: Environment): Client
+    suspend fun prepareClient(userId: String, environment: Environment): Boolean
 
     /**
      * Helper function to retrieve a new instance of the [Client] and use it in the given [block].

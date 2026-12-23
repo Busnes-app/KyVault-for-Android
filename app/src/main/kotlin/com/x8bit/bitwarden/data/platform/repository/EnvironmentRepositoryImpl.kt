@@ -4,6 +4,7 @@ import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.bitwarden.data.repository.util.toEnvironmentUrls
+import com.bitwarden.data.repository.util.toEnvironmentUrlsOrDefault
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.EnvironmentDiskSource
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
@@ -42,6 +43,13 @@ class EnvironmentRepositoryImpl(
         set(value) {
             environmentDiskSource.preAuthEnvironmentUrlData = value.environmentUrlData
         }
+
+    override val activeAccountEnvironment: Environment
+        get() = authDiskSource
+            .userState
+            ?.activeAccount
+            ?.let { it.settings.environmentUrlData.toEnvironmentUrlsOrDefault() }
+            ?: environment
 
     override val environmentStateFlow: StateFlow<Environment> = environmentDiskSource
         .preAuthEnvironmentUrlDataFlow

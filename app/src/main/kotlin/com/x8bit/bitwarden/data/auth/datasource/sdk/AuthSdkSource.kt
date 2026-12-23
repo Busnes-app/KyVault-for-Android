@@ -33,13 +33,14 @@ interface AuthSdkSource {
     ): Result<PasswordPreloginResponse>
 
     /**
-     * Prepares the SDK client of a [userId] that is signing in and has no stored account yet, so
-     * that it keeps using the [environment] where the sign-in started.
+     * Prepares the SDK client of a [userId] that is signing in, so that it uses the [environment]
+     * where the sign-in started. The result is whether a client was created for this sign-in; an
+     * account that is already open on that server keeps its client.
      */
     suspend fun prepareClient(
         userId: String,
         environment: Environment,
-    ): Result<Unit>
+    ): Result<Boolean>
 
     /**
      * Enrolls the user to master password unlock.

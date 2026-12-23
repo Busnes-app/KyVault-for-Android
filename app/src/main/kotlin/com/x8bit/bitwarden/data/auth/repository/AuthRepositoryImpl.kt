@@ -1950,6 +1950,30 @@ internal class AuthRepositoryImpl(
     }
 
     /**
+     * Takes back what a sign-in changed that did not store its account. An account that was
+     * already on this device keeps its tokens and, if it is open, its SDK client.
+     */
+    private fun undoLogin(
+        userId: String,
+        previousTokens: AccountTokensJson?,
+        isClientCreated: Boolean,
+    ) {
+        authDiskSource.storeAccountTokens(
+            userId = userId,
+            // A keyring account never uses the tokens of an ordinary sign-in.
+            accountTokens = previousTokens.takeUnless { isKeyringOrCorruptedAccount(userId) },
+        )
+        // A client created for this sign-in must not stay behind for a later one.
+        if (!isClientCreated) return
+        if (vaultRepository.isVaultUnlocked(userId = userId)) {
+            // The new client replaced the one the open vault was using.
+            vaultRepository.lockVault(userId = userId, isUserInitiated = false)
+        } else {
+            vaultSdkSource.clearCrypto(userId = userId)
+        }
+    }
+
+    /**
      * A helper method that processes the [GetTokenResponseJson.Success] when logging in.
      */
     @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
@@ -1976,6 +2000,8 @@ internal class AuthRepositoryImpl(
         )
         val profile = userStateJson.activeAccount.profile
         val userId = profile.userId
+        // What the account had before, if it is already on this device.
+        val previousTokens = authDiskSource.getAccountTokens(userId = userId)
         val blockedBeforeTokens = withAccountCreationLockIfAvailable {
             if (isKeyringOrCorruptedAccount(userId)) {
                 true
@@ -2003,13 +2029,14 @@ internal class AuthRepositoryImpl(
         }
 
         var isAccountStored = false
+        var isClientCreated = false
         try {
             // The account is not stored until after the unlock, so until then the SDK client cannot
             // look up its server.
             authSdkSource
                 .prepareClient(userId = userId, environment = environment)
+                .onSuccess { isClientCreated = it }
                 .onFailure {
-                    authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
                     return@userStateTransaction LoginResult.Error(
                         errorMessage = it.incompleteEnvironmentMessageOrNull(),
                         error = it,
@@ -2017,7 +2044,6 @@ internal class AuthRepositoryImpl(
                 }
             checkForVaultUnlockError(
                 onVaultUnlockError = { vaultUnlockError ->
-                    authDiskSource.storeAccountTokens(userId = profile.userId, accountTokens = null)
                     return@userStateTransaction vaultUnlockError.toLoginErrorResult()
                 },
             ) {
@@ -2044,10 +2070,6 @@ internal class AuthRepositoryImpl(
                     // If a new KeyConnector user is logging in for the first time,
                     // we should ask him to confirm the domain
                     if (isNewKeyConnectorUser && isNotConfirmed) {
-                        authDiskSource.storeAccountTokens(
-                            userId = profile.userId,
-                            accountTokens = null,
-                        )
                         keyConnectorResponse = StartedOn(environment, loginResponse)
                         return@userStateTransaction LoginResult.ConfirmKeyConnectorDomain(
                             domain = keyConnectorUrl,
@@ -2072,7 +2094,6 @@ internal class AuthRepositoryImpl(
 
             val blockedBeforeUserState = withAccountCreationLockIfAvailable {
                 if (isKeyringOrCorruptedAccount(userId)) {
-                    authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
                     true
                 } else {
                     lifecycleGate.withGate {
@@ -2107,9 +2128,13 @@ internal class AuthRepositoryImpl(
                 )
             }
         } finally {
-            // The client was made for the server of this sign-in. Without the account it must not
-            // stay behind for a later one.
-            if (!isAccountStored) vaultSdkSource.clearCrypto(userId = userId)
+            if (!isAccountStored) {
+                undoLogin(
+                    userId = userId,
+                    previousTokens = previousTokens,
+                    isClientCreated = isClientCreated,
+                )
+            }
             vaultKeyringAccountStore?.endOrdinaryLogin(userId)
         }
         password?.let {

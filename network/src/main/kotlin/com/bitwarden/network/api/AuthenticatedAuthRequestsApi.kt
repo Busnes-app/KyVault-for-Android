@@ -42,7 +42,9 @@ internal interface AuthenticatedAuthRequestsApi {
      * Gets a list of auth requests for this device.
      */
     @GET("/auth-requests")
-    suspend fun getAuthRequests(): NetworkResult<AuthRequestsResponseJson>
+    suspend fun getAuthRequests(
+        @Tag userIdTag: AuthenticatedUserIdTag,
+    ): NetworkResult<AuthRequestsResponseJson>
 
     /**
      * Retrieves an existing authentication request by ID.

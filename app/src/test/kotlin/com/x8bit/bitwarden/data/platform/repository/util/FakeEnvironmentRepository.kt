@@ -18,6 +18,9 @@ class FakeEnvironmentRepository : EnvironmentRepository {
         set(value) {
             mutableEnvironmentStateFlow.value = value
         }
+    var storedAccountEnvironment: Environment? = null
+    override val activeAccountEnvironment: Environment
+        get() = storedAccountEnvironment ?: environment
     override val environmentStateFlow: StateFlow<Environment>
         get() = mutableEnvironmentStateFlow.asStateFlow()
 

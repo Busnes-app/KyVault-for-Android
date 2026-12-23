@@ -9,9 +9,9 @@ import com.bitwarden.network.util.toResult
 internal class AuthRequestsServiceImpl(
     private val authenticatedAuthRequestsApi: AuthenticatedAuthRequestsApi,
 ) : AuthRequestsService {
-    override suspend fun getAuthRequests(): Result<AuthRequestsResponseJson> =
+    override suspend fun getAuthRequests(userId: String): Result<AuthRequestsResponseJson> =
         authenticatedAuthRequestsApi
-            .getAuthRequests()
+            .getAuthRequests(userIdTag = AuthenticatedUserIdTag(userId = userId))
             .toResult()
 
     override suspend fun getAuthRequest(

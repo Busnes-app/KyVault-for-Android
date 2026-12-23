@@ -7,9 +7,10 @@ import com.bitwarden.network.model.AuthRequestsResponseJson
  */
 interface AuthRequestsService {
     /**
-     * Gets the list of auth requests for the current user.
+     * Gets the list of auth requests of the account [userId], sent as that account and to its
+     * server.
      */
-    suspend fun getAuthRequests(): Result<AuthRequestsResponseJson>
+    suspend fun getAuthRequests(userId: String): Result<AuthRequestsResponseJson>
 
     /**
      * Retrieves an existing auth request to see if a device has approved it. When [userId] is set,

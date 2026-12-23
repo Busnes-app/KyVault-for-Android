@@ -60,7 +60,7 @@ class PendingRequestsScreenTest : BitwardenComposeTest() {
         ) {
             PendingRequestsScreen(
                 onNavigateBack = { onNavigateBackCalled = true },
-                onNavigateToLoginApproval = { _ -> onNavigateToLoginApprovalCalled = true },
+                onNavigateToLoginApproval = { _, _ -> onNavigateToLoginApprovalCalled = true },
                 viewModel = viewModel,
             )
         }
@@ -88,7 +88,9 @@ class PendingRequestsScreenTest : BitwardenComposeTest() {
 
     @Test
     fun `on NavigateToLoginApproval should call onNavigateToLoginApproval`() = runTest {
-        mutableEventFlow.tryEmit(PendingRequestsEvent.NavigateToLoginApproval("fingerprint"))
+        mutableEventFlow.tryEmit(
+            PendingRequestsEvent.NavigateToLoginApproval("fingerprint", "userId"),
+        )
         assertTrue(onNavigateToLoginApprovalCalled)
     }
 
@@ -183,6 +185,7 @@ class PendingRequestsScreenTest : BitwardenComposeTest() {
 }
 
 private val DEFAULT_STATE: PendingRequestsState = PendingRequestsState(
+    userId = "userId",
     authRequests = emptyList(),
     viewState = PendingRequestsState.ViewState.Loading,
     isPullToRefreshSettingEnabled = false,

@@ -148,11 +148,13 @@ sealed class VaultUnlockedGraph : NavKey {
     ) : VaultUnlockedGraph()
 
     /**
-     * The type-safe route for the login approval screen.
+     * The type-safe route for the login approval screen. The [userId] is the account the request
+     * belongs to; both are null for a request from a notification.
      */
     @Serializable
     data class LoginApprovalRoute(
         val fingerprint: String?,
+        val userId: String? = null,
     ) : VaultUnlockedGraph()
 
     /**

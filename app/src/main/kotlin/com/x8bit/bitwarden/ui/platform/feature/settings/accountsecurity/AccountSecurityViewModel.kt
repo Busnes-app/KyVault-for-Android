@@ -83,7 +83,7 @@ class AccountSecurityViewModel @Inject constructor(
 ) {
     private val webSettingsUrl: String
         get() {
-            val baseUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
+            val baseUrl = environmentRepository.activeAccountEnvironment.baseWebVaultUrlOrDefault
             return "$baseUrl/#/settings"
         }
 

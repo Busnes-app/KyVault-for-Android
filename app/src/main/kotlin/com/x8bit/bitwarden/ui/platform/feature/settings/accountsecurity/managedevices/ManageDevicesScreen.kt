@@ -75,7 +75,7 @@ fun ManageDevicesScreen(
     viewModel: ManageDevicesViewModel = hiltViewModel(),
     permissionsManager: PermissionsManager = LocalPermissionsManager.current,
     onNavigateBack: () -> Unit,
-    onNavigateToLoginApproval: (fingerprint: String) -> Unit,
+    onNavigateToLoginApproval: (fingerprint: String, userId: String) -> Unit,
 ) {
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
     val pullToRefreshState = rememberBitwardenPullToRefreshState(
@@ -88,7 +88,7 @@ fun ManageDevicesScreen(
         when (event) {
             ManageDevicesEvent.NavigateBack -> onNavigateBack()
             is ManageDevicesEvent.NavigateToLoginApproval -> {
-                onNavigateToLoginApproval(event.fingerprint)
+                onNavigateToLoginApproval(event.fingerprint, event.userId)
             }
 
             is ManageDevicesEvent.ShowSnackbar -> {

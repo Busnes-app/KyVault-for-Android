@@ -56,6 +56,7 @@ class ManageDevicesViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
 ) : BaseViewModel<ManageDevicesState, ManageDevicesEvent, ManageDevicesAction>(
     initialState = savedStateHandle[KEY_STATE] ?: ManageDevicesState(
+        userId = requireNotNull(authRepository.activeUserId),
         authRequests = persistentListOf(),
         devices = persistentListOf(),
         viewState = ManageDevicesState.ViewState.Loading,
@@ -116,7 +117,12 @@ class ManageDevicesViewModel @Inject constructor(
     private fun handlePendingRequestRowClicked(
         action: ManageDevicesAction.PendingRequestRowClick,
     ) {
-        sendEvent(ManageDevicesEvent.NavigateToLoginApproval(action.fingerprint))
+        sendEvent(
+            ManageDevicesEvent.NavigateToLoginApproval(
+                fingerprint = action.fingerprint,
+                userId = state.userId,
+            ),
+        )
     }
 
     private fun handleInternalAction(action: ManageDevicesAction.Internal) {
@@ -156,7 +162,7 @@ class ManageDevicesViewModel @Inject constructor(
     private fun updateAuthRequestList() {
         authJob.cancel()
         authJob = authRepository
-            .getAuthRequestsWithUpdates()
+            .getAuthRequestsWithUpdates(userId = state.userId)
             .map { ManageDevicesAction.Internal.AuthRequestsResultReceive(it) }
             .onEach(::sendAction)
             .launchIn(viewModelScope)
@@ -264,6 +270,8 @@ class ManageDevicesViewModel @Inject constructor(
  */
 @Parcelize
 data class ManageDevicesState(
+    // The account whose requests this screen shows, also if another one becomes active.
+    val userId: String,
     val authRequests: ImmutableList<AuthRequest>,
     val devices: ImmutableList<DeviceInfo>,
     val viewState: ViewState,
@@ -357,6 +365,7 @@ sealed class ManageDevicesEvent {
      */
     data class NavigateToLoginApproval(
         val fingerprint: String,
+        val userId: String,
     ) : ManageDevicesEvent()
 
     /**

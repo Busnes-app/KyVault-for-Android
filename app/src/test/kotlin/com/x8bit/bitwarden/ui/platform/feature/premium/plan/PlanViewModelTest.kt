@@ -78,6 +78,7 @@ class PlanViewModelTest : BaseViewModelTest() {
     private val mutableEnvironmentFlow = MutableStateFlow<Environment>(Environment.Prod.Us)
     private val mockEnvironmentRepository: EnvironmentRepository = mockk {
         every { environment } answers { mutableEnvironmentFlow.value }
+        every { activeAccountEnvironment } answers { mutableEnvironmentFlow.value }
         every { environmentStateFlow } returns mutableEnvironmentFlow
     }
 
@@ -1505,7 +1506,7 @@ class PlanViewModelTest : BaseViewModelTest() {
     @Test
     fun `ManagePlanClick should fall back to base URL when webVault is null`() = runTest {
         markUserPremium()
-        every { mockEnvironmentRepository.environment } returns Environment.SelfHosted(
+        every { mockEnvironmentRepository.activeAccountEnvironment } returns Environment.SelfHosted(
             environmentUrlData = EnvironmentUrlDataJson(base = "https://self-hosted.example"),
         )
 

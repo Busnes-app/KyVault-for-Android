@@ -4,6 +4,7 @@ import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
 import com.bitwarden.core.util.isBuildVersionAtLeast
 import com.bitwarden.data.manager.NativeLibraryManager
 import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.network.exception.MissingBaseUrlException
 import com.bitwarden.sdk.LogLevel
 import com.bitwarden.sdk.initLogger
 import com.x8bit.bitwarden.data.platform.manager.sdk.SdkPlatformApiFactory
@@ -19,9 +20,12 @@ import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 class SdkClientManagerTest {
 
@@ -31,6 +35,14 @@ class SdkClientManagerTest {
     }
     private val sdkRepoFactory: SdkRepositoryFactory = mockk {
         every { getRepositories(userId = any()) } returns mockk()
+        // Without an environment the client uses the stored server of the account: US.
+        every { getClientSettings(userId = any(), environment = any()) } answers {
+            val urls = (secondArg<Environment?>() ?: Environment.Prod.Us).environmentUrlData
+            mockk {
+                every { identityUrl } returns urls.base
+                every { apiUrl } returns urls.base
+            }
+        }
     }
     private val sdkPlatformApiFactory: SdkPlatformApiFactory = mockk {
         every { getServerCommunicationConfigPlatformApi() } returns mockk()
@@ -100,12 +112,9 @@ class SdkClientManagerTest {
     fun `clients for a sign-in should be created with the given environment`() = runTest {
         val sdkClientManager = createSdkClientManager()
 
-        val client = sdkClientManager.getOrCreateClient(
-            userId = "userId",
-            environment = Environment.Prod.Eu,
-        )
+        assertTrue(sdkClientManager.prepareClient("userId", Environment.Prod.Eu))
         // The client is cached for the user, so it keeps that server.
-        assertEquals(client, sdkClientManager.getOrCreateClient(userId = "userId"))
+        sdkClientManager.getOrCreateClient(userId = "userId")
         sdkClientManager.singleUseClient(environment = Environment.Prod.Us) { }
 
         assertEquals(
@@ -117,27 +126,42 @@ class SdkClientManagerTest {
     @Test
     fun `a sign-in on another server should replace the cached client`() = runTest {
         val sdkClientManager = createSdkClientManager()
-        val first = sdkClientManager.getOrCreateClient("userId", Environment.Prod.Eu)
-        assertEquals(first, sdkClientManager.getOrCreateClient("userId", Environment.Prod.Eu))
+        val first = sdkClientManager.getOrCreateClient(userId = "userId")
 
-        val second = sdkClientManager.getOrCreateClient("userId", Environment.Prod.Us)
+        assertTrue(sdkClientManager.prepareClient("userId", Environment.Prod.Eu))
 
+        val second = sdkClientManager.getOrCreateClient(userId = "userId")
         assertNotEquals(first, second)
         verify(exactly = 1) { first.close() }
-        assertEquals(second, sdkClientManager.getOrCreateClient(userId = "userId"))
-        assertEquals(listOf(null, Environment.Prod.Eu, Environment.Prod.Us), clientEnvironments)
+        assertEquals(listOf(null, null, Environment.Prod.Eu), clientEnvironments)
     }
 
     @Test
-    fun `a sign-in should replace a client made with the stored settings`() = runTest {
+    fun `a sign-in on the same server should keep the open client`() = runTest {
         val sdkClientManager = createSdkClientManager()
         val stored = sdkClientManager.getOrCreateClient(userId = "userId")
 
-        assertNotEquals(
-            stored,
-            sdkClientManager.getOrCreateClient("userId", Environment.Prod.Us),
-        )
-        verify(exactly = 1) { stored.close() }
+        assertFalse(sdkClientManager.prepareClient("userId", Environment.Prod.Us))
+        assertFalse(sdkClientManager.prepareClient("userId", Environment.Prod.Us))
+
+        assertEquals(stored, sdkClientManager.getOrCreateClient(userId = "userId"))
+        verify(exactly = 0) { stored.close() }
+    }
+
+    @Test
+    fun `a sign-in without server addresses should keep the open client`() = runTest {
+        val sdkClientManager = createSdkClientManager()
+        val stored = sdkClientManager.getOrCreateClient(userId = "userId")
+        every {
+            sdkRepoFactory.getClientSettings("userId", Environment.Prod.Eu)
+        } throws MissingBaseUrlException()
+
+        assertThrows<MissingBaseUrlException> {
+            sdkClientManager.prepareClient("userId", Environment.Prod.Eu)
+        }
+
+        assertEquals(stored, sdkClientManager.getOrCreateClient(userId = "userId"))
+        verify(exactly = 0) { stored.close() }
     }
 
     @Test

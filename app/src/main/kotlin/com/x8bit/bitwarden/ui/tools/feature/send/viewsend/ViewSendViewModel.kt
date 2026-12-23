@@ -66,7 +66,7 @@ class ViewSendViewModel @AssistedInject constructor(
         sendId = route.sendId,
         viewState = ViewSendState.ViewState.Loading,
         dialogState = null,
-        baseWebSendUrl = environmentRepository.environment.baseWebSendUrl,
+        baseWebSendUrl = environmentRepository.activeAccountEnvironment.baseWebSendUrl,
         allowedSendTypes = null,
         isSendDisabled = false,
         isSendControlsEnabled = false,

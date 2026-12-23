@@ -54,10 +54,9 @@ class AuthSdkSourceImpl(
     override suspend fun prepareClient(
         userId: String,
         environment: Environment,
-    ): Result<Unit> = runCatchingWithLogs {
-        sdkClientManager.getOrCreateClient(userId = userId, environment = environment)
+    ): Result<Boolean> = runCatchingWithLogs {
+        sdkClientManager.prepareClient(userId = userId, environment = environment)
     }
-        .map { }
 
     override suspend fun postKeysForJitPasswordRegistration(
         userId: String,

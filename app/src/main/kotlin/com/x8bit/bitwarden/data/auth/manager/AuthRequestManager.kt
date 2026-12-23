@@ -26,20 +26,28 @@ interface AuthRequestManager {
     ): Flow<CreateAuthRequestResult>
 
     /**
-     * Get an auth request by its [fingerprint] and emits updates for that request.
+     * Get an auth request of the account [userId] by its [fingerprint] and emits updates for that
+     * request.
      */
-    fun getAuthRequestByFingerprintFlow(fingerprint: String): Flow<AuthRequestUpdatesResult>
+    fun getAuthRequestByFingerprintFlow(
+        fingerprint: String,
+        userId: String,
+    ): Flow<AuthRequestUpdatesResult>
 
     /**
-     * Get an auth request by its request ID and emits updates for that request.
+     * Get an auth request of the account [userId] by its request ID and emits updates for that
+     * request.
      */
-    fun getAuthRequestByIdFlow(requestId: String): Flow<AuthRequestUpdatesResult>
+    fun getAuthRequestByIdFlow(
+        requestId: String,
+        userId: String,
+    ): Flow<AuthRequestUpdatesResult>
 
     /**
-     * Get all auth requests and emits updates over time, including when a passwordless push for
-     * the active user indicates the list changed.
+     * Get all auth requests of the account [userId] and emits updates over time, including when a
+     * passwordless push for that account indicates the list changed.
      */
-    fun getAuthRequestsWithUpdates(): Flow<AuthRequestsUpdatesResult>
+    fun getAuthRequestsWithUpdates(userId: String): Flow<AuthRequestsUpdatesResult>
 
     /**
      * Get an [AuthRequest] by its request ID.
@@ -50,15 +58,17 @@ interface AuthRequestManager {
     ): Result<AuthRequest>
 
     /**
-     * Get a list of the current user's [AuthRequest]s.
+     * Get a list of the [AuthRequest]s of the account [userId].
      */
-    suspend fun getAuthRequests(): AuthRequestsResult
+    suspend fun getAuthRequests(userId: String): AuthRequestsResult
 
     /**
      * Approves or declines the request corresponding to this [requestId] based on [publicKey]
-     * according to [isApproved].
+     * according to [isApproved]. The request belongs to the account [userId], which answers it
+     * whichever account is active.
      */
     suspend fun updateAuthRequest(
+        userId: String,
         requestId: String,
         masterPasswordHash: String?,
         publicKey: String,

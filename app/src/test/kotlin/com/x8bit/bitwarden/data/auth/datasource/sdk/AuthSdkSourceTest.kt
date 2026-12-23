@@ -91,18 +91,18 @@ class AuthSdkSourceTest {
     @Test
     fun `prepareClient should create the client of the user with the environment`() = runBlocking {
         coEvery {
-            sdkClientManager.getOrCreateClient(
+            sdkClientManager.prepareClient(
                 userId = "userId",
                 environment = Environment.Prod.Us,
             )
-        } returns client
+        } returns true
 
         assertEquals(
-            Unit.asSuccess(),
+            true.asSuccess(),
             authSkdSource.prepareClient(userId = "userId", environment = Environment.Prod.Us),
         )
         coVerify(exactly = 1) {
-            sdkClientManager.getOrCreateClient(
+            sdkClientManager.prepareClient(
                 userId = "userId",
                 environment = Environment.Prod.Us,
             )

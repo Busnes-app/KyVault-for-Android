@@ -136,8 +136,8 @@ class SearchViewModel @AssistedInject constructor(
                             .any(),
                     )
                 },
-                baseWebSendUrl = environmentRepo.environment.baseWebSendUrl,
-                baseIconUrl = environmentRepo.environment.baseIconUrl,
+                baseWebSendUrl = environmentRepo.activeAccountEnvironment.baseWebSendUrl,
+                baseIconUrl = environmentRepo.activeAccountEnvironment.baseIconUrl,
                 isIconLoadingDisabled = settingsRepo.isIconLoadingDisabled,
                 autofillSelectionData = specialCircumstance?.toAutofillSelectionDataOrNull(),
                 totpData = specialCircumstance?.toTotpDataOrNull(),
@@ -335,7 +335,7 @@ class SearchViewModel @AssistedInject constructor(
         if (premiumStateManager.isInAppUpgradeAvailable()) {
             sendEvent(SearchEvent.NavigateToPlanModal)
         } else {
-            val baseUrl = environmentRepo.environment.baseWebVaultUrlOrDefault
+            val baseUrl = environmentRepo.activeAccountEnvironment.baseWebVaultUrlOrDefault
             val url = "$baseUrl/#/settings/subscription/premium?callToAction=upgradeToPremium"
             sendEvent(SearchEvent.NavigateToUrl(url = url))
         }

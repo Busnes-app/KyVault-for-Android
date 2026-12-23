@@ -90,7 +90,8 @@ class AddEditSendViewModelTest : BaseViewModelTest() {
         every { generatorResultFlow } returns mutableGeneratorResultFlow
     }
     private val environmentRepository: EnvironmentRepository = mockk {
-        every { environment } returns Environment.Prod.Us
+        every { environment } returns Environment.Prod.Eu
+        every { activeAccountEnvironment } returns Environment.Prod.Us
     }
     private val specialCircumstanceManager: SpecialCircumstanceManager = mockk {
         every { specialCircumstance } returns null

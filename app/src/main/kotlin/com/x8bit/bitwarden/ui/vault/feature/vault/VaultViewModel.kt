@@ -462,7 +462,7 @@ class VaultViewModel @Inject constructor(
         if (premiumStateManager.isInAppUpgradeAvailable()) {
             sendEvent(VaultEvent.NavigateToUpgradePremium)
         } else {
-            val baseUrl = environmentRepository.environment.baseWebVaultUrlOrDefault
+            val baseUrl = environmentRepository.activeAccountEnvironment.baseWebVaultUrlOrDefault
             val url = "$baseUrl/#/settings/subscription/premium?callToAction=upgradeToPremium"
             sendEvent(VaultEvent.NavigateToUrl(url = url))
         }

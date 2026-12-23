@@ -201,7 +201,7 @@ class AddEditSendViewModel @AssistedInject constructor(
                     -> AddEditSendState.ViewState.Loading
             },
             dialogState = null,
-            baseWebSendUrl = environmentRepo.environment.baseWebSendUrl,
+            baseWebSendUrl = environmentRepo.activeAccountEnvironment.baseWebSendUrl,
             policyDisablesSend = effectiveSendPolicy.disableSend,
             isSendControlsEnabled = isSendControlsEnabled,
             allowedDomains = effectiveSendPolicy.allowedDomains,
@@ -567,7 +567,7 @@ class AddEditSendViewModel @AssistedInject constructor(
     ): AddEditSendState.ViewState.Content = toAddEditViewState(
         state = currentState,
         clock = clock,
-        baseWebSendUrl = environmentRepo.environment.baseWebSendUrl,
+        baseWebSendUrl = environmentRepo.activeAccountEnvironment.baseWebSendUrl,
         isHideEmailAddressEnabled = isHideEmailAddressEnabled,
     )
 
@@ -814,7 +814,7 @@ class AddEditSendViewModel @AssistedInject constructor(
         if (premiumStateManager.isInAppUpgradeAvailable()) {
             sendEvent(AddEditSendEvent.NavigateToPlanModal)
         } else {
-            val baseUrl = environmentRepo.environment.baseWebVaultUrlOrDefault
+            val baseUrl = environmentRepo.activeAccountEnvironment.baseWebVaultUrlOrDefault
             sendEvent(
                 AddEditSendEvent.NavigateToPremium(
                     uri = "$baseUrl/#/settings/subscription/premium?callToAction=upgradeToPremium",

@@ -322,6 +322,25 @@ class EnvironmentRepositoryTest {
         assertEquals(Environment.SelfHosted(customEnv), repository.environment)
     }
 
+    @Test
+    fun `activeAccountEnvironment is the stored server while another one is selected`() {
+        assertEquals(repository.environment, repository.activeAccountEnvironment)
+
+        repository.initialize()
+        fakeAuthDiskSource.userState = getMockUserState(
+            environmentForActiveUser = EnvironmentUrlDataJson.DEFAULT_EU,
+        )
+        repository.environment = Environment.Prod.Us
+
+        assertEquals(Environment.Prod.Us, repository.environment)
+        assertEquals(Environment.Prod.Eu, repository.activeAccountEnvironment)
+
+        // An account without server data belongs to the legacy US server.
+        fakeAuthDiskSource.userState = getMockUserState(environmentForActiveUser = null)
+        repository.environment = Environment.Prod.Eu
+        assertEquals(Environment.Prod.Us, repository.activeAccountEnvironment)
+    }
+
     private fun getMockUserState(
         environmentForActiveUser: EnvironmentUrlDataJson?,
     ): UserStateJson =

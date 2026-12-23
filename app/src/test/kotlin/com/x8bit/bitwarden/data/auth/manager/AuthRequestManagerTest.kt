@@ -27,6 +27,7 @@ import com.x8bit.bitwarden.data.auth.manager.model.AuthRequestUpdatesResult
 import com.x8bit.bitwarden.data.auth.manager.model.AuthRequestsResult
 import com.x8bit.bitwarden.data.auth.manager.model.AuthRequestsUpdatesResult
 import com.x8bit.bitwarden.data.auth.manager.model.CreateAuthRequestResult
+import com.x8bit.bitwarden.data.platform.error.NoActiveUserException
 import com.x8bit.bitwarden.data.platform.manager.PushManager
 import com.x8bit.bitwarden.data.platform.manager.model.PasswordlessRequestData
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
@@ -746,17 +747,17 @@ class AuthRequestManagerTest {
         runTest {
             val fingerprint = "fingerprint"
             val error = Throwable("Fail")
-            coEvery { authRequestsService.getAuthRequests() } returns error.asFailure()
+            coEvery { authRequestsService.getAuthRequests(USER_ID) } returns error.asFailure()
 
             repository
-                .getAuthRequestByFingerprintFlow(fingerprint)
+                .getAuthRequestByFingerprintFlow(fingerprint, USER_ID)
                 .test {
                     assertEquals(AuthRequestUpdatesResult.Error(error = error), awaitItem())
                     awaitComplete()
                 }
 
             coVerify(exactly = 1) {
-                authRequestsService.getAuthRequests()
+                authRequestsService.getAuthRequests(USER_ID)
             }
         }
 
@@ -775,15 +776,15 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequests()
+                authRequestsService.getAuthRequests(USER_ID)
             } returns authRequestsResponseJson.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns error.asFailure()
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByFingerprintFlow(FINGER_PRINT)
+                .getAuthRequestByFingerprintFlow(FINGER_PRINT, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -791,9 +792,9 @@ class AuthRequestManagerTest {
                 }
 
             coVerify(exactly = 1) {
-                authRequestsService.getAuthRequests()
+                authRequestsService.getAuthRequests(USER_ID)
                 authSdkSource.getUserFingerprint(EMAIL, PUBLIC_KEY)
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
         }
 
@@ -812,14 +813,16 @@ class AuthRequestManagerTest {
             coEvery {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess()
-            coEvery { authRequestsService.getAuthRequests() } returns responseJsonOne.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequests(USER_ID)
+            } returns responseJsonOne.asSuccess()
+            coEvery {
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns authRequestsResponse.asSuccess()
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByFingerprintFlow(FINGER_PRINT)
+                .getAuthRequestByFingerprintFlow(FINGER_PRINT, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -827,8 +830,8 @@ class AuthRequestManagerTest {
                 }
 
             coVerify(exactly = 1) {
-                authRequestsService.getAuthRequests()
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequests(USER_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
@@ -851,14 +854,16 @@ class AuthRequestManagerTest {
             coEvery {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess()
-            coEvery { authRequestsService.getAuthRequests() } returns responseJsonOne.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequests(USER_ID)
+            } returns responseJsonOne.asSuccess()
+            coEvery {
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns authRequestsResponse.asSuccess()
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByFingerprintFlow(FINGER_PRINT)
+                .getAuthRequestByFingerprintFlow(FINGER_PRINT, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -866,8 +871,8 @@ class AuthRequestManagerTest {
                 }
 
             coVerify(exactly = 1) {
-                authRequestsService.getAuthRequests()
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequests(USER_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
@@ -895,15 +900,15 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequests()
+                authRequestsService.getAuthRequests(USER_ID)
             } returns responseJsonOne.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns authRequestsResponse.asSuccess()
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByFingerprintFlow(FINGER_PRINT)
+                .getAuthRequestByFingerprintFlow(FINGER_PRINT, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -911,8 +916,8 @@ class AuthRequestManagerTest {
                 }
 
             coVerify(exactly = 1) {
-                authRequestsService.getAuthRequests()
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequests(USER_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
@@ -940,14 +945,16 @@ class AuthRequestManagerTest {
             coEvery {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess()
-            coEvery { authRequestsService.getAuthRequests() } returns responseJsonOne.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequests(USER_ID)
+            } returns responseJsonOne.asSuccess()
+            coEvery {
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns authRequestsResponse.asSuccess()
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByFingerprintFlow(FINGER_PRINT)
+                .getAuthRequestByFingerprintFlow(FINGER_PRINT, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -955,8 +962,8 @@ class AuthRequestManagerTest {
                 }
 
             coVerify(exactly = 1) {
-                authRequestsService.getAuthRequests()
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequests(USER_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
@@ -975,14 +982,16 @@ class AuthRequestManagerTest {
             coEvery {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess() andThen "mismatchedFingerprint".asSuccess()
-            coEvery { authRequestsService.getAuthRequests() } returns responseJsonOne.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequests(USER_ID)
+            } returns responseJsonOne.asSuccess()
+            coEvery {
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns AUTH_REQUESTS_RESPONSE_JSON_AUTH_RESPONSE.asSuccess()
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByFingerprintFlow(FINGER_PRINT)
+                .getAuthRequestByFingerprintFlow(FINGER_PRINT, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -990,8 +999,8 @@ class AuthRequestManagerTest {
                 }
 
             coVerify(exactly = 1) {
-                authRequestsService.getAuthRequests()
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequests(USER_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
@@ -1003,17 +1012,19 @@ class AuthRequestManagerTest {
     fun `getAuthRequestByIdFlow should emit failure and cancel flow when getAuthRequests fails`() =
         runTest {
             val error = Throwable("Fail")
-            coEvery { authRequestsService.getAuthRequest(REQUEST_ID) } returns error.asFailure()
+            coEvery {
+                authRequestsService.getAuthRequest(REQUEST_ID, USER_ID)
+            } returns error.asFailure()
 
             repository
-                .getAuthRequestByIdFlow(REQUEST_ID)
+                .getAuthRequestByIdFlow(REQUEST_ID, USER_ID)
                 .test {
                     assertEquals(AuthRequestUpdatesResult.Error(error = error), awaitItem())
                     awaitComplete()
                 }
 
             coVerify(exactly = 1) {
-                authRequestsService.getAuthRequest(REQUEST_ID)
+                authRequestsService.getAuthRequest(REQUEST_ID, USER_ID)
             }
         }
 
@@ -1031,12 +1042,12 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns authRequestResponseOne andThen authRequestResponseTwo
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByIdFlow(REQUEST_ID)
+                .getAuthRequestByIdFlow(REQUEST_ID, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -1047,7 +1058,7 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(EMAIL, PUBLIC_KEY)
             }
             coVerify(exactly = 2) {
-                authRequestsService.getAuthRequest(REQUEST_ID)
+                authRequestsService.getAuthRequest(REQUEST_ID, USER_ID)
             }
         }
 
@@ -1066,12 +1077,12 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns authRequestResponseOne andThen authRequestResponseTwo
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByIdFlow(REQUEST_ID)
+                .getAuthRequestByIdFlow(REQUEST_ID, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -1080,7 +1091,7 @@ class AuthRequestManagerTest {
 
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
         }
 
@@ -1100,12 +1111,12 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns authRequestResponseOne andThen authRequestResponseTwo
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByIdFlow(REQUEST_ID)
+                .getAuthRequestByIdFlow(REQUEST_ID, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -1114,7 +1125,7 @@ class AuthRequestManagerTest {
 
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
         }
 
@@ -1138,12 +1149,12 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns authRequestResponseOne andThen authRequestResponseTwo
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByIdFlow(REQUEST_ID)
+                .getAuthRequestByIdFlow(REQUEST_ID, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -1152,7 +1163,7 @@ class AuthRequestManagerTest {
 
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
         }
 
@@ -1177,12 +1188,12 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns authRequestResponseOne andThen authRequestResponseTwo
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByIdFlow(REQUEST_ID)
+                .getAuthRequestByIdFlow(REQUEST_ID, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -1191,7 +1202,7 @@ class AuthRequestManagerTest {
 
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
         }
 
@@ -1205,12 +1216,12 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess() andThen "mismatchedFingerprint".asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns AUTH_REQUESTS_RESPONSE_JSON_AUTH_RESPONSE.asSuccess()
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByIdFlow(REQUEST_ID)
+                .getAuthRequestByIdFlow(REQUEST_ID, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -1219,7 +1230,7 @@ class AuthRequestManagerTest {
 
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
         }
 
@@ -1234,12 +1245,12 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
             } returns FINGER_PRINT.asSuccess() andThen error.asFailure()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns AUTH_REQUESTS_RESPONSE_JSON_AUTH_RESPONSE.asSuccess()
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByIdFlow(REQUEST_ID)
+                .getAuthRequestByIdFlow(REQUEST_ID, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -1248,7 +1259,7 @@ class AuthRequestManagerTest {
 
             coVerify(exactly = 2) {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
         }
 
@@ -1272,12 +1283,12 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = newPublicKey)
             } returns FINGER_PRINT.asSuccess()
             coEvery {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             } returns authRequestResponseOne andThen authRequestResponseTwo
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestByIdFlow(REQUEST_ID)
+                .getAuthRequestByIdFlow(REQUEST_ID, USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     assertEquals(expectedTwo, awaitItem())
@@ -1289,7 +1300,7 @@ class AuthRequestManagerTest {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = newPublicKey)
             }
             coVerify(exactly = 2) {
-                authRequestsService.getAuthRequest(requestId = REQUEST_ID)
+                authRequestsService.getAuthRequest(requestId = REQUEST_ID, userId = USER_ID)
             }
         }
 
@@ -1307,7 +1318,7 @@ class AuthRequestManagerTest {
             val expectedOne = AuthRequestsUpdatesResult.Error(error = error)
             val expectedTwo = AuthRequestsUpdatesResult.Update(authRequests = authRequests)
             coEvery {
-                authRequestsService.getAuthRequests()
+                authRequestsService.getAuthRequests(USER_ID)
             } returns error.asFailure() andThen authRequestsResponseJson.asSuccess()
             coEvery {
                 authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
@@ -1315,7 +1326,7 @@ class AuthRequestManagerTest {
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestsWithUpdates()
+                .getAuthRequestsWithUpdates(USER_ID)
                 .test {
                     assertEquals(expectedOne, awaitItem())
                     advanceTimeBy(threeMinutes.milliseconds)
@@ -1327,7 +1338,7 @@ class AuthRequestManagerTest {
                 }
 
             coVerify(exactly = 2) {
-                authRequestsService.getAuthRequests()
+                authRequestsService.getAuthRequests(USER_ID)
             }
         }
 
@@ -1390,12 +1401,12 @@ class AuthRequestManagerTest {
     @Test
     fun `getAuthRequests should return failure when service returns failure`() = runTest {
         val error = Throwable("Fail")
-        coEvery { authRequestsService.getAuthRequests() } returns error.asFailure()
+        coEvery { authRequestsService.getAuthRequests(USER_ID) } returns error.asFailure()
 
-        val result = repository.getAuthRequests()
+        val result = repository.getAuthRequests(USER_ID)
 
         coVerify(exactly = 1) {
-            authRequestsService.getAuthRequests()
+            authRequestsService.getAuthRequests(USER_ID)
         }
         assertEquals(AuthRequestsResult.Error(error = error), result)
     }
@@ -1439,13 +1450,13 @@ class AuthRequestManagerTest {
         coEvery {
             authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
         } returns fingerprint.asSuccess()
-        coEvery { authRequestsService.getAuthRequests() } returns responseJson.asSuccess()
+        coEvery { authRequestsService.getAuthRequests(USER_ID) } returns responseJson.asSuccess()
         fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
-        val result = repository.getAuthRequests()
+        val result = repository.getAuthRequests(USER_ID)
 
         coVerify(exactly = 1) {
-            authRequestsService.getAuthRequests()
+            authRequestsService.getAuthRequests(USER_ID)
             authSdkSource.getUserFingerprint(EMAIL, PUBLIC_KEY)
         }
         assertEquals(expected, result)
@@ -1470,14 +1481,93 @@ class AuthRequestManagerTest {
             ),
         )
         val expected = AuthRequestsResult.Success(emptyList())
-        coEvery { authRequestsService.getAuthRequests() } returns responseJson.asSuccess()
+        coEvery { authRequestsService.getAuthRequests(USER_ID) } returns responseJson.asSuccess()
 
-        val result = repository.getAuthRequests()
+        val result = repository.getAuthRequests(USER_ID)
 
         coVerify(exactly = 1) {
-            authRequestsService.getAuthRequests()
+            authRequestsService.getAuthRequests(USER_ID)
         }
         assertEquals(expected, result)
+    }
+
+    @Test
+    fun `requests should be read and answered by the given account whichever one is active`() =
+        runTest {
+            val otherUserId = "otherUserId"
+            val otherAccount = SINGLE_USER_STATE.accounts.getValue(USER_ID).let {
+                it.copy(
+                    profile = it.profile.copy(userId = otherUserId, email = "other@bitwarden.com"),
+                )
+            }
+            fakeAuthDiskSource.userState = SINGLE_USER_STATE.copy(
+                activeUserId = otherUserId,
+                accounts = SINGLE_USER_STATE.accounts + (otherUserId to otherAccount),
+            )
+            val response = AUTH_REQUESTS_RESPONSE_JSON_AUTH_RESPONSE
+            coEvery {
+                authRequestsService.getAuthRequests(USER_ID)
+            } returns AuthRequestsResponseJson(listOf(response)).asSuccess()
+            coEvery {
+                authRequestsService.getAuthRequest(REQUEST_ID, USER_ID)
+            } returns response.asSuccess()
+            coEvery {
+                authSdkSource.getUserFingerprint(email = EMAIL, publicKey = PUBLIC_KEY)
+            } returns FINGER_PRINT.asSuccess()
+            coEvery {
+                vaultSdkSource.getAuthRequestKey(publicKey = PUBLIC_KEY, userId = USER_ID)
+            } returns "encodedKey".asSuccess()
+            coEvery {
+                authRequestsService.updateAuthRequest(
+                    userId = USER_ID,
+                    requestId = REQUEST_ID,
+                    masterPasswordHash = null,
+                    key = "encodedKey",
+                    deviceId = UNIQUE_APP_ID,
+                    isApproved = true,
+                )
+            } returns response.asSuccess()
+
+            val update = AuthRequestUpdatesResult.Update(AUTH_REQUEST)
+            assertEquals(
+                AuthRequestsResult.Success(listOf(AUTH_REQUEST)),
+                repository.getAuthRequests(USER_ID),
+            )
+            repository.getAuthRequestByFingerprintFlow(FINGER_PRINT, USER_ID).test {
+                assertEquals(update, awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+            repository.getAuthRequestByIdFlow(REQUEST_ID, USER_ID).test {
+                assertEquals(update, awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+            assertTrue(
+                repository.updateAuthRequest(
+                    userId = USER_ID,
+                    requestId = REQUEST_ID,
+                    masterPasswordHash = null,
+                    publicKey = PUBLIC_KEY,
+                    isApproved = true,
+                ) is AuthRequestResult.Success,
+            )
+        }
+
+    @Test
+    fun `updateAuthRequest should do nothing for an account that was removed`() = runTest {
+        fakeAuthDiskSource.userState = SINGLE_USER_STATE
+
+        val result = repository.updateAuthRequest(
+            userId = "removedUserId",
+            requestId = REQUEST_ID,
+            masterPasswordHash = null,
+            publicKey = PUBLIC_KEY,
+            isApproved = true,
+        )
+
+        assertTrue((result as AuthRequestResult.Error).error is NoActiveUserException)
+        coVerify(exactly = 0) {
+            vaultSdkSource.getAuthRequestKey(publicKey = any(), userId = any())
+        }
     }
 
     @Test
@@ -1489,6 +1579,7 @@ class AuthRequestManagerTest {
         fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
         val result = repository.updateAuthRequest(
+            userId = USER_ID,
             requestId = "requestId",
             masterPasswordHash = "masterPasswordHash",
             publicKey = PUBLIC_KEY,
@@ -1523,6 +1614,7 @@ class AuthRequestManagerTest {
         fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
         val result = repository.updateAuthRequest(
+            userId = USER_ID,
             requestId = requestId,
             masterPasswordHash = passwordHash,
             publicKey = PUBLIC_KEY,
@@ -1583,6 +1675,7 @@ class AuthRequestManagerTest {
         fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
         val result = repository.updateAuthRequest(
+            userId = USER_ID,
             requestId = requestId,
             masterPasswordHash = passwordHash,
             publicKey = PUBLIC_KEY,
@@ -1604,10 +1697,12 @@ class AuthRequestManagerTest {
     }
 
     @Test
-    fun `getAuthRequestsWithUpdates should re-read on a push and ignore a non-active user push`() =
+    fun `getAuthRequestsWithUpdates should re-read on a push and ignore the push of another user`() =
         runTest {
             val expected = AuthRequestsUpdatesResult.Update(authRequests = listOf(AUTH_REQUEST))
-            coEvery { authRequestsService.getAuthRequests() } returns AuthRequestsResponseJson(
+            coEvery {
+                authRequestsService.getAuthRequests(USER_ID)
+            } returns AuthRequestsResponseJson(
                 authRequests = listOf(AUTH_REQUESTS_RESPONSE_JSON_AUTH_RESPONSE),
             )
                 .asSuccess()
@@ -1617,7 +1712,7 @@ class AuthRequestManagerTest {
             fakeAuthDiskSource.userState = SINGLE_USER_STATE
 
             repository
-                .getAuthRequestsWithUpdates()
+                .getAuthRequestsWithUpdates(USER_ID)
                 .test {
                     assertEquals(expected, awaitItem())
 
@@ -1632,7 +1727,7 @@ class AuthRequestManagerTest {
                     cancelAndIgnoreRemainingEvents()
                 }
 
-            coVerify(exactly = 2) { authRequestsService.getAuthRequests() }
+            coVerify(exactly = 2) { authRequestsService.getAuthRequests(USER_ID) }
         }
 }
 

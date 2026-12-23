@@ -44,8 +44,10 @@ class PendingRequestsViewModelTest : BaseViewModelTest() {
     private val mutableAuthRequestsWithUpdatesFlow =
         bufferedMutableSharedFlow<AuthRequestsUpdatesResult>()
     private val authRepository = mockk<AuthRepository> {
+        // Another account may become active while the screen is open.
+        every { activeUserId } returnsMany listOf(USER_ID, "otherUserId")
         // This is called during init, anything that cares about this will handle it
-        coEvery { getAuthRequestsWithUpdates() } returns mutableAuthRequestsWithUpdatesFlow
+        coEvery { getAuthRequestsWithUpdates(USER_ID) } returns mutableAuthRequestsWithUpdatesFlow
     }
     private val mutablePullToRefreshStateFlow = MutableStateFlow(false)
     private val settingsRepository = mockk<SettingsRepository> {
@@ -78,7 +80,7 @@ class PendingRequestsViewModelTest : BaseViewModelTest() {
             AuthRequestsUpdatesResult.Update(authRequests = emptyList()),
         )
         coVerify {
-            authRepository.getAuthRequestsWithUpdates()
+            authRepository.getAuthRequestsWithUpdates(USER_ID)
         }
     }
 
@@ -179,7 +181,7 @@ class PendingRequestsViewModelTest : BaseViewModelTest() {
     @Test
     fun `getPendingResults success with empty list should update state`() {
         coEvery {
-            authRepository.getAuthRequests()
+            authRepository.getAuthRequests(USER_ID)
         } returns AuthRequestsResult.Success(
             authRequests = emptyList(),
         )
@@ -248,7 +250,7 @@ class PendingRequestsViewModelTest : BaseViewModelTest() {
         viewModel.trySendAction(PendingRequestsAction.RefreshPull)
         coVerify(exactly = 2) {
             // This should be called twice since we also call it on init
-            authRepository.getAuthRequestsWithUpdates()
+            authRepository.getAuthRequestsWithUpdates(USER_ID)
         }
     }
 
@@ -273,7 +275,10 @@ class PendingRequestsViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(
                 PendingRequestsAction.PendingRequestRowClick(fingerprint),
             )
-            assertEquals(PendingRequestsEvent.NavigateToLoginApproval(fingerprint), awaitItem())
+            assertEquals(
+                PendingRequestsEvent.NavigateToLoginApproval(fingerprint, USER_ID),
+                awaitItem(),
+            )
         }
     }
 
@@ -308,6 +313,7 @@ class PendingRequestsViewModelTest : BaseViewModelTest() {
         )
         coEvery {
             authRepository.updateAuthRequest(
+                userId = USER_ID,
                 requestId = "2",
                 masterPasswordHash = "verySecureHash",
                 publicKey = "publicKey-2",
@@ -320,6 +326,7 @@ class PendingRequestsViewModelTest : BaseViewModelTest() {
         )
         coEvery {
             authRepository.updateAuthRequest(
+                userId = USER_ID,
                 requestId = "3",
                 masterPasswordHash = "verySecureHash",
                 publicKey = "publicKey-3",
@@ -338,12 +345,14 @@ class PendingRequestsViewModelTest : BaseViewModelTest() {
 
         coVerify {
             authRepository.updateAuthRequest(
+                userId = USER_ID,
                 requestId = "2",
                 masterPasswordHash = "verySecureHash",
                 publicKey = "publicKey-2",
                 isApproved = false,
             )
             authRepository.updateAuthRequest(
+                userId = USER_ID,
                 requestId = "3",
                 masterPasswordHash = "verySecureHash",
                 publicKey = "publicKey-3",
@@ -445,7 +454,7 @@ class PendingRequestsViewModelTest : BaseViewModelTest() {
         assertEquals(expected, viewModel.stateFlow.value)
 
         coVerify(exactly = 2) {
-            authRepository.getAuthRequestsWithUpdates()
+            authRepository.getAuthRequestsWithUpdates(USER_ID)
         }
     }
 
@@ -461,7 +470,9 @@ class PendingRequestsViewModelTest : BaseViewModelTest() {
     )
 }
 
+private const val USER_ID = "userId"
 private val DEFAULT_STATE: PendingRequestsState = PendingRequestsState(
+    userId = USER_ID,
     authRequests = emptyList(),
     viewState = PendingRequestsState.ViewState.Empty,
     isPullToRefreshSettingEnabled = false,

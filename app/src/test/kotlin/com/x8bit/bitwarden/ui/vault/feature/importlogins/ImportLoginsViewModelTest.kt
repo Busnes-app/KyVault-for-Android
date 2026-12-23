@@ -44,7 +44,8 @@ class ImportLoginsViewModelTest : BaseViewModelTest() {
     }
 
     private val environmentRepository: EnvironmentRepository = mockk {
-        every { environment } returns Environment.Prod.Us
+        every { environment } returns Environment.Prod.Eu
+        every { activeAccountEnvironment } returns Environment.Prod.Us
     }
 
     @BeforeEach
