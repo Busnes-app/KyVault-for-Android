@@ -85,6 +85,7 @@ import com.x8bit.bitwarden.data.vault.repository.model.TotpCodeResult
 import com.x8bit.bitwarden.data.vault.repository.model.UnarchiveCipherResult
 import com.x8bit.bitwarden.data.vault.repository.model.UpdateCipherResult
 import com.x8bit.bitwarden.data.vault.repository.model.VaultData
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ui.credentials.manager.model.CreateCredentialResult
 import com.x8bit.bitwarden.ui.platform.feature.vaultunlocked.VaultUnlockedGraph
 import com.x8bit.bitwarden.ui.platform.manager.resource.ResourceManager
@@ -5404,6 +5405,32 @@ class VaultAddEditViewModelTest : BaseViewModelTest() {
                 VaultAddEditState.DialogState.CredentialError(
                     message = BitwardenString.passkey_operation_failed_because_user_could_not_be_verified
                         .asText(),
+                ),
+                viewModel.stateFlow.value.dialog,
+            )
+            coVerify {
+                authRepository.validatePassword(password = password)
+            }
+        }
+
+        @Test
+        fun `MasterPasswordFido2VerificationSubmit explains key settings that are not supported`() {
+            val password = "password"
+            coEvery {
+                authRepository.validatePassword(password = password)
+            } returns ValidatePasswordResult.Error(error = UnsupportedKeySettingsException(
+                UnsupportedKeySettingsException.ARGON2_MESSAGE,
+            ))
+
+            viewModel.trySendAction(
+                VaultAddEditAction.Common.MasterPasswordFido2VerificationSubmit(
+                    password = password,
+                ),
+            )
+
+            assertEquals(
+                VaultAddEditState.DialogState.CredentialError(
+                    message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
                 ),
                 viewModel.stateFlow.value.dialog,
             )

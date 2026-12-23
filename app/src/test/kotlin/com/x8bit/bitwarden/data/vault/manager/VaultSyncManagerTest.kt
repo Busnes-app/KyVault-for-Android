@@ -1097,6 +1097,56 @@ class VaultSyncManagerTest {
     }
 
     @Test
+    fun `sync drops the kept items of an organization that the answer no longer names`() = runTest {
+        val userId = "mockId-1"
+        fakeAuthDiskSource.userState = MOCK_USER_STATE
+        fakeAuthDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+        val local = createMockSyncResponse(number = 1)
+        val own = createMockCipher(number = 3, organizationId = null)
+        val listed = createMockCipher(number = 1, organizationId = "mockId-1")
+        val listedCollection = createMockCollection(number = 1, organizationId = "mockId-1")
+        coEvery { vaultDiskSource.getCiphers(userId) } returns
+            listOf(own, listed, createMockCipher(number = 2, organizationId = "left"))
+        every { vaultDiskSource.getCollectionsFlow(userId) } returns
+            flowOf(
+                listOf(
+                    listedCollection,
+                    createMockCollection(number = 2, organizationId = "left"),
+                ),
+            )
+        coEvery { vaultDiskSource.replaceVaultData(userId, any()) } just runs
+        coEvery { vaultSdkSource.initializeOrganizationCrypto(any(), any()) } returns
+            InitializeCryptoResult.Success.asSuccess()
+
+        for ((organizations, ciphers) in listOf(
+            local.profile.organizations to listOf(own, listed),
+            emptyList<SyncResponseJson.Profile.Organization>() to listOf(own),
+        )) {
+            coEvery { syncService.sync() } returns local
+                .copy(
+                    ciphers = null,
+                    collections = null,
+                    profile = createMockProfile(number = 1, organizations = organizations),
+                )
+                .asSuccess()
+
+            val result = vaultSyncManager.syncForResult(forced = true)
+
+            assertTrue(result is SyncVaultDataResult.Success, "$result")
+            coVerify(exactly = 1) {
+                vaultDiskSource.replaceVaultData(
+                    userId = userId,
+                    vault = match {
+                        it.ciphers == ciphers &&
+                            it.collections == listOf(listedCollection)
+                                .filter { organizations?.isNotEmpty() == true }
+                    },
+                )
+            }
+        }
+    }
+
+    @Test
     fun `sync with syncService Failure should update DataStateFlow with an Error`() = runTest {
         fakeAuthDiskSource.userState = MOCK_USER_STATE
         val mockException = IllegalStateException("sad")

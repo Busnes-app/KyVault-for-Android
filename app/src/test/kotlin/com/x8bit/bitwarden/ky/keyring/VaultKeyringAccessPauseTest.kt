@@ -41,7 +41,7 @@ class VaultKeyringAccessPauseTest {
         assertNull(store.accessPause(USER_B))
         assertNull(store.accessTimeLeftMs(USER_B))
 
-        store.confirmAccess(USER_A, at = store.currentTime())
+        store.acceptNow(USER_A)
         assertNull(store.accessPause(USER_A))
         assertNull(restart().accessPause(USER_A))
     }
@@ -51,7 +51,7 @@ class VaultKeyringAccessPauseTest {
         val store = createSignedInStore()
         val askedAt = store.currentTime()
         pass(LIMIT_MS - 1L)
-        store.confirmAccess(USER_A, at = askedAt)
+        store.acceptNow(USER_A, at = askedAt)
 
         pass(1L)
         assertEquals(AccessPause.OUTAGE, store.accessPause(USER_A))
@@ -70,6 +70,50 @@ class VaultKeyringAccessPauseTest {
         assertNull(restart().accessPause(USER_A))
         time = time.copy(wallMs = 5_000_000_000L - 1L)
         assertEquals(AccessPause.OUTAGE, restart().accessPause(USER_A))
+    }
+
+    @Test
+    fun `without the number of the phone's start only this process's own clock counts`() {
+        time = time.copy(boot = -1)
+        val store = createSignedInStore()
+        time = time.copy(wallMs = 0L)
+        assertNull(store.accessPause(USER_A))
+        pass(LIMIT_MS - 1L)
+        assertNull(store.accessPause(USER_A))
+        // The wall clock is back at the success, but 24 hours are over.
+        time = time.copy(wallMs = 5_000_000_000L, elapsedMs = time.elapsedMs + 1L)
+        assertEquals(AccessPause.OUTAGE, store.accessPause(USER_A))
+
+        store.acceptNow(USER_A)
+        assertNull(store.accessPause(USER_A))
+        val restarted = restart()
+        assertEquals(AccessPause.OUTAGE, restarted.accessPause(USER_A))
+        restarted.acceptNow(USER_A)
+        assertNull(restarted.accessPause(USER_A))
+
+        // One of the two numbers alone proves nothing either.
+        time = time.copy(boot = 7)
+        assertEquals(AccessPause.OUTAGE, restart().accessPause(USER_A))
+        store.acceptNow(USER_A)
+        time = time.copy(boot = -1)
+        assertEquals(AccessPause.OUTAGE, restart().accessPause(USER_A))
+    }
+
+    @Test
+    fun `a prepared success counts only once it is confirmed and leaves nothing otherwise`() {
+        val store = createSignedInStore()
+        assertTrue(store.recordRefusal(USER_A))
+        store.prepareAccess(USER_A).use {
+            assertEquals(1, accessDir().listFiles().orEmpty().size)
+            assertEquals(0L, store.accessTimeLeftMs(USER_A))
+            assertEquals(0L, restart().accessTimeLeftMs(USER_A))
+        }
+        assertTrue(accessDir().listFiles().orEmpty().isEmpty())
+
+        // The app ended before it could throw the file away.
+        store.prepareAccess(USER_A)
+        assertEquals(0L, restart().accessTimeLeftMs(USER_A))
+        assertTrue(accessDir().listFiles().orEmpty().isEmpty())
     }
 
     @Test
@@ -96,15 +140,15 @@ class VaultKeyringAccessPauseTest {
     fun `refusal outlasts a later success until a new sign-in`() {
         val store = createSignedInStore()
         store.registerOrVerifyAccount(metadata(USER_B))
-        store.commitSignIn(USER_B)
+        store.completeSignIn(USER_B)
         assertTrue(store.recordRefusal(USER_A))
-        store.confirmAccess(USER_A, at = store.currentTime())
+        store.acceptNow(USER_A)
         assertEquals(AccessPause.REFUSED, restart().accessPause(USER_A))
         assertNull(store.accessPause(USER_B))
 
-        store.commitSignIn(USER_B)
+        store.completeSignIn(USER_B)
         assertEquals(AccessPause.REFUSED, store.accessPause(USER_A))
-        store.commitSignIn(USER_A)
+        store.completeSignIn(USER_A)
         assertNull(restart().accessPause(USER_A))
     }
 
@@ -160,7 +204,7 @@ class VaultKeyringAccessPauseTest {
         assertTrue(store.isSignOutPending(USER_A))
         store.registerOrVerifyAccount(metadata(USER_A))
         assertFalse(store.isSignOutPending(USER_A))
-        store.commitSignIn(USER_A)
+        store.completeSignIn(USER_A)
         prefs.edit().putString(key, oldRecord).commit()
 
         for (current in listOf(store, restart())) {
@@ -232,7 +276,7 @@ class VaultKeyringAccessPauseTest {
 
     private fun createSignedInStore(): VaultKeyringAccountStore = createStore().apply {
         registerOrVerifyAccount(metadata(USER_A))
-        commitSignIn(USER_A)
+        completeSignIn(USER_A)
     }
 
     /** The store after the app was started again: only what is on the disk is left. */

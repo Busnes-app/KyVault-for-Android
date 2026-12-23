@@ -17,6 +17,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.ResetPasswordResult
 import com.x8bit.bitwarden.data.auth.repository.model.ValidatePasswordResult
 import com.x8bit.bitwarden.data.vault.manager.model.SyncVaultDataResult
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ui.auth.feature.completeregistration.PasswordStrengthState
 import com.x8bit.bitwarden.ui.auth.feature.resetpassword.ResetPasswordAction
 import com.x8bit.bitwarden.ui.auth.feature.resetpassword.ResetPasswordEvent
@@ -431,6 +432,48 @@ class ResetPasswordViewModelTest : BaseViewModelTest() {
     }
 
     @Test
+    fun `SubmitClicked explains key settings that are not supported`() {
+        val currentPassword = "CurrentTest123"
+        val password = VALID_PASSWORD
+        val error = UnsupportedKeySettingsException(
+            UnsupportedKeySettingsException.ARGON2_MESSAGE,
+        )
+        every {
+            authRepository.validatePasswordAgainstPolicies(password = password)
+        } returns true
+        coEvery {
+            authRepository.validatePassword(currentPassword)
+        } returns ValidatePasswordResult.Error(error = error)
+        every {
+            authRepository.getPasswordStrength(password = any())
+        } returns PasswordStrengthResult.Success(passwordStrength = PasswordStrength.LEVEL_0)
+
+        val viewModel = createViewModel()
+        viewModel.trySendAction(ResetPasswordAction.CurrentPasswordInputChanged(currentPassword))
+        viewModel.trySendAction(ResetPasswordAction.PasswordInputChanged(password))
+        viewModel.trySendAction(ResetPasswordAction.RetypePasswordInputChanged(password))
+
+        viewModel.trySendAction(ResetPasswordAction.SaveClick)
+
+        assertEquals(
+            DEFAULT_STATE.copy(
+                viewState = DEFAULT_CONTENT.copy(
+                    currentPasswordInput = currentPassword,
+                    passwordInput = password,
+                    retypePasswordInput = password,
+                    passwordStrengthState = PasswordStrengthState.WEAK_1,
+                ),
+                dialogState = ResetPasswordState.DialogState.Error(
+                    title = BitwardenString.an_error_has_occurred.asText(),
+                    message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
+                    error = error,
+                ),
+            ),
+            viewModel.stateFlow.value,
+        )
+    }
+
+    @Test
     fun `SubmitClicked with invalid current password shows alert`() {
         val currentPassword = "CurrentTest123"
         val password = VALID_PASSWORD
@@ -465,6 +508,29 @@ class ResetPasswordViewModelTest : BaseViewModelTest() {
                 ),
             ),
             viewModel.stateFlow.value,
+        )
+    }
+
+    @Test
+    fun `ReceiveResetPasswordResult explains key settings that are not supported`() {
+        val error = UnsupportedKeySettingsException(
+            UnsupportedKeySettingsException.ARGON2_MESSAGE,
+        )
+        val viewModel = createViewModel()
+
+        viewModel.trySendAction(
+            ResetPasswordAction.Internal.ReceiveResetPasswordResult(
+                result = ResetPasswordResult.Error(error = error),
+            ),
+        )
+
+        assertEquals(
+            ResetPasswordState.DialogState.Error(
+                title = BitwardenString.an_error_has_occurred.asText(),
+                message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
+                error = error,
+            ),
+            viewModel.stateFlow.value.dialogState,
         )
     }
 

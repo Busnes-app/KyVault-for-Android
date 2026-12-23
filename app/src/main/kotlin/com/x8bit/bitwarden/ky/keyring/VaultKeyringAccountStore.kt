@@ -378,18 +378,25 @@ class VaultKeyringAccountStore(
         isWritten || isClosed
     }
 
-    /** The current time, to be read before sending the request [confirmAccess] is about. */
+    /** The current time, to be read before sending the request [prepareAccess] is about. */
     fun currentTime(): VaultAccessClock.PhoneTime? = accessClock?.currentTime()
 
-    /** Records that the server accepted [vaultUserUuid]. A recorded refusal stays. */
-    fun confirmAccess(vaultUserUuid: String, at: VaultAccessClock.PhoneTime?) {
+    /**
+     * Writes that the server accepted [vaultUserUuid] in a request sent at [at], without letting
+     * it count yet. This waits for the disk: call it before taking the lifecycle gate, check the
+     * session again and call [confirmAccess] inside the gate, and close the result after it.
+     */
+    fun prepareAccess(
+        vaultUserUuid: String,
+        at: VaultAccessClock.PhoneTime? = currentTime(),
+    ): VaultAccessClock.Prepared? = at?.let {
+        accessClock?.prepare(userId = VaultKeyringUuid.canonicalize(vaultUserUuid), at = it)
+    }
+
+    /** Lets the [prepared] success count. A recorded refusal stays. */
+    fun confirmAccess(prepared: VaultAccessClock.Prepared?) {
         synchronized(stateLock) {
-            if (at != null) {
-                accessClock?.confirm(
-                    userId = VaultKeyringUuid.canonicalize(vaultUserUuid),
-                    at = at,
-                )
-            }
+            prepared?.let { accessClock?.confirm(it) }
         }
     }
 
@@ -461,7 +468,7 @@ class VaultKeyringAccountStore(
     /**
      * The last step of a new sign-in: names it, and ends any access pause and any unfinished
      * sign-out of [vaultUserUuid]. Throws, with the earlier state in place, if it can't be
-     * written, so the caller rolls the sign-in back.
+     * written, so the caller rolls the sign-in back. Access starts with [confirmAccess] after it.
      */
     fun commitSignIn(vaultUserUuid: String) {
         synchronized(stateLock) {
@@ -488,7 +495,6 @@ class VaultKeyringAccountStore(
                     "Failed to persist the sign-in.",
                 )
             }
-            accessClock?.confirm(userId = VaultKeyringUuid.canonicalize(vaultUserUuid))
         }
     }
 

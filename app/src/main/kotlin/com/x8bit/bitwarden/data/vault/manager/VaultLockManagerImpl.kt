@@ -52,6 +52,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.statusFor
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.data.vault.repository.util.toVaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.update
+import com.x8bit.bitwarden.ky.crypto.unsupportedOrNull
 import com.x8bit.bitwarden.ky.keyring.KeyringVerifiedUserKey
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
@@ -272,6 +273,11 @@ internal class VaultLockManagerImpl(
         isStillCurrent: () -> Boolean = { true },
     ): VaultUnlockResult =
         flow {
+            // Not a wrong password, so it doesn't count as an attempt and never signs out.
+            initUserCryptoMethod.unsupportedOrNull(accountKdf = kdf)?.let {
+                emit(VaultUnlockResult.GenericError(error = it))
+                return@flow
+            }
             val unlockSnapshot = setVaultToUnlockingAndSnapshotEpoch(userId = userId)
             val wasLoggedInAtStart = !isUserLoggedOut(userId = userId)
             emit(

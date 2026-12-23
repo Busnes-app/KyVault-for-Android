@@ -18,6 +18,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.ValidatePasswordResult
 import com.x8bit.bitwarden.data.platform.manager.clipboard.BitwardenClipboardManager
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
+import com.x8bit.bitwarden.data.platform.util.userFriendlyMessage
 import com.x8bit.bitwarden.data.vault.manager.model.VerificationCodeItem
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ui.vault.feature.vault.model.VaultFilterType
@@ -207,7 +208,8 @@ class VerificationCodeViewModel @Inject constructor(
                     it.copy(
                         dialogState = VerificationCodeState.DialogState.Error(
                             title = null,
-                            message = BitwardenString.generic_error_message.asText(),
+                            message = result.error.userFriendlyMessage?.asText()
+                                ?: BitwardenString.generic_error_message.asText(),
                             throwable = result.error,
                         ),
                     )

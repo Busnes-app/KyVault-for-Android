@@ -52,6 +52,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.CancellationException
 
 /**
  * Unit and integration tests for keyring account isolation, immutable kind persistence,
@@ -263,6 +264,58 @@ class VaultKeyringAccountIsolationTest {
                 assertFalse(accountStore.isKeyringAccount(testVaultUserUuid))
             } finally {
                 harness.stop()
+            }
+        }
+
+    @Test
+    fun `sign-in writes the time of its success before the gate and throws it away if it fails`() =
+        runBlocking {
+            val accessDir = File(tempDir, "access")
+            fun files() = accessDir.listFiles().orEmpty().map { it.name }
+            for (isRolledBack in listOf(true, false)) {
+                val accountStore = VaultKeyringAccountStore(
+                    prefs = ControllableSharedPreferences(),
+                    packageName = "org.kysecurity.vault",
+                    accessClock = VaultAccessClock(
+                        dir = accessDir,
+                        now = { VaultAccessClock.PhoneTime(1L, 1L, boot = 1) },
+                    ),
+                )
+                val harness = KeyringTestServer(testOrgId, testKyUserId, testKeyringVersion)
+                harness.start()
+                try {
+                    val flowManager = harness.createFlowManager(
+                        accountStore,
+                        VaultUserKeyStore(tempDir, { true }, FakeKeyStoreBackend()),
+                    )
+                    val epoch = harness.runStartAndCallback(flowManager)
+                    var filesInGate = emptyList<String>()
+                    val outcome = runCatching {
+                        flowManager.completeKeyringUnlock(
+                            accessToken = mockJwtForSubject(testVaultUserUuid),
+                            vaultUserUuid = testVaultUserUuid,
+                            expectedFlowEpoch = epoch,
+                            generateFirstOpenKeys = { error("not first open") },
+                            onAccountKindCommitted = { _, _, _ ->
+                                filesInGate = files()
+                                if (isRolledBack) throw CancellationException("ended")
+                                null
+                            },
+                        )
+                    }
+
+                    assertTrue(filesInGate.single().endsWith(".tmp"), "$filesInGate")
+                    if (isRolledBack) {
+                        assertTrue(outcome.isFailure)
+                        assertTrue(files().isEmpty())
+                    } else {
+                        assertTrue(outcome.getOrThrow() is UnlockWithKeyringOutcome.Unlocked)
+                        assertFalse(files().single().endsWith(".tmp"))
+                        assertNull(accountStore.accessPause(testVaultUserUuid))
+                    }
+                } finally {
+                    harness.stop()
+                }
             }
         }
 

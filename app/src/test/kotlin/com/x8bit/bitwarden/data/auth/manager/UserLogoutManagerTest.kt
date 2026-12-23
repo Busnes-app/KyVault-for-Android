@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import java.time.Instant
+import com.x8bit.bitwarden.ky.keyring.completeSignIn
 
 @ExtendWith(MainDispatcherExtension::class)
 class UserLogoutManagerTest {
@@ -583,10 +584,10 @@ class UserLogoutManagerTest {
         val store = createKeyringStore(prefs = prefs)
         every { authDiskSource.userState } returns MULTI_USER_STATE
         every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
-        store.commitSignIn(USER_ID_1)
+        store.completeSignIn(USER_ID_1)
         assertTrue(store.recordSignOut(USER_ID_1))
         val (key, record) = prefs.all.entries.single { it.key.startsWith("vault_sign_out") }
-        store.commitSignIn(USER_ID_1)
+        store.completeSignIn(USER_ID_1)
         prefs.edit().putString(key, record as String).commit()
 
         createKeyringManager(store = createKeyringStore(prefs = prefs.restarted()))
