@@ -67,6 +67,7 @@ import com.x8bit.bitwarden.data.vault.repository.model.RemovePasswordSendResult
 import com.x8bit.bitwarden.data.vault.repository.model.UnarchiveCipherResult
 import com.x8bit.bitwarden.data.vault.repository.model.UpdateCipherResult
 import com.x8bit.bitwarden.data.vault.repository.model.VaultData
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ui.platform.feature.search.model.SearchType
 import com.x8bit.bitwarden.ui.platform.feature.search.util.createMockDisplayItemForCipher
 import com.x8bit.bitwarden.ui.platform.feature.search.util.filterAndOrganize
@@ -784,6 +785,46 @@ class SearchViewModelTest : BaseViewModelTest() {
                     dialogState = SearchState.DialogState.Error(
                         title = null,
                         message = BitwardenString.generic_error_message.asText(),
+                        throwable = error,
+                    ),
+                ),
+                viewModel.stateFlow.value,
+            )
+        }
+
+    @Test
+    fun `MasterPasswordRepromptSubmit explains key settings that are not supported`() =
+        runTest {
+            setupMockUri()
+            setupForAutofill()
+            val cipherId = CIPHER_ID
+            val password = "password"
+            val error = UnsupportedKeySettingsException(
+                UnsupportedKeySettingsException.ARGON2_MESSAGE,
+            )
+            coEvery {
+                authRepository.validatePassword(password = password)
+            } returns ValidatePasswordResult.Error(error = error)
+            val viewModel = createViewModel()
+            assertEquals(
+                INITIAL_STATE_FOR_AUTOFILL,
+                viewModel.stateFlow.value,
+            )
+
+            viewModel.trySendAction(
+                SearchAction.MasterPasswordRepromptSubmit(
+                    password = password,
+                    masterPasswordRepromptData = MasterPasswordRepromptData.Autofill(
+                        cipherId = cipherId,
+                    ),
+                ),
+            )
+
+            assertEquals(
+                INITIAL_STATE_FOR_AUTOFILL.copy(
+                    dialogState = SearchState.DialogState.Error(
+                        title = null,
+                        message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
                         throwable = error,
                     ),
                 ),

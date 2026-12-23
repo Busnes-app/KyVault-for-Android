@@ -12,6 +12,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.DeleteAccountResult
 import com.x8bit.bitwarden.data.auth.repository.model.UserState
 import com.x8bit.bitwarden.data.auth.repository.model.ValidatePasswordResult
 import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -145,6 +146,37 @@ class DeleteAccountViewModelTest : BaseViewModelTest() {
             DEFAULT_STATE.copy(
                 dialog = DeleteAccountState.DeleteAccountDialog.Error(
                     message = BitwardenString.generic_error_message.asText(),
+                    error = error,
+                ),
+            ),
+            viewModel.stateFlow.value,
+        )
+
+        coVerify {
+            authRepo.deleteAccountWithMasterPassword(masterPassword)
+        }
+    }
+
+    @Test
+    fun `DeleteAccountClick explains key settings that are not supported`() = runTest {
+        val viewModel = createViewModel()
+        val masterPassword = "ckasb kcs ja"
+        val error = UnsupportedKeySettingsException(
+            UnsupportedKeySettingsException.ARGON2_MESSAGE,
+        )
+        coEvery {
+            authRepo.validatePassword(any())
+        } returns ValidatePasswordResult.Success(isValid = true)
+        coEvery {
+            authRepo.deleteAccountWithMasterPassword(masterPassword)
+        } returns DeleteAccountResult.Error(message = null, error = error)
+
+        viewModel.trySendAction(DeleteAccountAction.DeleteAccountConfirmDialogClick(masterPassword))
+
+        assertEquals(
+            DEFAULT_STATE.copy(
+                dialog = DeleteAccountState.DeleteAccountDialog.Error(
+                    message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
                     error = error,
                 ),
             ),

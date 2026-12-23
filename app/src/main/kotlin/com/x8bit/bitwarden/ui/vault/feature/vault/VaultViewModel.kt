@@ -1787,7 +1787,8 @@ class VaultViewModel @Inject constructor(
                     it.copy(
                         dialog = VaultState.DialogState.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString.generic_error_message.asText(),
+                            message = result.error.userFriendlyMessage?.asText()
+                                ?: BitwardenString.generic_error_message.asText(),
                             error = result.error,
                         ),
                     )
@@ -1821,7 +1822,8 @@ class VaultViewModel @Inject constructor(
                     it.copy(
                         dialog = VaultState.DialogState.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString.generic_error_message.asText(),
+                            message = result.error.userFriendlyMessage?.asText()
+                                ?: BitwardenString.generic_error_message.asText(),
                             error = result.error,
                         ),
                     )
