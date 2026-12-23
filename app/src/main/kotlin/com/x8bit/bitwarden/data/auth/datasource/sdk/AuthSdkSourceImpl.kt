@@ -27,6 +27,7 @@ import com.x8bit.bitwarden.data.auth.datasource.sdk.util.toPasswordStrengthOrNul
 import com.x8bit.bitwarden.data.auth.datasource.sdk.util.toUByte
 import com.x8bit.bitwarden.data.platform.datasource.sdk.BaseSdkSource
 import com.x8bit.bitwarden.data.platform.manager.SdkClientManager
+import com.x8bit.bitwarden.ky.crypto.requireSupported
 import kotlinx.coroutines.withContext
 
 /**
@@ -183,6 +184,7 @@ class AuthSdkSourceImpl(
         kdf: Kdf,
         purpose: HashPurpose,
     ): Result<String> = runCatchingWithLogs {
+        kdf.requireSupported()
         useClient {
             // Under the hood, the "email" parameter is the salt.
             auth().hashPassword(
@@ -204,6 +206,7 @@ class AuthSdkSourceImpl(
         password: String,
         kdf: Kdf,
     ): Result<RegisterKeyResponse> = runCatchingWithLogs {
+        kdf.requireSupported()
         useClient {
             auth().makeRegisterKeys(
                 email = email,

@@ -410,7 +410,7 @@ class AuthSdkSourceTest {
         } coAnswers { slot.captured(client) }
         val salt = "salt"
         val password = "password"
-        val kdf = mockk<Kdf>()
+        val kdf = Kdf.Pbkdf2(iterations = 600_000u)
         val purpose = mockk<HashPurpose>()
         val expectedResult = "hashedPassword"
         coEvery {
@@ -469,7 +469,7 @@ class AuthSdkSourceTest {
             } coAnswers { slot.captured(client) }
             val email = "email"
             val password = "password"
-            val kdf = mockk<Kdf>()
+            val kdf = Kdf.Pbkdf2(iterations = 600_000u)
             val expectedResult = mockk<RegisterKeyResponse>()
             coEvery {
                 clientAuth.makeRegisterKeys(

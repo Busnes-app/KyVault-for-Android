@@ -77,6 +77,7 @@ import com.x8bit.bitwarden.data.platform.manager.util.toTotpDataOrNull
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.platform.util.getSignatureFingerprintAsHexString
+import com.x8bit.bitwarden.data.platform.util.userFriendlyMessage
 import com.x8bit.bitwarden.data.vault.manager.model.GetCipherResult
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.ArchiveCipherResult
@@ -2050,7 +2051,8 @@ class VaultItemListingViewModel @AssistedInject constructor(
                     it.copy(
                         dialogState = VaultItemListingState.DialogState.Error(
                             title = null,
-                            message = BitwardenString.generic_error_message.asText(),
+                            message = result.error.userFriendlyMessage?.asText()
+                                ?: BitwardenString.generic_error_message.asText(),
                             throwable = result.error,
                         ),
                     )
@@ -2107,7 +2109,9 @@ class VaultItemListingViewModel @AssistedInject constructor(
 
         when (action.result) {
             is ValidatePasswordResult.Error -> {
-                showUserVerificationErrorDialog()
+                showUserVerificationErrorDialog(
+                    message = action.result.error.userFriendlyMessage?.asText(),
+                )
             }
 
             is ValidatePasswordResult.Success -> {
@@ -2951,11 +2955,12 @@ class VaultItemListingViewModel @AssistedInject constructor(
         }
     }
 
-    private fun showUserVerificationErrorDialog() {
+    private fun showUserVerificationErrorDialog(message: Text? = null) {
         showCredentialManagerErrorDialog(
-            message = BitwardenString
-                .credential_operation_failed_because_user_could_not_be_verified
-                .asText(),
+            message = message
+                ?: BitwardenString
+                    .credential_operation_failed_because_user_could_not_be_verified
+                    .asText(),
         )
     }
 

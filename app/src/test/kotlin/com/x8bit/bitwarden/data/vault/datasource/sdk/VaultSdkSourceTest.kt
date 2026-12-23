@@ -213,7 +213,7 @@ class VaultSdkSourceTest {
             val salt = "salt"
             val password = "password"
             val expectedResult = "expectedResult"
-            val kdf = mockk<Kdf>()
+            val kdf = Kdf.Pbkdf2(iterations = 600_000u)
             coEvery {
                 clientCrypto.deriveKeyConnector(
                     request = DeriveKeyConnectorRequest(
@@ -256,7 +256,7 @@ class VaultSdkSourceTest {
             val userKeyEncrypted = "userKeyEncrypted"
             val salt = "salt"
             val password = "password"
-            val kdf = mockk<Kdf>()
+            val kdf = Kdf.Pbkdf2(iterations = 600_000u)
             coEvery {
                 clientCrypto.deriveKeyConnector(
                     request = DeriveKeyConnectorRequest(
@@ -304,7 +304,7 @@ class VaultSdkSourceTest {
             val error = BitwardenException.DeriveKeyConnector(
                 v1 = DeriveKeyConnectorException.Crypto(message = "mock message"),
             )
-            val kdf = mockk<Kdf>()
+            val kdf = Kdf.Pbkdf2(iterations = 600_000u)
             coEvery {
                 clientCrypto.deriveKeyConnector(
                     request = DeriveKeyConnectorRequest(
@@ -349,7 +349,7 @@ class VaultSdkSourceTest {
             val error = mockk<BitwardenException> {
                 every { message } returns "Other error"
             }
-            val kdf = mockk<Kdf>()
+            val kdf = Kdf.Pbkdf2(iterations = 600_000u)
             coEvery {
                 clientCrypto.deriveKeyConnector(
                     request = DeriveKeyConnectorRequest(
@@ -1670,7 +1670,7 @@ class VaultSdkSourceTest {
 
     @Test
     fun `makeUpdateKdf should return results when successful`() = runTest {
-        val kdf = mockk<Kdf>()
+        val kdf = Kdf.Pbkdf2(iterations = 600_000u)
         val updateKdfResponse = UpdateKdfResponse(
             masterPasswordAuthenticationData = MasterPasswordAuthenticationData(
                 kdf = kdf,
@@ -1710,7 +1710,7 @@ class VaultSdkSourceTest {
     @Test
     fun `makeUpdateKdf should return Failure when Bitwarden exception is thrown`() =
         runTest {
-            val kdf = mockk<Kdf>()
+            val kdf = Kdf.Pbkdf2(iterations = 600_000u)
             val error = BitwardenException.Crypto(CryptoException.MissingKey("mockException"))
             coEvery {
                 clientCrypto.makeUpdateKdf(

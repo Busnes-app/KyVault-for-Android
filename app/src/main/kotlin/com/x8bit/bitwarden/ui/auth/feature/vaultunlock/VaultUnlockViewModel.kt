@@ -26,6 +26,7 @@ import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
 import com.x8bit.bitwarden.data.platform.manager.util.toCreateCredentialRequestOrNull
 import com.x8bit.bitwarden.data.platform.manager.util.toFido2AssertionRequestOrNull
 import com.x8bit.bitwarden.data.platform.manager.util.toGetCredentialsRequestOrNull
+import com.x8bit.bitwarden.data.platform.util.userFriendlyMessage
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
@@ -760,7 +761,11 @@ class VaultUnlockViewModel @AssistedInject constructor(
                     it.copy(
                         dialog = VaultUnlockState.VaultUnlockDialog.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString.generic_error_message.asText(),
+                            message = (result as? VaultUnlockResult.GenericError)
+                                ?.error
+                                ?.userFriendlyMessage
+                                ?.asText()
+                                ?: BitwardenString.generic_error_message.asText(),
                             throwable = (result as? VaultUnlockResult.InvalidStateError)?.error
                                 ?: (result as? VaultUnlockResult.GenericError)?.error,
                         ),

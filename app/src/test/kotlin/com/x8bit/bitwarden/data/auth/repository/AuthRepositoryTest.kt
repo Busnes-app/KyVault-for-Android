@@ -188,6 +188,7 @@ import java.time.ZoneOffset
 import javax.net.ssl.SSLHandshakeException
 import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
 import com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 
 @Suppress("LargeClass")
 class AuthRepositoryTest {
@@ -2331,6 +2332,34 @@ class AuthRepositoryTest {
         )
         assertEquals(LoginResult.Error(error = error), result)
         coVerify { authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us) }
+    }
+
+    @Test
+    fun `login with unsupported key settings says what to do and sends no sign-in`() = runTest {
+        val error = UnsupportedKeySettingsException("What to change")
+        coEvery {
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+        } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+        coEvery {
+            authSdkSource.hashPassword(any(), any(), any(), any())
+        } returns error.asFailure()
+
+        val result = repository.login(
+            email = EMAIL,
+            password = PASSWORD,
+            environment = Environment.Prod.Us,
+        )
+
+        assertEquals(
+            LoginResult.Error(
+                error = error,
+                errorMessage = "What to change",
+            ),
+            result,
+        )
+        coVerify(exactly = 0) {
+            identityService.getToken(any(), any(), any(), any(), any())
+        }
     }
 
     @Test
@@ -8551,6 +8580,28 @@ class AuthRepositoryTest {
         }
 
     @Test
+    fun `validatePassword with unsupported key settings never calls the SDK`() = runTest {
+        val profile = SINGLE_USER_STATE_1.activeAccount.profile.copy(
+            kdfType = KdfTypeJson.ARGON2_ID,
+            kdfIterations = 3,
+            kdfMemory = 1025,
+            kdfParallelism = 4,
+        )
+        fakeAuthDiskSource.userState = SINGLE_USER_STATE_1.copy(
+            accounts = mapOf(
+                USER_ID_1 to SINGLE_USER_STATE_1.activeAccount.copy(profile = profile),
+            ),
+        )
+        fakeAuthDiskSource.storeMasterPasswordHash(userId = USER_ID_1, passwordHash = "hash")
+
+        val result = repository.validatePassword(password = "password")
+
+        val error = (result as ValidatePasswordResult.Error).error
+        assertTrue(error is UnsupportedKeySettingsException)
+        coVerify(exactly = 0) { vaultSdkSource.validatePassword(any(), any(), any()) }
+    }
+
+    @Test
     fun `validatePassword with sdk failure returns a ValidatePasswordResult Error`() = runTest {
         val userId = USER_ID_1
         val password = "password"
@@ -10015,7 +10066,7 @@ private val GET_TOKEN_RESPONSE_SUCCESS = GetTokenResponseJson.Success(
     expiresInSeconds = 3600,
     key = "key",
     kdfType = KdfTypeJson.ARGON2_ID,
-    kdfIterations = 600000,
+    kdfIterations = 3,
     kdfMemory = 16,
     kdfParallelism = 4,
     privateKey = "privateKey",
@@ -10032,7 +10083,7 @@ private val GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS = GetTokenResponseJson.
     expiresInSeconds = 3600,
     key = "key",
     kdfType = KdfTypeJson.ARGON2_ID,
-    kdfIterations = 600000,
+    kdfIterations = 3,
     kdfMemory = 16,
     kdfParallelism = 4,
     privateKey = "privateKey",
@@ -10047,7 +10098,7 @@ private val GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS = GetTokenResponseJson.
         masterPasswordUnlock = MasterPasswordUnlockDataJson(
             kdf = KdfJson(
                 kdfType = KdfTypeJson.ARGON2_ID,
-                iterations = 600000,
+                iterations = 3,
                 memory = 16,
                 parallelism = 4,
             ),
@@ -10068,7 +10119,7 @@ private val BASE_PROFILE_1 = AccountJson.Profile(
     avatarColorHex = null,
     forcePasswordResetReason = null,
     kdfType = KdfTypeJson.ARGON2_ID,
-    kdfIterations = 600000,
+    kdfIterations = 3,
     kdfMemory = 16,
     kdfParallelism = 4,
     userDecryptionOptions = null,
