@@ -88,7 +88,7 @@ class VaultKeyringAccountStore(
 
     /** Why access to an account is paused. A pause locks the account and deletes nothing. */
     enum class AccessPause {
-        /** The server refused the session. Only a new sign-in ends this. */
+        /** The server refused the session, or it is being signed out. A new sign-in ends this. */
         REFUSED,
 
         /**
@@ -102,6 +102,13 @@ class VaultKeyringAccountStore(
          * this, nothing else does.
          */
         OUTAGE,
+
+        /** The phone was restarted since the last success. This ends as [OUTAGE] does. */
+        RESTART,
+        ;
+
+        /** Whether the next success ends the pause, without a new sign-in. */
+        val endsWithSuccess: Boolean get() = this != REFUSED
     }
 
     private val stateLock = Any()
@@ -400,23 +407,30 @@ class VaultKeyringAccountStore(
         isWritten || isClosed
     }
 
-    /** The current time, to be read before sending the request [confirmAccess] is about. */
+    /** The current time, to be read before sending the request [prepareAccess] is about. */
     fun currentTime(): VaultAccessClock.PhoneTime? = accessClock?.currentTime()
 
     /**
-     * Records that the server accepted [vaultUserUuid]. This ends a suspension; a recorded refusal
-     * stays.
+     * Writes that the server accepted [vaultUserUuid] in a request sent at [at], without letting
+     * it count yet. This waits for the disk: call it before taking the lifecycle gate, check the
+     * session again and call [confirmAccess] inside the gate, and close the result after it.
      */
-    fun confirmAccess(vaultUserUuid: String, at: VaultAccessClock.PhoneTime?) {
+    fun prepareAccess(
+        vaultUserUuid: String,
+        at: VaultAccessClock.PhoneTime? = currentTime(),
+    ): VaultAccessClock.Prepared? = at?.let {
+        accessClock?.prepare(userId = VaultKeyringUuid.canonicalize(vaultUserUuid), at = it)
+    }
+
+    /**
+     * Lets the [prepared] success of [vaultUserUuid] count. This ends a suspension, also when the
+     * time could not be written; a recorded refusal stays.
+     */
+    fun confirmAccess(vaultUserUuid: String, prepared: VaultAccessClock.Prepared?) {
         synchronized(stateLock) {
             val suspendedKey = accessKey(SUSPENDED_PREFIX, vaultUserUuid)
             if (prefs.contains(suspendedKey)) prefs.edit().remove(suspendedKey).commit()
-            if (at != null) {
-                accessClock?.confirm(
-                    userId = VaultKeyringUuid.canonicalize(vaultUserUuid),
-                    at = at,
-                )
-            }
+            prepared?.let { accessClock?.confirm(it) }
         }
     }
 
@@ -427,8 +441,16 @@ class VaultKeyringAccountStore(
                 AccessPause.SUSPENDED
 
             prefs.getBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), false) -> AccessPause.REFUSED
-            accessTimeLeftMs(vaultUserUuid) == 0L -> AccessPause.OUTAGE
-            else -> null
+            // Its data is about to be deleted, so nothing may use it any more.
+            isKeyringAccount(vaultUserUuid) && isSignOutPending(vaultUserUuid) -> {
+                AccessPause.REFUSED
+            }
+            accessTimeLeftMs(vaultUserUuid) != 0L -> null
+            accessClock?.isWaitingAfterRestart(
+                VaultKeyringUuid.canonicalize(vaultUserUuid),
+            ) == true -> AccessPause.RESTART
+
+            else -> AccessPause.OUTAGE
         }
     }
 
@@ -503,7 +525,7 @@ class VaultKeyringAccountStore(
     /**
      * The last step of a new sign-in: names it, and ends any access pause and any unfinished
      * sign-out of [vaultUserUuid]. Throws, with the earlier state in place, if it can't be
-     * written, so the caller rolls the sign-in back.
+     * written, so the caller rolls the sign-in back. Access starts with [confirmAccess] after it.
      */
     fun commitSignIn(vaultUserUuid: String) {
         synchronized(stateLock) {
@@ -534,7 +556,6 @@ class VaultKeyringAccountStore(
                     "Failed to persist the sign-in.",
                 )
             }
-            accessClock?.confirm(userId = VaultKeyringUuid.canonicalize(vaultUserUuid))
         }
     }
 

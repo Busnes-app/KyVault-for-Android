@@ -29,6 +29,7 @@ import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflight
 import com.x8bit.bitwarden.ky.keyring.VaultAppLinksPreflightClient
 import com.x8bit.bitwarden.ky.keyring.VaultBrowserAllowList
@@ -64,6 +65,8 @@ import org.junit.jupiter.api.Test
 import java.io.IOException
 import javax.crypto.Cipher
 import org.junit.jupiter.api.io.TempDir
+import com.x8bit.bitwarden.ky.keyring.acceptNow
+import com.x8bit.bitwarden.ky.keyring.completeSignIn
 
 @Suppress("LargeClass")
 class VaultUnlockViewModelTest : BaseViewModelTest() {
@@ -863,6 +866,33 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         coVerify {
             vaultRepository.unlockVaultWithMasterPassword(password)
         }
+    }
+
+    @Test
+    fun `on UnlockClick for password unlock should say what to do on unsupported key settings`() {
+        val password = "abcd1234"
+        val initialState = DEFAULT_STATE.copy(
+            input = password,
+            vaultUnlockType = VaultUnlockType.MASTER_PASSWORD,
+        )
+        val viewModel = createViewModel(state = initialState)
+        val error = UnsupportedKeySettingsException("What to change")
+        coEvery {
+            vaultRepository.unlockVaultWithMasterPassword(password)
+        } returns VaultUnlockResult.GenericError(error = error)
+
+        viewModel.trySendAction(VaultUnlockAction.UnlockClick)
+
+        assertEquals(
+            initialState.copy(
+                dialog = VaultUnlockState.VaultUnlockDialog.Error(
+                    BitwardenString.an_error_has_occurred.asText(),
+                    "What to change".asText(),
+                    throwable = error,
+                ),
+            ),
+            viewModel.stateFlow.value,
+        )
     }
 
     @Test
@@ -2111,12 +2141,42 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         assertEquals(false, offlineState.isBiometricsValid)
 
         every { authRepository.refreshAccessTokenSynchronously(USER_ID) } answers {
-            store.confirmAccess(USER_ID, at = store.currentTime())
+            store.acceptNow(USER_ID)
             "token".asSuccess()
         }
         val onlineState = createKeyringViewModel(store = store).stateFlow.value
         assertEquals(null, onlineState.accessPause)
         assertEquals(true, onlineState.isBiometricsValid)
+    }
+
+    @Test
+    fun `keyring account waits after a restart of the phone and opens once the server answers`() {
+        var boot = 1
+        createKeyringStore(boot = { boot })
+        boot = 2
+        // The app was started again too: only what is on the disk is left.
+        val store = createKeyringStore(boot = { boot }, isSignedIn = false)
+        every { authRepository.refreshAccessTokenSynchronously(USER_ID) } returns
+            IOException("offline").asFailure()
+
+        val viewModel = createKeyringViewModel(store = store)
+        listOf(IOException("offline"), IllegalStateException("HTTP 503")).forEach { answer ->
+            every { authRepository.refreshAccessTokenSynchronously(USER_ID) } returns
+                answer.asFailure()
+            viewModel.trySendAction(VaultUnlockAction.Resumed)
+            val state = viewModel.stateFlow.value
+            assertEquals(VaultKeyringAccountStore.AccessPause.RESTART, state.accessPause)
+            assertEquals(false, state.isBiometricsValid)
+        }
+
+        every { authRepository.refreshAccessTokenSynchronously(USER_ID) } answers {
+            store.acceptNow(USER_ID)
+            "token".asSuccess()
+        }
+        viewModel.trySendAction(VaultUnlockAction.Resumed)
+        assertEquals(null, viewModel.stateFlow.value.accessPause)
+        assertEquals(true, viewModel.stateFlow.value.isBiometricsValid)
+        verify(exactly = 0) { authRepository.logout(userId = any(), reason = any()) }
     }
 
     @Test
@@ -2139,7 +2199,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         verify(exactly = 1) { authRepository.refreshAccessTokenSynchronously(USER_ID) }
 
         every { authRepository.refreshAccessTokenSynchronously(USER_ID) } answers {
-            store.confirmAccess(USER_ID, at = store.currentTime())
+            store.acceptNow(USER_ID)
             "token".asSuccess()
         }
         viewModel.trySendAction(VaultUnlockAction.Resumed)
@@ -2167,13 +2227,17 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         )
     }
 
-    private fun createKeyringStore(nowMs: () -> Long = { 0L }): VaultKeyringAccountStore =
+    private fun createKeyringStore(
+        boot: () -> Int = { 1 },
+        isSignedIn: Boolean = true,
+        nowMs: () -> Long = { 0L },
+    ): VaultKeyringAccountStore =
         VaultKeyringAccountStore(
             prefs = FakeSharedPreferences(),
             packageName = "org.kysecurity.vault",
             accessClock = VaultAccessClock(
                 dir = tempDir,
-                now = { VaultAccessClock.PhoneTime(nowMs(), nowMs(), boot = 1) },
+                now = { VaultAccessClock.PhoneTime(nowMs(), boot()) },
             ),
         ).apply {
             registerOrVerifyAccount(
@@ -2186,7 +2250,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
                     hasMasterPassword = false,
                 ),
             )
-            commitSignIn(USER_ID)
+            if (isSignedIn) completeSignIn(USER_ID)
         }
 
     private fun createKeyringViewModel(

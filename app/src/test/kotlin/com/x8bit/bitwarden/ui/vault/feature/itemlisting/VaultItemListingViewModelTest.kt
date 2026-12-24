@@ -106,6 +106,7 @@ import com.x8bit.bitwarden.data.vault.repository.model.GenerateTotpResult
 import com.x8bit.bitwarden.data.vault.repository.model.RemovePasswordSendResult
 import com.x8bit.bitwarden.data.vault.repository.model.UnarchiveCipherResult
 import com.x8bit.bitwarden.data.vault.repository.model.VaultData
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ui.credentials.manager.model.AssertFido2CredentialResult
 import com.x8bit.bitwarden.ui.credentials.manager.model.CreateCredentialResult
 import com.x8bit.bitwarden.ui.credentials.manager.model.GetCredentialsResult
@@ -1388,6 +1389,70 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                     dialogState = VaultItemListingState.DialogState.Error(
                         title = null,
                         message = BitwardenString.generic_error_message.asText(),
+                        throwable = error,
+                    ),
+                ),
+                viewModel.stateFlow.value,
+            )
+        }
+
+    @Test
+    fun `MasterPasswordRepromptSubmit explains key settings that are not supported`() =
+        runTest {
+            setupMockUri()
+            val cipherListView = createMockCipherListView(number = 1)
+            val cipherId = "mockId-1"
+            val password = "password"
+            val error = UnsupportedKeySettingsException(
+                UnsupportedKeySettingsException.ARGON2_MESSAGE,
+            )
+            mutableVaultDataStateFlow.value = DataState.Loaded(
+                data = VaultData(
+                    decryptCipherListResult = createMockDecryptCipherListResult(
+                        number = 1,
+                        successes = listOf(cipherListView),
+                    ),
+                    folderViewList = emptyList(),
+                    collectionViewList = emptyList(),
+                    sendViewList = emptyList(),
+                ),
+            )
+            val viewModel = createVaultItemListingViewModel()
+            coEvery {
+                authRepository.validatePassword(password = password)
+            } returns ValidatePasswordResult.Error(error = error)
+            val initialState = createVaultItemListingState(
+                viewState = VaultItemListingState.ViewState.Content(
+                    displayCollectionList = emptyList(),
+                    displayItemList = listOf(
+                        createMockDisplayItemForCipher(
+                            number = 1,
+                            secondSubtitleTestTag = "PasskeySite",
+                            subtitle = "mockSubtitle-1",
+                        ),
+                    ),
+                    displayFolderList = emptyList(),
+                ),
+            )
+            assertEquals(
+                initialState,
+                viewModel.stateFlow.value,
+            )
+
+            viewModel.trySendAction(
+                VaultItemListingsAction.MasterPasswordRepromptSubmit(
+                    password = password,
+                    masterPasswordRepromptData = MasterPasswordRepromptData.Autofill(
+                        cipherId = cipherId,
+                    ),
+                ),
+            )
+
+            assertEquals(
+                initialState.copy(
+                    dialogState = VaultItemListingState.DialogState.Error(
+                        title = null,
+                        message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
                         throwable = error,
                     ),
                 ),
@@ -5433,6 +5498,36 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 message = BitwardenString
                     .credential_operation_failed_because_user_could_not_be_verified
                     .asText(),
+            ),
+            viewModel.stateFlow.value.dialogState,
+        )
+        coVerify {
+            authRepository.validatePassword(password = password)
+        }
+    }
+
+    @Test
+    fun `MasterPasswordUserVerificationSubmit explains key settings that are not supported`() {
+        val viewModel = createVaultItemListingViewModel()
+        val selectedCipherId = "selectedCipherId"
+        val password = "password"
+        coEvery {
+            authRepository.validatePassword(password = password)
+        } returns ValidatePasswordResult.Error(error = UnsupportedKeySettingsException(
+            UnsupportedKeySettingsException.ARGON2_MESSAGE,
+        ))
+
+        viewModel.trySendAction(
+            VaultItemListingsAction.MasterPasswordUserVerificationSubmit(
+                password = password,
+                selectedCipherId = selectedCipherId,
+            ),
+        )
+
+        assertEquals(
+            VaultItemListingState.DialogState.CredentialManagerOperationFail(
+                title = BitwardenString.an_error_has_occurred.asText(),
+                message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
             ),
             viewModel.stateFlow.value.dialogState,
         )

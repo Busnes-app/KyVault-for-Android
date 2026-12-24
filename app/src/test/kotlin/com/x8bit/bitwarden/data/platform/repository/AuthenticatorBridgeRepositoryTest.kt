@@ -248,6 +248,43 @@ class AuthenticatorBridgeRepositoryTest {
     }
 
     @Test
+    fun `getSharedAccounts should leave out a keyring account whose sign-out is pending`() =
+        runTest {
+            val store = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            )
+            store.registerOrVerifyAccount(
+                VaultKeyringAccountStore.KeyringAccountMetadata(
+                    vaultUserUuid = USER_1_ID,
+                    issuer = "https://id.krotri.app",
+                    orgId = "org-1",
+                    kyUserId = "ky-1",
+                    keyVersion = 1,
+                    hasMasterPassword = false,
+                ),
+            )
+            store.commitSignIn(USER_1_ID)
+            val repository = AuthenticatorBridgeRepositoryImpl(
+                authDiskSource = fakeAuthDiskSource,
+                vaultDiskSource = vaultDiskSource,
+                scopedVaultSdkSource = scopedVaultSdkSource,
+                lifecycleGate = lifecycleGate,
+                vaultKeyringAccountStore = store,
+            )
+            assertEquals(BOTH_ACCOUNT_SUCCESS, repository.getSharedAccounts())
+
+            // The app stopped after recording the sign-out, before it deleted anything.
+            assertTrue(store.recordSignOut(USER_1_ID))
+            assertEquals(
+                listOf(USER_2_ID),
+                repository.getSharedAccounts().accounts.map { it.userId },
+            )
+            // Another test verifies the calls in full.
+            clearMocks(scopedVaultSdkSource, vaultDiskSource)
+        }
+
+    @Test
     fun `getSharedAccounts should leave out an account whose access ends while it is read`() =
         runTest {
             val store = VaultKeyringAccountStore(

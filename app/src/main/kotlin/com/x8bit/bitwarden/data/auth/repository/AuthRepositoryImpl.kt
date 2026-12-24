@@ -127,12 +127,14 @@ import com.x8bit.bitwarden.data.platform.manager.policy.PasswordPolicyManager
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.platform.util.appLinksScheme
+import com.x8bit.bitwarden.data.platform.util.userFriendlyMessage
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockError
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.model.onVaultUnlockSuccess
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
+import com.x8bit.bitwarden.ky.crypto.unsupportedOrNull
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
@@ -591,7 +593,8 @@ internal class AuthRepositoryImpl(
                 when {
                     throwable.isSslHandShakeError() -> LoginResult.CertificateError
                     else -> LoginResult.Error(
-                        errorMessage = throwable.incompleteEnvironmentMessageOrNull(),
+                        errorMessage = throwable.incompleteEnvironmentMessageOrNull()
+                            ?: throwable.userFriendlyMessage,
                         error = throwable,
                     )
                 }
@@ -840,27 +843,33 @@ internal class AuthRepositoryImpl(
                         // tokens only if the account still holds the same session snapshot and
                         // refresh token. Plain vault locks and account switches do not move
                         // sessionEpochs.
-                        val stored = lifecycleGate.withGate {
-                            val currentRefreshToken = authDiskSource
-                                .getAccountTokens(userId = userId)
-                                ?.refreshToken
-                            if (!lifecycleGate.isSessionCurrent(refreshSessionSnapshot) ||
-                                authDiskSource.userState?.accounts?.get(userId) == null ||
-                                currentRefreshToken != refreshToken
-                            ) {
-                                false
-                            } else {
-                                authDiskSource.storeAccountTokens(
-                                    userId = userId,
-                                    accountTokens = AccountTokensJson(
-                                        accessToken = refreshTokenResponse.accessToken,
-                                        refreshToken = refreshTokenResponse.refreshToken,
-                                        expiresAtSec = clock.instant().epochSecond +
-                                            refreshTokenResponse.expiresIn,
-                                    ),
-                                )
-                                vaultKeyringAccountStore?.confirmAccess(userId, at = askedAt)
-                                true
+                        // Only a keyring account has a time limit to write down.
+                        val prepared = vaultKeyringAccountStore
+                            ?.takeIf { isKeyringAccount(userId) }
+                            ?.prepareAccess(userId, at = askedAt)
+                        val stored = prepared.use { access ->
+                            lifecycleGate.withGate {
+                                val currentRefreshToken = authDiskSource
+                                    .getAccountTokens(userId = userId)
+                                    ?.refreshToken
+                                if (!lifecycleGate.isSessionCurrent(refreshSessionSnapshot) ||
+                                    authDiskSource.userState?.accounts?.get(userId) == null ||
+                                    currentRefreshToken != refreshToken
+                                ) {
+                                    false
+                                } else {
+                                    authDiskSource.storeAccountTokens(
+                                        userId = userId,
+                                        accountTokens = AccountTokensJson(
+                                            accessToken = refreshTokenResponse.accessToken,
+                                            refreshToken = refreshTokenResponse.refreshToken,
+                                            expiresAtSec = clock.instant().epochSecond +
+                                                refreshTokenResponse.expiresIn,
+                                        ),
+                                    )
+                                    vaultKeyringAccountStore?.confirmAccess(userId, access)
+                                    true
+                                }
                             }
                         }
                         if (stored) {
@@ -1656,6 +1665,9 @@ internal class AuthRepositoryImpl(
             ?.activeAccount
             ?.profile
             ?: return ValidatePasswordResult.Error(error = NoActiveUserException())
+        profile.toSdkParams().unsupportedOrNull()?.let {
+            return ValidatePasswordResult.Error(error = it)
+        }
         val userId = profile.userId
         return authDiskSource
             .getMasterPasswordHash(userId = userId)

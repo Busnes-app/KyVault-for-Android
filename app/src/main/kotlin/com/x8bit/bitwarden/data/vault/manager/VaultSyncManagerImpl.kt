@@ -410,19 +410,32 @@ internal class VaultSyncManagerImpl(
 
     /**
      * Fills in every part this response leaves out with what is stored locally. The server never
-     * said that it was gone, and storing the response would delete it.
+     * said that it was gone, and storing the response would delete it. If it names the person's
+     * organizations, what belongs to any other one is gone.
      */
-    private suspend fun SyncResponseJson.keepingLocalData(userId: String): SyncResponseJson = copy(
-        ciphers = ciphers ?: vaultDiskSource.getCiphers(userId = userId),
-        folders = folders ?: vaultDiskSource.getFolders(userId = userId),
-        collections = collections ?: vaultDiskSource.getCollectionsFlow(userId = userId).first(),
-        sends = sends ?: vaultDiskSource.getSendsFlow(userId = userId).first(),
-        domains = domains ?: vaultDiskSource.getDomainsFlow(userId = userId).first(),
-        profile = profile.copy(
-            securityStamp = profile.securityStamp
-                ?: authDiskSource.userState?.accounts?.get(userId)?.profile?.stamp,
-        ),
-    )
+    private suspend fun SyncResponseJson.keepingLocalData(userId: String): SyncResponseJson {
+        val organizationIds = profile.organizations?.map { it.id }
+        fun isStillMine(organizationId: String?): Boolean =
+            organizationId == null || organizationIds == null || organizationId in organizationIds
+        return copy(
+            ciphers = ciphers
+                ?: vaultDiskSource
+                    .getCiphers(userId = userId)
+                    .filter { isStillMine(it.organizationId) },
+            folders = folders ?: vaultDiskSource.getFolders(userId = userId),
+            collections = collections
+                ?: vaultDiskSource
+                    .getCollectionsFlow(userId = userId)
+                    .first()
+                    .filter { isStillMine(it.organizationId) },
+            sends = sends ?: vaultDiskSource.getSendsFlow(userId = userId).first(),
+            domains = domains ?: vaultDiskSource.getDomainsFlow(userId = userId).first(),
+            profile = profile.copy(
+                securityStamp = profile.securityStamp
+                    ?: authDiskSource.userState?.accounts?.get(userId)?.profile?.stamp,
+            ),
+        )
+    }
 
     private suspend fun unlockVaultForOrganizationsIfNecessary(
         syncResponse: SyncResponseJson,

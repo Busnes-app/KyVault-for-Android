@@ -27,6 +27,7 @@ import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
 import com.x8bit.bitwarden.data.platform.manager.util.toCreateCredentialRequestOrNull
 import com.x8bit.bitwarden.data.platform.manager.util.toFido2AssertionRequestOrNull
 import com.x8bit.bitwarden.data.platform.manager.util.toGetCredentialsRequestOrNull
+import com.x8bit.bitwarden.data.platform.util.userFriendlyMessage
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
@@ -809,7 +810,11 @@ class VaultUnlockViewModel @AssistedInject constructor(
                     it.copy(
                         dialog = VaultUnlockState.VaultUnlockDialog.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString.generic_error_message.asText(),
+                            message = (result as? VaultUnlockResult.GenericError)
+                                ?.error
+                                ?.userFriendlyMessage
+                                ?.asText()
+                                ?: BitwardenString.generic_error_message.asText(),
                             throwable = (result as? VaultUnlockResult.InvalidStateError)?.error
                                 ?: (result as? VaultUnlockResult.GenericError)?.error,
                         ),
@@ -958,19 +963,21 @@ class VaultUnlockViewModel @AssistedInject constructor(
     }
 
     /**
-     * Asks the server for a new token while access is paused by an outage or a suspended
-     * organisation. A success ends the pause, so the user does not have to sign in again.
+     * Asks the server for a new token while access waits for its next answer. A success ends the
+     * pause, so the user does not have to sign in again.
      */
     private fun retryAccessAfterOutage() {
         val userId = state.userId
-        val shownPause = state.accessPause ?: return
-        if (shownPause == VaultKeyringAccountStore.AccessPause.REFUSED) return
+        val accessPause = state.accessPause
+        if (accessPause?.endsWithSuccess != true) return
         if (accessRetryJob?.isActive == true) return
         accessRetryJob = viewModelScope.launch {
             withContext(dispatcherManager.io) {
                 authRepository.refreshAccessTokenSynchronously(userId = userId)
             }
-            if (vaultKeyringAccountStore.accessPause(userId) != shownPause) showCurrentAccess()
+            if (vaultKeyringAccountStore.accessPause(userId) != accessPause) {
+                showCurrentAccess()
+            }
         }
     }
 

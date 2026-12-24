@@ -327,7 +327,9 @@ internal class UserLogoutManagerImpl(
                     return@withAccountCreationLock
                 }
                 val isWiped = try {
-                    vaultKeyringFlowManager?.wipeRemainingAccountData(userId) == true
+                    // The account and its tokens were only removed in memory until this returns.
+                    vaultKeyringFlowManager?.wipeRemainingAccountData(userId) == true &&
+                        authDiskSource.verifySignedOutOnDisk(userId = userId)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

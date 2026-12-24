@@ -23,6 +23,7 @@ import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.manager.event.OrganizationEventManager
 import com.x8bit.bitwarden.data.platform.manager.model.OrganizationEvent
 import com.x8bit.bitwarden.data.platform.manager.util.hasRestrictItemTypes
+import com.x8bit.bitwarden.data.platform.util.userFriendlyMessage
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.ExportVaultDataResult
 import com.x8bit.bitwarden.ui.auth.feature.completeregistration.PasswordStrengthState
@@ -314,7 +315,8 @@ class ExportVaultViewModel @Inject constructor(
         when (val result = action.result) {
             is ValidatePasswordResult.Error -> {
                 updateStateWithError(
-                    message = BitwardenString.generic_error_message.asText(),
+                    message = result.error.userFriendlyMessage?.asText()
+                        ?: BitwardenString.generic_error_message.asText(),
                     error = result.error,
                 )
             }

@@ -2,12 +2,14 @@ package com.x8bit.bitwarden.data.auth.manager
 
 import android.content.SharedPreferences
 import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
+import com.bitwarden.core.di.CoreModule
 import com.bitwarden.core.data.manager.toast.ToastManager
 import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.network.model.KdfTypeJson
 import com.bitwarden.ui.platform.base.MainDispatcherExtension
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSourceImpl
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
@@ -41,6 +43,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import java.time.Instant
+import com.x8bit.bitwarden.ky.keyring.completeSignIn
 
 @ExtendWith(MainDispatcherExtension::class)
 class UserLogoutManagerTest {
@@ -49,6 +52,7 @@ class UserLogoutManagerTest {
         every { clearData(any()) } just runs
         every { hasKeyringAccountProvenance(any()) } returns false
         every { storeKeyringAccountProvenance(any(), any()) } returns true
+        every { verifySignedOutOnDisk(any()) } returns true
     }
     private val generatorDiskSource: GeneratorDiskSource = mockk {
         every { clearData(any()) } just runs
@@ -554,6 +558,64 @@ class UserLogoutManagerTest {
     }
 
     @Test
+    fun `keyring sign-out is finished only once the account and tokens are gone from the disk`() {
+        for (hasFullDisk in listOf(false, true)) {
+            for (isTokenFile in listOf(false, true)) {
+                val storePrefs = FakeSharedPreferences()
+                val statePrefs = RestartablePreferences()
+                val tokenPrefs = RestartablePreferences()
+                every { toastManager.show(message = any()) } just runs
+                coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(any()) } returns true
+                every { vaultKeyringFlowManager.wipeForTier1(any()) } returns true
+                val authDiskSource = createAuthDiskSource(statePrefs, tokenPrefs)
+                authDiskSource.userState = MULTI_USER_STATE
+                authDiskSource.storeKeyringAccountProvenance(USER_ID_1, isKeyring = true)
+                authDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                val store = createKeyringStore(prefs = storePrefs)
+                listOf(statePrefs, tokenPrefs).forEach { it.isApplyDelayed = true }
+                (if (isTokenFile) tokenPrefs else statePrefs).isDiskFull = hasFullDisk
+
+                createKeyringManager(store = store, authDiskSource = authDiskSource)
+                    .logout(userId = USER_ID_1, reason = LogoutReason.Click("test"))
+
+                assertEquals(
+                    if (hasFullDisk) listOf(USER_ID_1) else emptyList(),
+                    store.pendingSignOuts(),
+                )
+
+                // The phone lost power: only what reached the disk is left.
+                val newStatePrefs = statePrefs.restarted()
+                val newTokenPrefs = tokenPrefs.restarted()
+                val newAuthDiskSource = createAuthDiskSource(newStatePrefs, newTokenPrefs)
+                val newStore = createKeyringStore(prefs = storePrefs)
+                if (!hasFullDisk) {
+                    assertEquals(setOf(USER_ID_2), newAuthDiskSource.userState?.accounts?.keys)
+                    assertNull(newAuthDiskSource.getAccountTokens(USER_ID_1))
+                }
+                createKeyringManager(store = newStore, authDiskSource = newAuthDiskSource)
+
+                assertTrue(newStore.pendingSignOuts().isEmpty())
+                val lastAuthDiskSource =
+                    createAuthDiskSource(newStatePrefs.restarted(), newTokenPrefs.restarted())
+                assertEquals(setOf(USER_ID_2), lastAuthDiskSource.userState?.accounts?.keys)
+                assertNull(lastAuthDiskSource.getAccountTokens(USER_ID_1))
+            }
+        }
+        verify(exactly = 2) { toastManager.show(message = any()) }
+    }
+
+    private fun createAuthDiskSource(
+        statePrefs: SharedPreferences,
+        tokenPrefs: SharedPreferences,
+    ): AuthDiskSource = AuthDiskSourceImpl(
+        encryptedSharedPreferences = FakeSharedPreferences(),
+        keystoreEncryptedPreferences = tokenPrefs,
+        sharedPreferences = statePrefs,
+        legacySecureStorageMigrator = mockk(relaxed = true),
+        json = CoreModule.providesJson(buildInfoManager = mockk(relaxed = true)),
+    )
+
+    @Test
     fun `keyring sign-out that cannot be recorded deletes nothing and is shown`() {
         val prefs = RestartablePreferences()
         val store = createKeyringStore(prefs = prefs)
@@ -583,10 +645,10 @@ class UserLogoutManagerTest {
         val store = createKeyringStore(prefs = prefs)
         every { authDiskSource.userState } returns MULTI_USER_STATE
         every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
-        store.commitSignIn(USER_ID_1)
+        store.completeSignIn(USER_ID_1)
         assertTrue(store.recordSignOut(USER_ID_1))
         val (key, record) = prefs.all.entries.single { it.key.startsWith("vault_sign_out") }
-        store.commitSignIn(USER_ID_1)
+        store.completeSignIn(USER_ID_1)
         prefs.edit().putString(key, record as String).commit()
 
         createKeyringManager(store = createKeyringStore(prefs = prefs.restarted()))
@@ -698,6 +760,7 @@ class UserLogoutManagerTest {
         store: VaultKeyringAccountStore,
         isEndedAccountErased: Boolean = false,
         gate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+        authDiskSource: AuthDiskSource = this.authDiskSource,
     ): UserLogoutManagerImpl = UserLogoutManagerImpl(
         authDiskSource = authDiskSource,
         generatorDiskSource = generatorDiskSource,
@@ -1001,4 +1064,9 @@ private val MULTI_USER_STATE = UserStateJson(
         USER_ID_1 to ACCOUNT_1,
         USER_ID_2 to ACCOUNT_2,
     ),
+)
+
+private val ACCOUNT_TOKENS_1 = AccountTokensJson(
+    accessToken = "accessToken",
+    refreshToken = "refreshToken",
 )

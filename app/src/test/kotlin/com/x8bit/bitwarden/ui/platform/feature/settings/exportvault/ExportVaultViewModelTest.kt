@@ -26,6 +26,7 @@ import com.x8bit.bitwarden.data.platform.manager.model.OrganizationEvent
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkPolicy
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.ExportVaultDataResult
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ui.auth.feature.completeregistration.PasswordStrengthState
 import com.x8bit.bitwarden.ui.platform.feature.settings.exportvault.model.ExportVaultFormat
 import io.mockk.coEvery
@@ -476,6 +477,35 @@ class ExportVaultViewModelTest : BaseViewModelTest() {
                 dialogState = ExportVaultState.DialogState.Error(
                     title = BitwardenString.an_error_has_occurred.asText(),
                     message = BitwardenString.generic_error_message.asText(),
+                    error = error,
+                ),
+                passwordInput = password,
+            ),
+            viewModel.stateFlow.value,
+        )
+    }
+
+    @Test
+    fun `ConfirmExportVaultClicked explains key settings that are not supported`() {
+        val password = "password"
+        val error = UnsupportedKeySettingsException(
+            UnsupportedKeySettingsException.ARGON2_MESSAGE,
+        )
+        coEvery {
+            authRepository.validatePassword(
+                password = password,
+            )
+        } returns ValidatePasswordResult.Error(error = error)
+
+        val viewModel = createViewModel()
+        viewModel.trySendAction(ExportVaultAction.PasswordInputChanged(password))
+
+        viewModel.trySendAction(ExportVaultAction.ConfirmExportVaultClicked)
+        assertEquals(
+            DEFAULT_STATE.copy(
+                dialogState = ExportVaultState.DialogState.Error(
+                    title = BitwardenString.an_error_has_occurred.asText(),
+                    message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
                     error = error,
                 ),
                 passwordInput = password,

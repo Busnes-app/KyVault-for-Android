@@ -19,6 +19,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.VerifyOtpResult
 import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.manager.SpecialCircumstanceManager
 import com.x8bit.bitwarden.data.platform.manager.util.toImportCredentialsRequestDataOrNull
+import com.x8bit.bitwarden.data.platform.util.userFriendlyMessage
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.ui.vault.feature.exportitems.ExportItemsGraph
@@ -444,7 +445,8 @@ class VerifyPasswordViewModel @AssistedInject constructor(
             it.copy(
                 dialog = VerifyPasswordState.DialogState.General(
                     title = BitwardenString.an_error_has_occurred.asText(),
-                    message = BitwardenString.generic_error_message.asText(),
+                    message = throwable?.userFriendlyMessage?.asText()
+                        ?: BitwardenString.generic_error_message.asText(),
                     error = throwable,
                 ),
             )

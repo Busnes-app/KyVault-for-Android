@@ -73,6 +73,7 @@ import com.x8bit.bitwarden.data.vault.repository.model.ArchiveCipherResult
 import com.x8bit.bitwarden.data.vault.repository.model.GenerateTotpResult
 import com.x8bit.bitwarden.data.vault.repository.model.UnarchiveCipherResult
 import com.x8bit.bitwarden.data.vault.repository.model.VaultData
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import com.x8bit.bitwarden.ui.vault.components.model.CreateVaultItemType
 import com.x8bit.bitwarden.ui.vault.feature.itemlisting.model.ListingItemOverflowAction
@@ -3990,6 +3991,47 @@ class VaultViewModelTest : BaseViewModelTest() {
             }
         }
 
+    @Test
+    fun `OverflowMasterPasswordRepromptSubmit explains key settings that are not supported`() =
+        runTest {
+            val password = "password"
+            val error = UnsupportedKeySettingsException(
+                UnsupportedKeySettingsException.ARGON2_MESSAGE,
+            )
+            coEvery {
+                authRepository.validatePassword(password = password)
+            } returns ValidatePasswordResult.Error(error = error)
+
+            val viewModel = createViewModel()
+            viewModel.stateFlow.test {
+                assertEquals(
+                    DEFAULT_STATE,
+                    awaitItem(),
+                )
+
+                viewModel.trySendAction(
+                    VaultAction.OverflowMasterPasswordRepromptSubmit(
+                        overflowAction = ListingItemOverflowAction.VaultAction.CopyPasswordClick(
+                            requiresPasswordReprompt = true,
+                            cipherId = "cipherId",
+                        ),
+                        password = password,
+                    ),
+                )
+
+                assertEquals(
+                    DEFAULT_STATE.copy(
+                        dialog = VaultState.DialogState.Error(
+                            title = BitwardenString.an_error_has_occurred.asText(),
+                            message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
+                            error = error,
+                        ),
+                    ),
+                    awaitItem(),
+                )
+            }
+        }
+
     @Suppress("MaxLineLength")
     @Test
     fun `OverflowMasterPasswordRepromptSubmit for a request Success with an invalid password should show an invalid password dialog`() =
@@ -4103,6 +4145,51 @@ class VaultViewModelTest : BaseViewModelTest() {
                         dialog = VaultState.DialogState.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
                             message = BitwardenString.generic_error_message.asText(),
+                            error = error,
+                        ),
+                    ),
+                    awaitItem(),
+                )
+            }
+        }
+
+    @Test
+    fun `MasterPasswordRepromptSubmit explains key settings that are not supported`() =
+        runTest {
+            val password = "password"
+            val error = UnsupportedKeySettingsException(
+                UnsupportedKeySettingsException.ARGON2_MESSAGE,
+            )
+            coEvery {
+                authRepository.validatePassword(password = password)
+            } returns ValidatePasswordResult.Error(error = error)
+
+            val viewModel = createViewModel()
+            viewModel.stateFlow.test {
+                assertEquals(
+                    DEFAULT_STATE,
+                    awaitItem(),
+                )
+
+                viewModel.trySendAction(
+                    VaultAction.MasterPasswordRepromptSubmit(
+                        item = VaultState.ViewState.VaultItem.Login(
+                            id = "cipherId",
+                            name = "name".asText(),
+                            shouldShowMasterPasswordReprompt = true,
+                            username = null,
+                            overflowOptions = persistentListOf(),
+                            hasDecryptionError = false,
+                        ),
+                        password = password,
+                    ),
+                )
+
+                assertEquals(
+                    DEFAULT_STATE.copy(
+                        dialog = VaultState.DialogState.Error(
+                            title = BitwardenString.an_error_has_occurred.asText(),
+                            message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
                             error = error,
                         ),
                     ),

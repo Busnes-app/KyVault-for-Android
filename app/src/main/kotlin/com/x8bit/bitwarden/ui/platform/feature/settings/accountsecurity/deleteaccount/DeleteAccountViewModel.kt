@@ -10,6 +10,7 @@ import com.bitwarden.ui.util.asText
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.DeleteAccountResult
 import com.x8bit.bitwarden.data.auth.repository.model.ValidatePasswordResult
+import com.x8bit.bitwarden.data.platform.util.userFriendlyMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.launchIn
@@ -138,7 +139,7 @@ class DeleteAccountViewModel @Inject constructor(
             is DeleteAccountResult.Error -> {
                 updateDialogState(
                     DeleteAccountState.DeleteAccountDialog.Error(
-                        message = result.message?.asText()
+                        message = (result.message ?: result.error?.userFriendlyMessage)?.asText()
                             ?: BitwardenString.generic_error_message.asText(),
                         error = result.error,
                     ),

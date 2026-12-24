@@ -21,6 +21,7 @@ import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockCipherView
 import com.x8bit.bitwarden.data.vault.manager.model.VerificationCodeItem
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ui.vault.feature.vault.model.VaultFilterType
 import com.x8bit.bitwarden.ui.vault.feature.vault.util.toLoginIconData
 import com.x8bit.bitwarden.ui.vault.feature.verificationcode.util.createVerificationCodeItem
@@ -155,6 +156,37 @@ class VerificationCodeViewModelTest : BaseViewModelTest() {
                 dialogState = VerificationCodeState.DialogState.Error(
                     title = null,
                     message = BitwardenString.generic_error_message.asText(),
+                    throwable = throwable,
+                ),
+            ),
+        )
+        coVerify(exactly = 1) {
+            authRepository.validatePassword(password = password)
+        }
+    }
+
+    @Test
+    fun `MasterPasswordSubmit explains key settings that are not supported`() {
+        val viewModel = createViewModel()
+        val password = "password_1234"
+        val throwable = UnsupportedKeySettingsException(
+            UnsupportedKeySettingsException.ARGON2_MESSAGE,
+        )
+        coEvery {
+            authRepository.validatePassword(password = password)
+        } returns ValidatePasswordResult.Error(error = throwable)
+        viewModel.trySendAction(
+            action = VerificationCodeAction.MasterPasswordSubmit(
+                cipherId = "cipher_id",
+                password = password,
+            ),
+        )
+        assertEquals(
+            viewModel.stateFlow.value,
+            initialState.copy(
+                dialogState = VerificationCodeState.DialogState.Error(
+                    title = null,
+                    message = UnsupportedKeySettingsException.ARGON2_MESSAGE.asText(),
                     throwable = throwable,
                 ),
             ),

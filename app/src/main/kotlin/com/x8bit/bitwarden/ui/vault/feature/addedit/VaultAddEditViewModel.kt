@@ -55,6 +55,7 @@ import com.x8bit.bitwarden.data.platform.manager.util.toTotpDataOrNull
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.platform.repository.model.UriMatchType
+import com.x8bit.bitwarden.data.platform.util.userFriendlyMessage
 import com.x8bit.bitwarden.data.tools.generator.repository.GeneratorRepository
 import com.x8bit.bitwarden.data.tools.generator.repository.model.GeneratorResult
 import com.x8bit.bitwarden.data.vault.manager.model.GetCipherResult
@@ -2505,8 +2506,10 @@ class VaultAddEditViewModel @AssistedInject constructor(
         when (action.result) {
             is ValidatePasswordResult.Error -> {
                 showCredentialErrorDialog(
-                    BitwardenString.passkey_operation_failed_because_user_could_not_be_verified
-                        .asText(),
+                    action.result.error.userFriendlyMessage?.asText()
+                        ?: BitwardenString
+                            .passkey_operation_failed_because_user_could_not_be_verified
+                            .asText(),
                 )
             }
 

@@ -195,7 +195,11 @@ import kotlin.concurrent.thread
 import javax.net.ssl.SSLHandshakeException
 import com.x8bit.bitwarden.data.platform.datasource.disk.FakeEnvironmentDiskSource
 import com.x8bit.bitwarden.data.platform.provider.BaseUrlsProviderImpl
+import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import org.junit.jupiter.api.io.TempDir
+import com.x8bit.bitwarden.ky.keyring.completeSignIn
+import kotlin.concurrent.thread
+import org.junit.jupiter.api.Assertions.assertNotEquals
 
 @Suppress("LargeClass")
 class AuthRepositoryTest {
@@ -820,14 +824,17 @@ class AuthRepositoryTest {
     fun `refreshAccessTokenSynchronously pauses a keyring account on a refusal and gives no more time on every other failure`() =
         runTest {
             var nowMs = 1_000L
-            val keyringAccountStore = VaultKeyringAccountStore(
-                prefs = FakeSharedPreferences(),
+            var boot = 1
+            val prefs = FakeSharedPreferences()
+            fun createStore() = VaultKeyringAccountStore(
+                prefs = prefs,
                 packageName = "org.kysecurity.vault",
                 accessClock = VaultAccessClock(
                     dir = tempDir,
-                    now = { VaultAccessClock.PhoneTime(nowMs, nowMs, boot = 1) },
+                    now = { VaultAccessClock.PhoneTime(nowMs, boot) },
                 ),
             )
+            val keyringAccountStore = createStore()
             keyringAccountStore.registerOrVerifyAccount(
                 VaultKeyringAccountStore.KeyringAccountMetadata(
                     vaultUserUuid = USER_ID_1,
@@ -839,8 +846,9 @@ class AuthRepositoryTest {
                 ),
             )
             fakeAuthDiskSource.storeKeyringAccountProvenance(userId = USER_ID_1, isKeyring = true)
-            val keyringRepository = AuthRepositoryImpl(
-                lifecycleGate = VaultKeyringLifecycleGate(),
+            val lifecycleGate = VaultKeyringLifecycleGate()
+            fun createRepository(store: VaultKeyringAccountStore) = AuthRepositoryImpl(
+                lifecycleGate = lifecycleGate,
                 clock = FIXED_CLOCK,
                 accountsService = accountsService,
                 devicesService = devicesService,
@@ -871,13 +879,15 @@ class AuthRepositoryTest {
                 organizationManager = organizationManager,
                 onboardingManager = onboardingManager,
                 authStateManager = authStateManager,
-                vaultKeyringAccountStore = keyringAccountStore,
+                vaultKeyringAccountStore = store,
             )
             fakeAuthDiskSource.userState = SINGLE_USER_STATE_1
             fakeAuthDiskSource.storeAccountTokens(
                 userId = USER_ID_1,
                 accountTokens = ACCOUNT_TOKENS_1,
             )
+
+            val keyringRepository = createRepository(keyringAccountStore)
 
             val outage = VaultKeyringAccountStore.AccessPause.OUTAGE
             val outageAnswers = listOf(
@@ -904,7 +914,7 @@ class AuthRepositoryTest {
             )
             for (answer in outageAnswers) {
                 nowMs = 1_000L
-                keyringAccountStore.commitSignIn(USER_ID_1)
+                keyringAccountStore.completeSignIn(USER_ID_1)
                 nowMs += VaultAccessClock.LIMIT_MS - 1L
                 coEvery {
                     identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN)
@@ -923,6 +933,23 @@ class AuthRepositoryTest {
                 verify(exactly = 1) {
                     vaultRepository.lockVault(userId = USER_ID_1, isUserInitiated = false)
                 }
+
+                // After a restart of the phone it ends no waiting and deletes nothing.
+                keyringAccountStore.completeSignIn(USER_ID_1)
+                boot++
+                val restarted = createStore()
+                assertTrue(
+                    createRepository(restarted)
+                        .refreshAccessTokenSynchronously(USER_ID_1)
+                        .isFailure,
+                )
+                assertEquals(
+                    VaultKeyringAccountStore.AccessPause.RESTART,
+                    restarted.accessPause(USER_ID_1),
+                    "$answer",
+                )
+                assertTrue(restarted.hasValidKindRecord(USER_ID_1))
+                fakeAuthDiskSource.assertAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
                 clearMocks(vaultRepository, answers = false)
             }
             verify(exactly = 0) {
@@ -986,6 +1013,59 @@ class AuthRepositoryTest {
                 VaultAccessClock.LIMIT_MS - 10L,
                 keyringAccountStore.accessTimeLeftMs(USER_ID_1),
             )
+
+            // The new time is written while something else holds the gate, and a refusal that
+            // comes first in the gate wins over it.
+            val before = tempDir.listFiles().orEmpty().single().readText()
+            for (isRefused in listOf(false, true)) {
+                fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+                var isWrittenOutside = false
+                lateinit var other: Thread
+                coEvery {
+                    identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN)
+                } answers {
+                    val isHeld = CountDownLatch(1)
+                    other = thread {
+                        lifecycleGate.withGate {
+                            isHeld.countDown()
+                            val endNanos = System.nanoTime() + 5_000_000_000L
+                            while (!isWrittenOutside && System.nanoTime() < endNanos) {
+                                isWrittenOutside = tempDir.listFiles().orEmpty().size == 2
+                            }
+                            if (isRefused) {
+                                fakeAuthDiskSource.storeAccountTokens(USER_ID_1, null)
+                                keyringAccountStore.recordRefusal(USER_ID_1)
+                            }
+                        }
+                    }
+                    isHeld.await()
+                    REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+                }
+                nowMs += 1L
+
+                val result = keyringRepository.refreshAccessTokenSynchronously(USER_ID_1)
+
+                other.join()
+                assertTrue(isWrittenOutside)
+                assertEquals(!isRefused, result.isSuccess)
+                val files = tempDir.listFiles().orEmpty()
+                if (isRefused) {
+                    assertTrue(files.isEmpty())
+                } else {
+                    assertNotEquals(before, files.single().readText())
+                }
+            }
+
+            // An account without a keyring has no limit, so nothing is written for it.
+            keyringAccountStore.clearAccount(USER_ID_1)
+            fakeAuthDiskSource.storeKeyringAccountProvenance(userId = USER_ID_1, isKeyring = false)
+            fakeAuthDiskSource.storeAccountTokens(USER_ID_1, ACCOUNT_TOKENS_1)
+            coEvery {
+                identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN)
+            } returns REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+            assertTrue(keyringRepository.refreshAccessTokenSynchronously(USER_ID_1).isSuccess)
+            assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+            assertNull(keyringAccountStore.accessTimeLeftMs(USER_ID_1))
         }
 
     @Test
@@ -2341,6 +2421,34 @@ class AuthRepositoryTest {
         )
         assertEquals(LoginResult.Error(error = error), result)
         coVerify { authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us) }
+    }
+
+    @Test
+    fun `login with unsupported key settings says what to do and sends no sign-in`() = runTest {
+        val error = UnsupportedKeySettingsException("What to change")
+        coEvery {
+            authSdkSource.preLogin(email = EMAIL, environment = Environment.Prod.Us)
+        } returns PRE_LOGIN_SDK_SUCCESS.asSuccess()
+        coEvery {
+            authSdkSource.hashPassword(any(), any(), any(), any())
+        } returns error.asFailure()
+
+        val result = repository.login(
+            email = EMAIL,
+            password = PASSWORD,
+            environment = Environment.Prod.Us,
+        )
+
+        assertEquals(
+            LoginResult.Error(
+                error = error,
+                errorMessage = "What to change",
+            ),
+            result,
+        )
+        coVerify(exactly = 0) {
+            identityService.getToken(any(), any(), any(), any(), any())
+        }
     }
 
     @Test
@@ -8561,6 +8669,28 @@ class AuthRepositoryTest {
         }
 
     @Test
+    fun `validatePassword with unsupported key settings never calls the SDK`() = runTest {
+        val profile = SINGLE_USER_STATE_1.activeAccount.profile.copy(
+            kdfType = KdfTypeJson.ARGON2_ID,
+            kdfIterations = 3,
+            kdfMemory = 1025,
+            kdfParallelism = 4,
+        )
+        fakeAuthDiskSource.userState = SINGLE_USER_STATE_1.copy(
+            accounts = mapOf(
+                USER_ID_1 to SINGLE_USER_STATE_1.activeAccount.copy(profile = profile),
+            ),
+        )
+        fakeAuthDiskSource.storeMasterPasswordHash(userId = USER_ID_1, passwordHash = "hash")
+
+        val result = repository.validatePassword(password = "password")
+
+        val error = (result as ValidatePasswordResult.Error).error
+        assertTrue(error is UnsupportedKeySettingsException)
+        coVerify(exactly = 0) { vaultSdkSource.validatePassword(any(), any(), any()) }
+    }
+
+    @Test
     fun `validatePassword with sdk failure returns a ValidatePasswordResult Error`() = runTest {
         val userId = USER_ID_1
         val password = "password"
@@ -10025,7 +10155,7 @@ private val GET_TOKEN_RESPONSE_SUCCESS = GetTokenResponseJson.Success(
     expiresInSeconds = 3600,
     key = "key",
     kdfType = KdfTypeJson.ARGON2_ID,
-    kdfIterations = 600000,
+    kdfIterations = 3,
     kdfMemory = 16,
     kdfParallelism = 4,
     privateKey = "privateKey",
@@ -10042,7 +10172,7 @@ private val GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS = GetTokenResponseJson.
     expiresInSeconds = 3600,
     key = "key",
     kdfType = KdfTypeJson.ARGON2_ID,
-    kdfIterations = 600000,
+    kdfIterations = 3,
     kdfMemory = 16,
     kdfParallelism = 4,
     privateKey = "privateKey",
@@ -10057,7 +10187,7 @@ private val GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS = GetTokenResponseJson.
         masterPasswordUnlock = MasterPasswordUnlockDataJson(
             kdf = KdfJson(
                 kdfType = KdfTypeJson.ARGON2_ID,
-                iterations = 600000,
+                iterations = 3,
                 memory = 16,
                 parallelism = 4,
             ),
@@ -10078,7 +10208,7 @@ private val BASE_PROFILE_1 = AccountJson.Profile(
     avatarColorHex = null,
     forcePasswordResetReason = null,
     kdfType = KdfTypeJson.ARGON2_ID,
-    kdfIterations = 600000,
+    kdfIterations = 3,
     kdfMemory = 16,
     kdfParallelism = 4,
     userDecryptionOptions = null,

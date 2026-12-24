@@ -17,6 +17,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
 import com.x8bit.bitwarden.data.auth.repository.model.PasswordStrengthResult
 import com.x8bit.bitwarden.data.auth.repository.model.ResetPasswordResult
 import com.x8bit.bitwarden.data.auth.repository.model.ValidatePasswordResult
+import com.x8bit.bitwarden.data.platform.util.userFriendlyMessage
 import com.x8bit.bitwarden.data.vault.manager.model.SyncVaultDataResult
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ui.auth.feature.completeregistration.PasswordStrengthState
@@ -331,7 +332,8 @@ class ResetPasswordViewModel @Inject constructor(
                     it.copy(
                         dialogState = ResetPasswordState.DialogState.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString.generic_error_message.asText(),
+                            message = result.error.userFriendlyMessage?.asText()
+                                ?: BitwardenString.generic_error_message.asText(),
                             error = result.error,
                         ),
                     )
@@ -357,7 +359,8 @@ class ResetPasswordViewModel @Inject constructor(
                     it.copy(
                         dialogState = ResetPasswordState.DialogState.Error(
                             title = BitwardenString.an_error_has_occurred.asText(),
-                            message = BitwardenString.generic_error_message.asText(),
+                            message = result.error.userFriendlyMessage?.asText()
+                                ?: BitwardenString.generic_error_message.asText(),
                             error = result.error,
                         ),
                     )
