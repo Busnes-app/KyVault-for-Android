@@ -2,8 +2,11 @@ package com.x8bit.bitwarden.ky.keyring
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -111,6 +114,15 @@ class VaultKeyringAccountStore(
         val endsWithSuccess: Boolean get() = this != REFUSED
     }
 
+    /** What the user is told about an account that the server ended. */
+    enum class EndedNotice {
+        /** Its data is being deleted, or could not all be deleted yet. */
+        INCOMPLETE,
+
+        /** Its data is verified gone. */
+        DELETED,
+    }
+
     private val stateLock = Any()
     private val accountCreationMutex = Mutex()
     private val inProgressRegistrations = mutableSetOf<String>()
@@ -122,6 +134,11 @@ class VaultKeyringAccountStore(
 
     /** Monotonic revision emitted whenever keyring account metadata is saved or cleared. */
     val changesFlow: StateFlow<Long> = _changesFlow.asStateFlow()
+
+    private val mutableFinishedSignOutFlow = bufferedMutableSharedFlow<Unit>()
+
+    /** Emits whenever the data of a signed-out or ended account is verified gone. */
+    val finishedSignOutFlow: SharedFlow<Unit> = mutableFinishedSignOutFlow.asSharedFlow()
 
     init {
         loadPendingWipeMarkersLocked()
@@ -508,18 +525,27 @@ class VaultKeyringAccountStore(
         synchronized(stateLock) {
             prefs.edit().remove(accessKey(SIGN_OUT_PREFIX, vaultUserUuid)).commit()
         }
+        mutableFinishedSignOutFlow.tryEmit(Unit)
     }
 
-    /** Remembers to tell the user that an ended account was deleted. Names no account. */
-    fun recordEndedNotice() {
-        synchronized(stateLock) { prefs.edit().putBoolean(ENDED_NOTICE_KEY, true).commit() }
-    }
-
-    /** Returns `true` once after [recordEndedNotice]. */
-    fun takeEndedNotice(): Boolean = synchronized(stateLock) {
-        prefs.getBoolean(ENDED_NOTICE_KEY, false).also { isRecorded ->
-            if (isRecorded) prefs.edit().remove(ENDED_NOTICE_KEY).commit()
+    /** Remembers to tell the user that [vaultUserUuid] has ended and is deleted. */
+    fun recordEndedNotice(vaultUserUuid: String) {
+        synchronized(stateLock) {
+            prefs.edit()
+                .putString(ENDED_NOTICE_KEY, VaultKeyringUuid.canonicalize(vaultUserUuid))
+                .commit()
         }
+    }
+
+    /**
+     * Returns what the user should be told now about an ended account, or `null`. Nothing calls it
+     * deleted before all of it is verified gone; until then the notice stays recorded.
+     */
+    fun takeEndedNotice(): EndedNotice? = synchronized(stateLock) {
+        val userId = prefs.getString(ENDED_NOTICE_KEY, null) ?: return@synchronized null
+        if (isSignOutPending(userId)) return@synchronized EndedNotice.INCOMPLETE
+        prefs.edit().remove(ENDED_NOTICE_KEY).commit()
+        EndedNotice.DELETED
     }
 
     /**
@@ -537,10 +563,13 @@ class VaultKeyringAccountStore(
             val wasSuspended = prefs.getBoolean(suspendedKey, false)
             val previousSignOut = prefs.getString(signOutKey, null)
             val previousSignIn = prefs.getString(signInKey, null)
+            val previousNotice = prefs.getString(ENDED_NOTICE_KEY, null)
             val isWritten = prefs.edit()
                 .remove(refusedKey)
                 .remove(suspendedKey)
                 .remove(signOutKey)
+                // A notice about an earlier account must not look like one about this one.
+                .remove(ENDED_NOTICE_KEY)
                 .putString(signInKey, UUID.randomUUID().toString())
                 .commit()
             if (!isWritten) {
@@ -550,6 +579,7 @@ class VaultKeyringAccountStore(
                     .apply { if (wasSuspended) putBoolean(suspendedKey, true) }
                     .putString(signOutKey, previousSignOut)
                     .putString(signInKey, previousSignIn)
+                    .putString(ENDED_NOTICE_KEY, previousNotice)
                     .commit()
                 throw VaultKeyringException(
                     VaultKeyringErrorCode.UNAVAILABLE,

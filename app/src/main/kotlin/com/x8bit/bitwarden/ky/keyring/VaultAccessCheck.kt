@@ -8,12 +8,15 @@ import com.bitwarden.network.model.BitwardenError
 import com.bitwarden.network.model.toBitwardenError
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore.EndedNotice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -60,11 +63,19 @@ class VaultAccessCheck(
             .distinctUntilChanged()
             .onEach { hasAccounts -> if (hasAccounts) schedule.start() else schedule.stop() }
             .launchIn(unconfinedScope)
-        appStateManager
-            .appForegroundStateFlow
-            .filter { it == AppForegroundState.FOREGROUNDED && accountStore.takeEndedNotice() }
-            .onEach {
-                withContext(dispatcherManager.main) { toastManager.show(message = ENDED_MESSAGE) }
+        merge(
+            appStateManager.appForegroundStateFlow,
+            // For an app that is open while the account ends.
+            accountStore.finishedSignOutFlow.map { appStateManager.appForegroundStateFlow.value },
+        )
+            .filter { it == AppForegroundState.FOREGROUNDED }
+            .mapNotNull { accountStore.takeEndedNotice() }
+            .onEach { notice ->
+                val message = when (notice) {
+                    EndedNotice.DELETED -> DELETED_MESSAGE
+                    EndedNotice.INCOMPLETE -> INCOMPLETE_MESSAGE
+                }
+                withContext(dispatcherManager.main) { toastManager.show(message = message) }
             }
             .launchIn(unconfinedScope)
     }
@@ -107,7 +118,9 @@ class VaultAccessCheck(
         val BUSY_CODES: Set<Int?> = setOf(429, 503)
 
         // Android cuts a toast after two lines.
-        const val ENDED_MESSAGE =
+        const val DELETED_MESSAGE =
             "Your account was disabled or removed. Its vault was deleted from this phone."
+        const val INCOMPLETE_MESSAGE =
+            "Your account was disabled or removed. Not all of its data is deleted yet."
     }
 }

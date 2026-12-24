@@ -177,6 +177,22 @@ class VaultKeyringAccessPauseTest {
     }
 
     @Test
+    fun `new sign-in ends the notice about an ended account, a failed one does not`() {
+        val prefs = RestartablePreferences()
+        val store = VaultKeyringAccountStore(prefs = prefs, packageName = "test")
+        store.recordEndedNotice(USER_A)
+
+        prefs.isDiskFull = true
+        assertThrows<VaultKeyringException> { store.commitSignIn(USER_B) }
+        prefs.isDiskFull = false
+        assertEquals(VaultKeyringAccountStore.EndedNotice.DELETED, store.takeEndedNotice())
+
+        store.recordEndedNotice(USER_A)
+        store.commitSignIn(USER_B)
+        assertNull(store.takeEndedNotice())
+    }
+
+    @Test
     fun `suspension ends with the next success and the latest refusal gives the reason`() {
         val store = createSignedInStore()
         assertTrue(store.recordSuspension(USER_A))

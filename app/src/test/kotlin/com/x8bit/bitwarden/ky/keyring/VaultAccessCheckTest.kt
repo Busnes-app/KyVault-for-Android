@@ -24,6 +24,7 @@ import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -42,6 +43,7 @@ import java.util.concurrent.TimeUnit
 class VaultAccessCheckTest {
     private val userStateFlow = MutableStateFlow<UserStateJson?>(null)
     private val foregroundFlow = MutableStateFlow(AppForegroundState.BACKGROUNDED)
+    private val finishedSignOutFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val authDiskSource = mockk<AuthDiskSource> {
         every { userState } answers { this@VaultAccessCheckTest.userStateFlow.value }
         every { this@mockk.userStateFlow } returns this@VaultAccessCheckTest.userStateFlow
@@ -53,7 +55,8 @@ class VaultAccessCheckTest {
     private val accountStore = mockk<VaultKeyringAccountStore> {
         every { isKeyringAccount(any()) } answers { firstArg<String>().startsWith("krotri") }
         every { isSignOutPending(any()) } returns false
-        every { takeEndedNotice() } returns false
+        every { takeEndedNotice() } returns null
+        every { finishedSignOutFlow } returns this@VaultAccessCheckTest.finishedSignOutFlow
     }
     private val toastManager = mockk<ToastManager> {
         every { show(message = any()) } just runs
@@ -142,8 +145,8 @@ class VaultAccessCheckTest {
 
     @Test
     fun `deleted account is mentioned once, when the app is opened`() {
-        var isRecorded = true
-        every { accountStore.takeEndedNotice() } answers { isRecorded.also { isRecorded = false } }
+        every { accountStore.takeEndedNotice() } returnsMany
+            listOf(VaultKeyringAccountStore.EndedNotice.DELETED, null)
         createCheck().initialize()
         verify(exactly = 0) { toastManager.show(message = any()) }
 
@@ -151,6 +154,27 @@ class VaultAccessCheckTest {
         foregroundFlow.value = AppForegroundState.BACKGROUNDED
         foregroundFlow.value = AppForegroundState.FOREGROUNDED
         verify(exactly = 1) { toastManager.show(message = any()) }
+    }
+
+    @Test
+    fun `user is told the truth when an account ends while the app is open`() {
+        val messages = mutableListOf<String>()
+        every { toastManager.show(message = capture(messages)) } just runs
+        createCheck().initialize()
+        // Not while the app is closed: nobody would see it.
+        finishedSignOutFlow.tryEmit(Unit)
+        verify(exactly = 0) { accountStore.takeEndedNotice() }
+
+        every { accountStore.takeEndedNotice() } returns
+            VaultKeyringAccountStore.EndedNotice.INCOMPLETE
+        foregroundFlow.value = AppForegroundState.FOREGROUNDED
+        every { accountStore.takeEndedNotice() } returns
+            VaultKeyringAccountStore.EndedNotice.DELETED
+        finishedSignOutFlow.tryEmit(Unit)
+
+        assertEquals(2, messages.size)
+        assertTrue(messages[0].endsWith("Not all of its data is deleted yet."))
+        assertTrue(messages[1].endsWith("Its vault was deleted from this phone."))
     }
 
     @Test

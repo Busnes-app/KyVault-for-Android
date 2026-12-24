@@ -182,7 +182,7 @@ internal class UserLogoutManagerImpl(
             if (isEndedAccountErased && store != null &&
                 (store.isSignOutPending(userId) || store.recordSignOut(userId))
             ) {
-                store.recordEndedNotice()
+                store.recordEndedNotice(userId)
                 logout(userId = userId, reason = LogoutReason.AccountEnded)
             } else {
                 pauseKeyringAccount(userId = userId, reason = LogoutReason.AccountEnded)

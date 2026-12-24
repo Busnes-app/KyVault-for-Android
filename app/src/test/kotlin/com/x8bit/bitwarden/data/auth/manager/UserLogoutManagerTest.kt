@@ -735,8 +735,35 @@ class UserLogoutManagerTest {
             vaultKeyringFlowManager.wipeForTier1(USER_ID_2)
             vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_2)
         }
-        assertTrue(store.takeEndedNotice())
-        assertFalse(store.takeEndedNotice())
+        assertEquals(VaultKeyringAccountStore.EndedNotice.DELETED, store.takeEndedNotice())
+        assertNull(store.takeEndedNotice())
+    }
+
+    @Test
+    fun `ended account is not called deleted before all of it is gone, also after a restart`() {
+        val prefs = RestartablePreferences()
+        val store = createKeyringStore(prefs = prefs)
+        var userState: UserStateJson? = MULTI_USER_STATE
+        every { authDiskSource.userState } answers { userState }
+        every { authDiskSource.userState = any() } answers { userState = firstArg() }
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returnsMany
+            listOf(true, false)
+        coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1) } returns false
+        every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns true
+        every { toastManager.show(message = any()) } just runs
+
+        createKeyringManager(store = store, isEndedAccountErased = true)
+            .endKeyringAccount(userId = USER_ID_1)
+
+        repeat(2) {
+            assertEquals(VaultKeyringAccountStore.EndedNotice.INCOMPLETE, store.takeEndedNotice())
+        }
+
+        coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1) } returns true
+        val restarted = createKeyringStore(prefs = prefs)
+        createKeyringManager(store = restarted)
+        assertEquals(VaultKeyringAccountStore.EndedNotice.DELETED, restarted.takeEndedNotice())
+        assertNull(restarted.takeEndedNotice())
     }
 
     private fun assertPausedOnly(store: VaultKeyringAccountStore) {
@@ -745,7 +772,7 @@ class UserLogoutManagerTest {
             store.accessPause(USER_ID_1),
         )
         assertFalse(store.isSignOutPending(USER_ID_1))
-        assertFalse(store.takeEndedNotice())
+        assertNull(store.takeEndedNotice())
         coVerify(exactly = 0) {
             vaultKeyringFlowManager.wipeForTier1(any())
             vaultKeyringFlowManager.wipeRemainingAccountData(any())
