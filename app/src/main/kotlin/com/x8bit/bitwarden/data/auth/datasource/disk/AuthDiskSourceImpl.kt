@@ -92,7 +92,7 @@ class AuthDiskSourceImpl(
     private val ephemeralPinProtectedUserKeys = mutableMapOf<String, String?>()
     private val ephemeralPinProtectedUserKeyEnvelopes = mutableMapOf<String, String?>()
 
-    // Users whose stored tokens the last read couldn't open.
+    // Users whose stored tokens couldn't be opened, until getAccountTokensFlow has emitted them.
     private val userIdsWithUnreadTokens = ConcurrentHashMap.newKeySet<String>()
 
     // Shared flows for observing data changes
@@ -103,7 +103,7 @@ class AuthDiskSourceImpl(
     private val mutablePoliciesFlowMap =
         mutableMapOf<String, MutableSharedFlow<List<SyncResponseJson.Policy>?>>()
     private val mutableAccountTokensFlowMap =
-        mutableMapOf<String, MutableSharedFlow<AccountTokensJson?>>()
+        ConcurrentHashMap<String, MutableSharedFlow<AccountTokensJson?>>()
     private val mutableOnboardingStatusFlowMap =
         mutableMapOf<String, MutableSharedFlow<OnboardingStatus?>>()
     private val mutableShowImportLoginsFlowMap = mutableMapOf<String, MutableSharedFlow<Boolean?>>()
@@ -759,10 +759,13 @@ class AuthDiskSourceImpl(
         getEncryptedString(key = ACCOUNT_TOKENS_KEY.appendIdentifier(userId))
             ?.let { json.decodeFromStringOrNull<AccountTokensJson>(it) }
             .also { tokens ->
-                val isStored = keystoreEncryptedPreferences
-                    .contains(ACCOUNT_TOKENS_KEY.appendIdentifier(userId))
-                if (tokens == null && isStored) userIdsWithUnreadTokens += userId
+                if (tokens == null && hasStoredAccountTokens(userId = userId)) {
+                    userIdsWithUnreadTokens += userId
+                }
             }
+
+    override fun hasStoredAccountTokens(userId: String): Boolean =
+        keystoreEncryptedPreferences.contains(ACCOUNT_TOKENS_KEY.appendIdentifier(userId))
 
     override fun rereadAccountTokens() {
         userIdsWithUnreadTokens.toList().forEach { userId ->
@@ -774,6 +777,8 @@ class AuthDiskSourceImpl(
             while (true) {
                 val current = getAccountTokens(userId = userId)
                 if (current == tokens) break
+                // Stored, but not to be opened just now: that is no sign-out. The next call goes on.
+                if (current == null && hasStoredAccountTokens(userId = userId)) break
                 flow.tryEmit(current)
                 tokens = current ?: break
             }
@@ -796,6 +801,7 @@ class AuthDiskSourceImpl(
             key = ACCOUNT_TOKENS_KEY.appendIdentifier(userId),
             value = accountTokens?.let { json.encodeToString(it) },
         )
+        userIdsWithUnreadTokens -= userId
         getMutableAccountTokensFlow(userId = userId).tryEmit(accountTokens)
     }
 

@@ -71,6 +71,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -179,6 +180,69 @@ class VaultLockManagerTest {
             @SuppressLint("UnspecifiedRegisterReceiverFlag")
             context.registerReceiver(any(), any())
         }
+    }
+
+    @Test
+    fun `first creation should sign out on timeout although the tokens cannot be opened yet`() {
+        setAccountTokens()
+        fakeAuthDiskSource.userState = MOCK_USER_STATE
+        fakeAuthDiskSource.areAccountTokensUnreadable = true
+        mutableVaultTimeoutStateFlow.value = VaultTimeout.FifteenMinutes
+        mutableVaultTimeoutActionStateFlow.value = VaultTimeoutAction.LOGOUT
+
+        fakeAppStateManager.appCreationState = AppCreationState.Created(isAutoFill = false)
+        fakeAuthDiskSource.areAccountTokensUnreadable = false
+        fakeAppStateManager.appForegroundState = AppForegroundState.FOREGROUNDED
+
+        verify(exactly = 1) {
+            userLogoutManager.softLogout(userId = USER_ID, reason = LogoutReason.Timeout)
+        }
+    }
+
+    @Test
+    fun `first creation should not sign out an account without stored tokens`() {
+        fakeAuthDiskSource.userState = MOCK_USER_STATE
+        mutableVaultTimeoutActionStateFlow.value = VaultTimeoutAction.LOGOUT
+
+        fakeAppStateManager.appCreationState = AppCreationState.Created(isAutoFill = false)
+
+        verify(exactly = 0) { userLogoutManager.softLogout(userId = any(), reason = any()) }
+    }
+
+    @Test
+    fun `tokens should be read again on the IO dispatcher only`() {
+        val io = StandardTestDispatcher()
+        val appStateManager = FakeAppStateManager()
+        VaultLockManagerImpl(
+            lifecycleGate = VaultKeyringLifecycleGate(),
+            context = mockk { every { registerReceiver(any(), any()) } returns null },
+            clock = FIXED_CLOCK,
+            realtimeManager = realtimeManager,
+            authDiskSource = fakeAuthDiskSource,
+            authSdkSource = authSdkSource,
+            vaultSdkSource = vaultSdkSource,
+            settingsRepository = settingsRepository,
+            appStateManager = appStateManager,
+            userLogoutManager = userLogoutManager,
+            trustedDeviceManager = trustedDeviceManager,
+            dispatcherManager = FakeDispatcherManager(io = io, unconfined = testDispatcher),
+            kdfManager = kdfManager,
+            pinProtectedUserKeyManager = pinProtectedUserKeyManager,
+            passwordPolicyManager = passwordPolicyManager,
+            keyRotationManager = keyRotationManager,
+        )
+        io.scheduler.runCurrent()
+        val previousCount = fakeAuthDiskSource.rereadAccountTokensCount
+
+        appStateManager.appCreationState = AppCreationState.Created(isAutoFill = false)
+        assertEquals(previousCount, fakeAuthDiskSource.rereadAccountTokensCount)
+        io.scheduler.runCurrent()
+        assertEquals(previousCount + 1, fakeAuthDiskSource.rereadAccountTokensCount)
+
+        appStateManager.appForegroundState = AppForegroundState.FOREGROUNDED
+        assertEquals(previousCount + 1, fakeAuthDiskSource.rereadAccountTokensCount)
+        io.scheduler.runCurrent()
+        assertEquals(previousCount + 2, fakeAuthDiskSource.rereadAccountTokensCount)
     }
 
     @Test

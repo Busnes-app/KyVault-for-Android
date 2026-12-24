@@ -2,6 +2,7 @@ package com.bitwarden.data.datasource.disk
 
 import android.app.Application
 import android.content.Context
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import com.bitwarden.core.data.manager.encryption.EncryptionManager
 import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.core.data.util.asSuccess
@@ -17,8 +18,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.security.InvalidKeyException
 import java.security.ProviderException
-import java.security.UnrecoverableKeyException
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 
@@ -49,9 +50,11 @@ class KeystoreEncryptedSharedPreferencesTest {
         }
     }
 
+    private var isMainThread = false
     private val keystoreEncryptedSharedPreferences = KeystoreEncryptedSharedPreferences(
         app = mockApplication,
         encryptionManager = mockEncryptionManager,
+        isMainThread = { isMainThread },
     )
 
     @Test
@@ -116,7 +119,7 @@ class KeystoreEncryptedSharedPreferencesTest {
             mockEncryptionManager.decrypt(alias = ALIAS, bytes = any())
         } returnsMany listOf(
             ProviderException("busy").asFailure(),
-            UnrecoverableKeyException("busy").asFailure(),
+            InvalidKeyException("busy", ProviderException()).asFailure(),
             VALUE.encodeToByteArray().asSuccess(),
         )
 
@@ -127,7 +130,15 @@ class KeystoreEncryptedSharedPreferencesTest {
     @Test
     fun `getString should not ask again when the key is gone or the value is damaged`() {
         keystoreEncryptedSharedPreferences.edit().putString(KEY, VALUE).apply()
-        listOf(IllegalStateException(), AEADBadTagException()).forEachIndexed { index, error ->
+        listOf(
+            IllegalStateException(),
+            AEADBadTagException(),
+            IndexOutOfBoundsException(),
+            InvalidKeyException(),
+            mockk<KeyPermanentlyInvalidatedException>(relaxed = true) {
+                every { cause } returns ProviderException()
+            },
+        ).forEachIndexed { index, error ->
             every {
                 mockEncryptionManager.decrypt(alias = ALIAS, bytes = any())
             } returns error.asFailure()
@@ -138,6 +149,38 @@ class KeystoreEncryptedSharedPreferencesTest {
             }
         }
         assertTrue(keystoreEncryptedSharedPreferences.contains(KEY))
+    }
+
+    @Test
+    fun `getString should ask only once for a truncated value`() {
+        fakeSharedPreferences
+            .edit()
+            .putString(KEY, Base64.getEncoder().encodeToString(ByteArray(27)))
+            .apply()
+        assertAskedOnceWhileBusy()
+    }
+
+    @Test
+    fun `getString should ask only once on the main thread`() {
+        keystoreEncryptedSharedPreferences.edit().putString(KEY, VALUE).apply()
+        isMainThread = true
+        assertAskedOnceWhileBusy()
+    }
+
+    @Test
+    fun `getString should stop asking when its thread is interrupted`() {
+        keystoreEncryptedSharedPreferences.edit().putString(KEY, VALUE).apply()
+        Thread.currentThread().interrupt()
+        assertAskedOnceWhileBusy()
+        assertTrue(Thread.interrupted())
+    }
+
+    private fun assertAskedOnceWhileBusy() {
+        every {
+            mockEncryptionManager.decrypt(alias = ALIAS, bytes = any())
+        } returns ProviderException("busy").asFailure()
+        assertNull(keystoreEncryptedSharedPreferences.getString(KEY, null))
+        verify(exactly = 1) { mockEncryptionManager.decrypt(alias = ALIAS, bytes = any()) }
     }
 
     @Test

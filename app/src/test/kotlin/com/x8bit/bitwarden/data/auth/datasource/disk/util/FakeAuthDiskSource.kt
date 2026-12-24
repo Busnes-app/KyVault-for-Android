@@ -31,6 +31,9 @@ class FakeAuthDiskSource : AuthDiskSource {
     private val mutablePoliciesFlowMap =
         mutableMapOf<String, MutableSharedFlow<List<SyncResponseJson.Policy>?>>()
     var rereadAccountTokensCount = 0
+
+    /** Stored tokens stay stored, but can't be opened. */
+    var areAccountTokensUnreadable = false
     private val mutableAccountTokensFlowMap =
         mutableMapOf<String, MutableSharedFlow<AccountTokensJson?>>()
     private val mutableShowImportLoginsFlowMap = mutableMapOf<String, MutableSharedFlow<Boolean?>>()
@@ -394,7 +397,10 @@ class FakeAuthDiskSource : AuthDiskSource {
     }
 
     override fun getAccountTokens(userId: String): AccountTokensJson? =
-        storedAccountTokens[userId]
+        storedAccountTokens[userId].takeUnless { areAccountTokensUnreadable }
+
+    override fun hasStoredAccountTokens(userId: String): Boolean =
+        storedAccountTokens[userId] != null
 
     override fun rereadAccountTokens() {
         rereadAccountTokensCount++

@@ -1420,21 +1420,7 @@ class AuthDiskSourceTest {
         val tokens = AccountTokensJson(accessToken = "accessToken", refreshToken = "refreshToken")
         authDiskSource.storeAccountTokens(userId = userId, accountTokens = tokens)
         var isBusy = true
-        val source = AuthDiskSourceImpl(
-            encryptedSharedPreferences = fakeEncryptedSharedPreferences,
-            keystoreEncryptedPreferences = object :
-                SharedPreferences by fakeKeystoreEncryptedPreferences {
-                override fun getString(key: String?, defValue: String?): String? =
-                    if (isBusy) {
-                        defValue
-                    } else {
-                        fakeKeystoreEncryptedPreferences.getString(key.orEmpty(), defValue)
-                    }
-            },
-            sharedPreferences = fakeSharedPreferences,
-            legacySecureStorageMigrator = legacySecureStorageMigrator,
-            json = json,
-        )
+        val source = sourceWithBusyKeystore { isBusy }
 
         source.getAccountTokensFlow(userId = userId).test {
             assertNull(awaitItem())
@@ -1448,6 +1434,83 @@ class AuthDiskSourceTest {
             expectNoEvents()
         }
     }
+
+    @Test
+    fun `rereadAccountTokens should not emit null while the tokens are stored`() = runTest {
+        val userId = "mockUserId"
+        val tokens = AccountTokensJson(accessToken = "accessToken", refreshToken = "refreshToken")
+        authDiskSource.storeAccountTokens(userId = userId, accountTokens = tokens)
+        // Busy for the first read, and again right after the first good one.
+        val isBusy = ArrayDeque(listOf(true, false, true))
+        val source = sourceWithBusyKeystore { isBusy.removeFirstOrNull() ?: false }
+
+        source.getAccountTokensFlow(userId = userId).test {
+            assertNull(awaitItem())
+            source.rereadAccountTokens()
+            assertEquals(tokens, awaitItem())
+            expectNoEvents()
+
+            // Removed for real.
+            authDiskSource.storeAccountTokens(userId = userId, accountTokens = null)
+            assertFalse(source.hasStoredAccountTokens(userId = userId))
+            source.rereadAccountTokens()
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `rereadAccountTokens should emit although another read was faster`() = runTest {
+        val userId = "mockUserId"
+        val tokens = AccountTokensJson(accessToken = "accessToken", refreshToken = "refreshToken")
+        authDiskSource.storeAccountTokens(userId = userId, accountTokens = tokens)
+        var isBusy = true
+        val source = sourceWithBusyKeystore { isBusy }
+
+        source.getAccountTokensFlow(userId = userId).test {
+            assertNull(awaitItem())
+            assertTrue(source.hasStoredAccountTokens(userId = userId))
+            isBusy = false
+            assertEquals(tokens, source.getAccountTokens(userId = userId))
+            source.rereadAccountTokens()
+            assertEquals(tokens, awaitItem())
+        }
+    }
+
+    @Test
+    fun `rereadAccountTokens should leave an account alone whose tokens were stored anew`() =
+        runTest {
+            val userId = "mockUserId"
+            val tokens = AccountTokensJson(accessToken = "accessToken", refreshToken = "token")
+            authDiskSource.storeAccountTokens(userId = userId, accountTokens = tokens)
+            var isBusy = true
+            val source = sourceWithBusyKeystore { isBusy }
+
+            source.getAccountTokensFlow(userId = userId).test {
+                assertNull(awaitItem())
+                isBusy = false
+                val newTokens = tokens.copy(accessToken = "newAccessToken")
+                source.storeAccountTokens(userId = userId, accountTokens = newTokens)
+                assertEquals(newTokens, awaitItem())
+                source.rereadAccountTokens()
+                expectNoEvents()
+            }
+        }
+
+    private fun sourceWithBusyKeystore(isBusy: () -> Boolean) = AuthDiskSourceImpl(
+        encryptedSharedPreferences = fakeEncryptedSharedPreferences,
+        keystoreEncryptedPreferences = object :
+            SharedPreferences by fakeKeystoreEncryptedPreferences {
+            override fun getString(key: String?, defValue: String?): String? =
+                if (isBusy()) {
+                    defValue
+                } else {
+                    fakeKeystoreEncryptedPreferences.getString(key.orEmpty(), defValue)
+                }
+        },
+        sharedPreferences = fakeSharedPreferences,
+        legacySecureStorageMigrator = legacySecureStorageMigrator,
+        json = json,
+    )
 
     @Test
     fun `rereadAccountTokens should not emit for a user without stored tokens`() = runTest {
