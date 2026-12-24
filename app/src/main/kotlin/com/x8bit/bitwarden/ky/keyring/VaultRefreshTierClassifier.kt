@@ -6,7 +6,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * Classifies a failed token refresh of a Krotri keyring account. No tier deletes anything.
+ * Classifies a failed token refresh of a Krotri keyring account. Only [Tier.ENDED] can delete
+ * anything.
  *
  * The Vault server answers every refused refresh with `400 {"error":"invalid_grant"}`, so only
  * that counts as a refusal. Anything else comes from a fault or from something in between.
@@ -14,9 +15,14 @@ import kotlinx.serialization.json.contentOrNull
 object VaultRefreshTierClassifier {
 
     enum class Tier {
+        /** `ky_error: "device_revoked"`: the account was disabled or removed. */
+        ENDED,
+
+        /** `ky_error: "org_not_active"`: access pauses until the organisation is active again. */
+        SUSPENDED,
+
         /**
-         * The server refused the session: access pauses until a new sign-in. This includes
-         * `ky_error: "device_revoked"`, because no second endpoint confirms a revocation.
+         * The server refused the session without those reasons (`signed_out` too): access pauses until a new sign-in.
          */
         REFUSED,
 
@@ -45,6 +51,8 @@ object VaultRefreshTierClassifier {
     ): Tier = when {
         statusCode != HTTP_BAD_REQUEST || error != "invalid_grant" -> Tier.UNAVAILABLE
         kyError == "session_expired" -> Tier.EXPIRED
+        kyError == "device_revoked" -> Tier.ENDED
+        kyError == "org_not_active" -> Tier.SUSPENDED
         else -> Tier.REFUSED
     }
 

@@ -14,6 +14,7 @@ import com.x8bit.bitwarden.data.platform.manager.event.OrganizationEventManager
 import com.x8bit.bitwarden.data.platform.manager.network.NetworkConfigManager
 import com.x8bit.bitwarden.data.platform.manager.restriction.RestrictionManager
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
+import com.x8bit.bitwarden.ky.keyring.VaultAccessCheck
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import timber.log.Timber
@@ -52,6 +53,9 @@ class BitwardenApplication : Application(), SingletonImageLoader.Factory {
     lateinit var restrictionManager: RestrictionManager
 
     @Inject
+    lateinit var vaultAccessCheck: VaultAccessCheck
+
+    @Inject
     lateinit var environmentRepository: EnvironmentRepository
 
     @Inject
@@ -63,6 +67,7 @@ class BitwardenApplication : Application(), SingletonImageLoader.Factory {
         // override the environmentRepository values.
         restrictionManager.initialize()
         environmentRepository.initialize()
+        vaultAccessCheck.initialize()
     }
 
     override fun onLowMemory() {

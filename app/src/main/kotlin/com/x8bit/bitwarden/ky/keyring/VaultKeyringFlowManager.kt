@@ -998,7 +998,7 @@ class VaultKeyringFlowManager(
                                 }
                                 throw e
                             }
-                            accountStore.confirmAccess(access)
+                            accountStore.confirmAccess(userId, access)
                             // Advance the per-UUID registration epoch only at the atomic commit
                             // point (after kind, provenance, tokens, and userState have all committed)
                             // so a failed or cancelled sign-in never skips a queued logout vault

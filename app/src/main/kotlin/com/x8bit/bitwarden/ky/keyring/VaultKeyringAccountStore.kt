@@ -2,8 +2,11 @@ package com.x8bit.bitwarden.ky.keyring
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -92,6 +95,12 @@ class VaultKeyringAccountStore(
         REFUSED,
 
         /**
+         * The server said that the organisation is suspended. A successful refresh or a new sign-in
+         * ends this.
+         */
+        SUSPENDED,
+
+        /**
          * No success for [VaultAccessClock.LIMIT_MS]. A successful refresh or a new sign-in ends
          * this, nothing else does.
          */
@@ -105,6 +114,15 @@ class VaultKeyringAccountStore(
         val endsWithSuccess: Boolean get() = this != REFUSED
     }
 
+    /** What the user is told about an account that the server ended. */
+    enum class EndedNotice {
+        /** Its data is being deleted, or could not all be deleted yet. */
+        INCOMPLETE,
+
+        /** Its data is verified gone. */
+        DELETED,
+    }
+
     private val stateLock = Any()
     private val accountCreationMutex = Mutex()
     private val inProgressRegistrations = mutableSetOf<String>()
@@ -116,6 +134,11 @@ class VaultKeyringAccountStore(
 
     /** Monotonic revision emitted whenever keyring account metadata is saved or cleared. */
     val changesFlow: StateFlow<Long> = _changesFlow.asStateFlow()
+
+    private val mutableFinishedSignOutFlow = bufferedMutableSharedFlow<Unit>()
+
+    /** Emits whenever the data of a signed-out or ended account is verified gone. */
+    val finishedSignOutFlow: SharedFlow<Unit> = mutableFinishedSignOutFlow.asSharedFlow()
 
     init {
         loadPendingWipeMarkersLocked()
@@ -377,9 +400,28 @@ class VaultKeyringAccountStore(
      * can't be written, the deleted time of the last success keeps the account closed after a
      * restart. Returns `false` if neither reached the disk; access is closed until then anyway.
      */
-    fun recordRefusal(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+    fun recordRefusal(vaultUserUuid: String): Boolean = recordPause(
+        vaultUserUuid = vaultUserUuid,
+        prefix = REFUSED_PREFIX,
+        // The latest refusal gives the reason, and this one names no organisation.
+        replacedPrefix = SUSPENDED_PREFIX,
+    )
+
+    /**
+     * As [recordRefusal], because the organisation is suspended. An earlier refusal stays and
+     * counts first.
+     */
+    fun recordSuspension(vaultUserUuid: String): Boolean =
+        recordPause(vaultUserUuid = vaultUserUuid, prefix = SUSPENDED_PREFIX)
+
+    private fun recordPause(
+        vaultUserUuid: String,
+        prefix: String,
+        replacedPrefix: String? = null,
+    ): Boolean = synchronized(stateLock) {
         val isWritten = prefs.edit()
-            .putBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), true)
+            .putBoolean(accessKey(prefix, vaultUserUuid), true)
+            .apply { replacedPrefix?.let { remove(accessKey(it, vaultUserUuid)) } }
             .commit()
         val isClosed = accessClock?.close(VaultKeyringUuid.canonicalize(vaultUserUuid)) == true
         isWritten || isClosed
@@ -400,9 +442,14 @@ class VaultKeyringAccountStore(
         accessClock?.prepare(userId = VaultKeyringUuid.canonicalize(vaultUserUuid), at = it)
     }
 
-    /** Lets the [prepared] success count. A recorded refusal stays. */
-    fun confirmAccess(prepared: VaultAccessClock.Prepared?) {
+    /**
+     * Lets the [prepared] success of [vaultUserUuid] count. This ends a suspension, also when the
+     * time could not be written; a recorded refusal stays.
+     */
+    fun confirmAccess(vaultUserUuid: String, prepared: VaultAccessClock.Prepared?) {
         synchronized(stateLock) {
+            val suspendedKey = accessKey(SUSPENDED_PREFIX, vaultUserUuid)
+            if (prefs.contains(suspendedKey)) prefs.edit().remove(suspendedKey).commit()
             prepared?.let { accessClock?.confirm(it) }
         }
     }
@@ -410,11 +457,15 @@ class VaultKeyringAccountStore(
     /** Returns why access to [vaultUserUuid] is paused, or `null` when it is not. */
     fun accessPause(vaultUserUuid: String): AccessPause? = synchronized(stateLock) {
         when {
+            // First, because a success ends every other pause and only a new sign-in ends this one.
             prefs.getBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), false) -> AccessPause.REFUSED
             // Its data is about to be deleted, so nothing may use it any more.
             isKeyringAccount(vaultUserUuid) && isSignOutPending(vaultUserUuid) -> {
                 AccessPause.REFUSED
             }
+            prefs.getBoolean(accessKey(SUSPENDED_PREFIX, vaultUserUuid), false) ->
+                AccessPause.SUSPENDED
+
             accessTimeLeftMs(vaultUserUuid) != 0L -> null
             accessClock?.isWaitingAfterRestart(
                 VaultKeyringUuid.canonicalize(vaultUserUuid),
@@ -432,6 +483,16 @@ class VaultKeyringAccountStore(
         accessClock
             ?.takeIf { isKeyringAccount(vaultUserUuid) }
             ?.timeLeftMs(VaultKeyringUuid.canonicalize(vaultUserUuid))
+    }
+
+    /**
+     * Whether the last success of [vaultUserUuid] is so old that the server would soon end the
+     * sign-in as unused. Never after a refusal, which only a new sign-in ends.
+     */
+    fun isRefreshDue(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        val timeLeftMs = accessTimeLeftMs(vaultUserUuid) ?: return@synchronized false
+        timeLeftMs <= VaultAccessClock.LIMIT_MS - REFRESH_AFTER_MS &&
+            accessPause(vaultUserUuid) != AccessPause.REFUSED
     }
 
     /**
@@ -478,6 +539,27 @@ class VaultKeyringAccountStore(
         synchronized(stateLock) {
             prefs.edit().remove(accessKey(SIGN_OUT_PREFIX, vaultUserUuid)).commit()
         }
+        mutableFinishedSignOutFlow.tryEmit(Unit)
+    }
+
+    /** Remembers to tell the user that [vaultUserUuid] has ended and is deleted. */
+    fun recordEndedNotice(vaultUserUuid: String) {
+        synchronized(stateLock) {
+            prefs.edit()
+                .putString(ENDED_NOTICE_KEY, VaultKeyringUuid.canonicalize(vaultUserUuid))
+                .commit()
+        }
+    }
+
+    /**
+     * Returns what the user should be told now about an ended account, or `null`. Nothing calls it
+     * deleted before all of it is verified gone; until then the notice stays recorded.
+     */
+    fun takeEndedNotice(): EndedNotice? = synchronized(stateLock) {
+        val userId = prefs.getString(ENDED_NOTICE_KEY, null) ?: return@synchronized null
+        if (isSignOutPending(userId)) return@synchronized EndedNotice.INCOMPLETE
+        prefs.edit().remove(ENDED_NOTICE_KEY).commit()
+        EndedNotice.DELETED
     }
 
     /**
@@ -490,20 +572,28 @@ class VaultKeyringAccountStore(
             val refusedKey = accessKey(REFUSED_PREFIX, vaultUserUuid)
             val signOutKey = accessKey(SIGN_OUT_PREFIX, vaultUserUuid)
             val signInKey = accessKey(SIGN_IN_PREFIX, vaultUserUuid)
+            val suspendedKey = accessKey(SUSPENDED_PREFIX, vaultUserUuid)
             val wasRefused = prefs.getBoolean(refusedKey, false)
+            val wasSuspended = prefs.getBoolean(suspendedKey, false)
             val previousSignOut = prefs.getString(signOutKey, null)
             val previousSignIn = prefs.getString(signInKey, null)
+            val previousNotice = prefs.getString(ENDED_NOTICE_KEY, null)
             val isWritten = prefs.edit()
                 .remove(refusedKey)
+                .remove(suspendedKey)
                 .remove(signOutKey)
+                // A notice about an earlier account must not look like one about this one.
+                .remove(ENDED_NOTICE_KEY)
                 .putString(signInKey, UUID.randomUUID().toString())
                 .commit()
             if (!isWritten) {
                 // A failed commit has still changed the values in memory.
                 prefs.edit()
                     .apply { if (wasRefused) putBoolean(refusedKey, true) }
+                    .apply { if (wasSuspended) putBoolean(suspendedKey, true) }
                     .putString(signOutKey, previousSignOut)
                     .putString(signInKey, previousSignIn)
+                    .putString(ENDED_NOTICE_KEY, previousNotice)
                     .commit()
                 throw VaultKeyringException(
                     VaultKeyringErrorCode.UNAVAILABLE,
@@ -969,6 +1059,7 @@ class VaultKeyringAccountStore(
                 editor.remove(key(id, field))
             }
             editor.remove(accessKey(REFUSED_PREFIX, id))
+            editor.remove(accessKey(SUSPENDED_PREFIX, id))
             editor.remove(accessKey(SIGN_IN_PREFIX, id))
         }
         accessClock?.close(canonicalId)
@@ -977,6 +1068,9 @@ class VaultKeyringAccountStore(
     private fun key(userId: String, field: String): String = "$KEY_PREFIX${userId}_$field"
 
     companion object {
+        /** The server ends a sign-in after 8 hours without a refresh; the check runs hourly. */
+        internal const val REFRESH_AFTER_MS: Long = 6L * 60L * 60L * 1000L
+
         private const val PREFS_NAME = "ky_vault_keyring_meta"
         private const val PENDING_WIPE_DIR_NAME = "ky_vault_keyring_pending_wipes"
         private const val WIPE_ALL_MARKER_NAME = "wipe_all.pending"
@@ -986,6 +1080,8 @@ class VaultKeyringAccountStore(
 
         // Outside KEY_PREFIX, so these never count as part of a kind record.
         private const val REFUSED_PREFIX = "vault_access_refused_"
+        private const val SUSPENDED_PREFIX = "vault_access_suspended_"
+        private const val ENDED_NOTICE_KEY = "vault_ended_notice"
         private const val SIGN_IN_PREFIX = "vault_sign_in_id_"
         private const val SIGN_OUT_PREFIX = "vault_sign_out_pending_"
 

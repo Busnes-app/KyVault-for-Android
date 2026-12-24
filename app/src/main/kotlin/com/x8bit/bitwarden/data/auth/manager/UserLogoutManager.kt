@@ -29,8 +29,16 @@ interface UserLogoutManager {
     fun softLogout(userId: String, reason: LogoutReason)
 
     /**
-     * Locks a Krotri keyring account until the user signs in to it again. Deletes nothing: its
+     * Locks a Krotri keyring account until the user signs in to it again, or for
+     * [LogoutReason.OrganizationSuspended] until the server accepts it again. Deletes nothing: its
      * cached key, tokens and encrypted vault stay on the device.
      */
     fun pauseKeyringAccount(userId: String, reason: LogoutReason)
+
+    /**
+     * Deletes the local data of a Krotri keyring account because the server confirmed that it was
+     * disabled or removed. Only pauses it while that is switched off, or if the deletion can't be
+     * recorded first; the next answer tries again.
+     */
+    fun endKeyringAccount(userId: String)
 }

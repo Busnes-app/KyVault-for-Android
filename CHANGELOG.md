@@ -21,6 +21,7 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 
 ### Fixed
 - If the Android Keystore can't be read for a moment, the app tries again instead of showing the account as signed out. If it takes longer, the account is back once you return to the app.
+- Krotri accounts: the app asks the server once an hour, also in the background, whether the account still has access.
 - An account whose key settings this app can't use (Argon2id: 16 to 1024 MB of memory, 2 to 10 iterations and a parallelism of 1 to 16 are supported; PBKDF2: 5,000 to 2,000,000 iterations) gets a message that says what to change in the web vault. It doesn't count as a wrong password.
 - The app tells the server which Bitwarden client version it is built from, so the server also sends SSH key items. The Krotri sign-in names that version too.
 - Each sign-in uses one server from start to finish, and each account uses its own server settings for requests, device approval, push registration and the password hint.

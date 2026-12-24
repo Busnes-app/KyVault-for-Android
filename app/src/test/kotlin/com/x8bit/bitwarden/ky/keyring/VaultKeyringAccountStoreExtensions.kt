@@ -4,7 +4,7 @@ package com.x8bit.bitwarden.ky.keyring
 internal fun VaultKeyringAccountStore.acceptNow(
     userId: String,
     at: VaultAccessClock.PhoneTime? = currentTime(),
-) = prepareAccess(userId, at).use { confirmAccess(it) }
+) = prepareAccess(userId, at).use { confirmAccess(userId, it) }
 
 /** The last steps of a complete sign-in of [userId]. */
 internal fun VaultKeyringAccountStore.completeSignIn(userId: String) {

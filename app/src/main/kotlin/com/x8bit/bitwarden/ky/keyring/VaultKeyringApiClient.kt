@@ -37,7 +37,13 @@ import java.util.concurrent.TimeUnit
 class VaultKeyringApiClient(
     private val httpClient: OkHttpClient = defaultHttpClient(),
     private val json: Json = defaultJson(),
+    private val deviceStatusLimitMs: Long = 30_000L,
 ) {
+    @Serializable
+    private data class DeviceStatusRequest(
+        @SerialName("refresh_token") val refreshToken: String,
+    )
+
     @Serializable
     data class NativeStartRequest(
         @SerialName("keyring_pk") val keyringPk: String,
@@ -167,6 +173,30 @@ class VaultKeyringApiClient(
         data class Found(val envelope: KeyringEnvelopeResponse) : GetKeyringOutcome()
         data object NotInitialized : GetKeyringOutcome()
         data class Failed(val statusCode: Int, val message: String) : GetKeyringOutcome()
+    }
+
+    /**
+     * Asks whether the sign-in with this refresh token still has access, without using the token
+     * up. Returns the HTTP status, or `null` without an answer.
+     */
+    fun deviceStatus(origin: String, refreshToken: String): Int? {
+        val body = json
+            .encodeToString(DeviceStatusRequest.serializer(), DeviceStatusRequest(refreshToken))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val req = Request.Builder()
+            .url("${origin.trimEnd('/')}/api/tenancy/device-status")
+            .header("Cache-Control", "no-store")
+            .post(body)
+            .build()
+        return try {
+            httpClient
+                .newCall(req)
+                .apply { timeout().timeout(deviceStatusLimitMs, TimeUnit.MILLISECONDS) }
+                .execute()
+                .use { it.code }
+        } catch (_: IOException) {
+            null
+        }
     }
 
     fun nativeStart(
