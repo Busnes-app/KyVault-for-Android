@@ -1099,6 +1099,35 @@ class AuthRepositoryTest {
     }
 
     @Test
+    fun `refreshAccessTokenSynchronously for one account does not wait for another one`() {
+        fakeAuthDiskSource.storeAccountTokens(userId = USER_ID_1, accountTokens = ACCOUNT_TOKENS_1)
+        fakeAuthDiskSource.storeAccountTokens(userId = USER_ID_2, accountTokens = ACCOUNT_TOKENS_2)
+        fakeAuthDiskSource.userState = MULTI_USER_STATE
+        val hasStarted = CountDownLatch(1)
+        val mayEnd = CountDownLatch(1)
+        every { identityService.refreshTokenSynchronously(USER_ID_1, any()) } answers {
+            hasStarted.countDown()
+            mayEnd.await(10, TimeUnit.SECONDS)
+            REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+        }
+        every {
+            identityService.refreshTokenSynchronously(USER_ID_2, any())
+        } returns REFRESH_TOKEN_RESPONSE_JSON.asSuccess()
+
+        val first = thread { repository.refreshAccessTokenSynchronously(USER_ID_1) }
+        try {
+            assertTrue(hasStarted.await(10, TimeUnit.SECONDS))
+            val second = thread { repository.refreshAccessTokenSynchronously(USER_ID_2) }
+            second.join(5_000L)
+            assertFalse(second.isAlive)
+            assertTrue(first.isAlive)
+        } finally {
+            mayEnd.countDown()
+            first.join()
+        }
+    }
+
+    @Test
     fun `refreshAccessTokenSynchronously returns success and sets account tokens`() = runTest {
         val updatedAccountTokens = AccountTokensJson(
             accessToken = ACCESS_TOKEN_2,

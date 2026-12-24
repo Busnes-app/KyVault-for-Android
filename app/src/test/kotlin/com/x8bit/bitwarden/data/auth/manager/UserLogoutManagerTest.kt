@@ -668,12 +668,12 @@ class UserLogoutManagerTest {
     )
 
     @Test
-    fun `same refusal heard again does not end a sign-in under way, another one does`() {
+    fun `same refusal heard again does not end a sign-in under way, a new one does`() {
         val gate = VaultKeyringLifecycleGate()
         val store = createKeyringStore(prefs = FakeSharedPreferences())
         every { authDiskSource.userState } returns MULTI_USER_STATE
         val manager = createKeyringManager(store = store, gate = gate)
-        for (reason in listOf(LogoutReason.InvalidGrant, LogoutReason.OrganizationSuspended)) {
+        for (reason in listOf(LogoutReason.OrganizationSuspended, LogoutReason.InvalidGrant)) {
             val before = gate.withGate { gate.captureSessionSnapshot(USER_ID_1) }
             manager.pauseKeyringAccount(userId = USER_ID_1, reason = reason)
             assertFalse(gate.withGate { gate.isSessionCurrent(before) })
@@ -682,7 +682,15 @@ class UserLogoutManagerTest {
             manager.pauseKeyringAccount(userId = USER_ID_1, reason = reason)
             assertTrue(gate.withGate { gate.isSessionCurrent(signIn) })
         }
-        assertEquals(VaultKeyringAccountStore.AccessPause.SUSPENDED, store.accessPause(USER_ID_1))
+
+        // A refusal already asks for a new sign-in, which a suspension must not end either.
+        val signIn = gate.withGate { gate.captureSessionSnapshot(USER_ID_1) }
+        manager.pauseKeyringAccount(
+            userId = USER_ID_1,
+            reason = LogoutReason.OrganizationSuspended,
+        )
+        assertTrue(gate.withGate { gate.isSessionCurrent(signIn) })
+        assertEquals(VaultKeyringAccountStore.AccessPause.REFUSED, store.accessPause(USER_ID_1))
     }
 
     @Test

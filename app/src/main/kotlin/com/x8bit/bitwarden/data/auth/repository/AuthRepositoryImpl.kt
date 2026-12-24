@@ -154,6 +154,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.time.Clock
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Singleton
 
 /**
@@ -216,7 +217,7 @@ internal class AuthRepositoryImpl(
      * A scope intended for use when operating asynchronously.
      */
     private val ioScope = CoroutineScope(dispatcherManager.io)
-    private val refreshLock = Any()
+    private val refreshLocks = ConcurrentHashMap<String, Any>()
 
     private val signInMutex = Mutex()
 
@@ -705,10 +706,13 @@ internal class AuthRepositoryImpl(
         orgIdentifier = organizationIdentifier,
     )
 
-    // One refresh at a time: a second one would send a token that the first has just replaced.
+    // One refresh at a time for each account: a second one would send a token that the first has
+    // just replaced. Other accounts don't wait for it.
     override fun refreshAccessTokenSynchronously(
         userId: String,
-    ): Result<String> = synchronized(refreshLock) { refreshAccessToken(userId = userId) }
+    ): Result<String> = synchronized(refreshLocks.computeIfAbsent(userId) { Any() }) {
+        refreshAccessToken(userId = userId)
+    }
 
     @Suppress("LongMethod")
     private fun refreshAccessToken(userId: String): Result<String> {

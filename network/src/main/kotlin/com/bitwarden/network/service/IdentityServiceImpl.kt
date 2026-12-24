@@ -25,11 +25,16 @@ import com.bitwarden.network.util.getNetworkErrorCodeOrNull
 import com.bitwarden.network.util.parseErrorBodyOrNull
 import com.bitwarden.network.util.toResult
 import kotlinx.serialization.json.Json
+import java.util.concurrent.TimeUnit
+
+// For the whole call: callers wait for it, and other accounts may wait for them.
+private const val REFRESH_LIMIT_MS: Long = 30_000L
 
 internal class IdentityServiceImpl(
     private val unauthenticatedIdentityApi: UnauthenticatedIdentityApi,
     private val json: Json,
     private val deviceModelProvider: DeviceModelProvider = DeviceModelProvider(),
+    private val refreshLimitMs: Long = REFRESH_LIMIT_MS,
 ) : IdentityService {
 
     override suspend fun preLogin(
@@ -116,6 +121,7 @@ internal class IdentityServiceImpl(
             refreshToken = refreshToken,
             userIdTag = AuthenticatedUserIdTag(userId = userId),
         )
+        .apply { timeout().timeout(refreshLimitMs, TimeUnit.MILLISECONDS) }
         .executeForNetworkResult()
         .toResult()
         .recoverCatching { throwable ->

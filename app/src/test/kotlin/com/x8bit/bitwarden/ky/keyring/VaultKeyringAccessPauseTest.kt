@@ -193,7 +193,7 @@ class VaultKeyringAccessPauseTest {
     }
 
     @Test
-    fun `suspension ends with the next success and the latest refusal gives the reason`() {
+    fun `suspension ends with the next success and a refusal counts first`() {
         val store = createSignedInStore()
         assertTrue(store.recordSuspension(USER_A))
         assertEquals(AccessPause.SUSPENDED, restart().accessPause(USER_A))
@@ -206,7 +206,8 @@ class VaultKeyringAccessPauseTest {
 
         // An earlier refusal is not forgotten when the organisation is active again.
         store.recordSuspension(USER_A)
-        assertEquals(AccessPause.SUSPENDED, restart().accessPause(USER_A))
+        assertEquals(AccessPause.REFUSED, store.accessPause(USER_A))
+        assertEquals(AccessPause.REFUSED, restart().accessPause(USER_A))
         store.acceptNow(USER_A)
         assertEquals(AccessPause.REFUSED, restart().accessPause(USER_A))
 

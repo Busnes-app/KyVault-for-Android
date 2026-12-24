@@ -41,6 +41,14 @@ private const val SIGN_OUT_NOT_STARTED_MESSAGE: String =
 /**
  * Off until the server has a code of its own for sessions that somebody ended by hand, which now
  * look like a removed account.
+ *
+ * Before this is switched on:
+ * - The deletion needs scheduled work of its own. Ending the last account also ends the timetable
+ *   of the hourly check, which is what waits for the deletion now.
+ * - An ended account needs its own complete deletion, checked store by store. A sign-out keeps
+ *   some settings of the account on purpose.
+ * - The note about an ended account needs one record per account, and a sign-in may clear only the
+ *   note of its own account.
  */
 private const val IS_ENDED_ACCOUNT_ERASED: Boolean = false
 
@@ -160,8 +168,10 @@ internal class UserLogoutManagerImpl(
         val store = vaultKeyringAccountStore
         val isSuspension = reason is LogoutReason.OrganizationSuspended
         val pause = if (isSuspension) AccessPause.SUSPENDED else AccessPause.REFUSED
-        // The hourly check hears the same answer again. That must not end a sign-in under way.
-        if (store != null && store.accessPause(userId) == pause) return
+        // The hourly check hears the same answer again. That must not end a sign-in under way. A
+        // refusal already asks for a new sign-in, so a suspension adds nothing to it.
+        val current = store?.accessPause(userId)
+        if (current == pause || current == AccessPause.REFUSED) return
         lifecycleGate.requestAccountInvalidation(userId)
         lifecycleGate.withGate {
             lifecycleGate.bumpAccountInvalidatedInsideGate(userId)

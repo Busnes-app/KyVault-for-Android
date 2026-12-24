@@ -5,6 +5,7 @@ import android.os.SystemClock
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.core.data.manager.toast.ToastManager
 import com.bitwarden.data.manager.appstate.AppStateManager
+import com.x8bit.bitwarden.BuildConfig
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.auth.datasource.sdk.AuthSdkSource
 import com.x8bit.bitwarden.data.auth.manager.UserStateManager
@@ -97,6 +98,7 @@ object VaultKeyringModule {
         appStateManager: AppStateManager,
         toastManager: ToastManager,
         dispatcherManager: DispatcherManager,
+        apiClient: VaultKeyringApiClient,
     ): VaultAccessCheck = VaultAccessCheck(
         authDiskSource = authDiskSource,
         authRepository = authRepository,
@@ -105,6 +107,12 @@ object VaultKeyringModule {
         toastManager = toastManager,
         schedule = WorkManagerAccessCheckSchedule(context = context),
         dispatcherManager = dispatcherManager,
+        requestStatus = { refreshToken ->
+            apiClient.deviceStatus(
+                origin = BuildConfig.HOSTED_VAULT_ORIGIN,
+                refreshToken = refreshToken,
+            )
+        },
     )
 
     @Provides

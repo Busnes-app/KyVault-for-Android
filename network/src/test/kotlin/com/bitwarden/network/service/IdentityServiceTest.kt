@@ -35,6 +35,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import retrofit2.create
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 class IdentityServiceTest : BaseServiceTest() {
 
@@ -285,6 +287,29 @@ class IdentityServiceTest : BaseServiceTest() {
             refreshToken = REFRESH_TOKEN,
         )
         assertTrue(result.getOrThrow() is RefreshTokenResponseJson.Unauthorized)
+    }
+
+    @Test
+    fun `refreshTokenSynchronously gives up on an answer that takes too long`() {
+        // Each byte arrives in time, so only a limit for the whole call ends this.
+        server.enqueue(
+            MockResponse()
+                .setBody(REFRESH_TOKEN_SUCCESS_JSON)
+                .throttleBody(8, 100, TimeUnit.MILLISECONDS),
+        )
+        val service = IdentityServiceImpl(
+            unauthenticatedIdentityApi = unauthenticatedIdentityApi,
+            json = json,
+            deviceModelProvider = deviceModelProvider,
+            refreshLimitMs = 300L,
+        )
+
+        val result = service.refreshTokenSynchronously(
+            userId = "user-id",
+            refreshToken = REFRESH_TOKEN,
+        )
+
+        assertTrue(result.exceptionOrNull() is IOException)
     }
 
     @Test

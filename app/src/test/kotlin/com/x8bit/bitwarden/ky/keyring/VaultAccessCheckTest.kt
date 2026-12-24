@@ -4,22 +4,18 @@ import androidx.work.BackoffPolicy
 import androidx.work.NetworkType
 import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
 import com.bitwarden.core.data.manager.toast.ToastManager
-import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.data.manager.appstate.AppStateManager
 import com.bitwarden.data.manager.appstate.model.AppForegroundState
-import com.bitwarden.network.model.BitwardenError
-import com.bitwarden.network.model.toBitwardenError
 import com.bitwarden.ui.platform.base.MainDispatcherExtension
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
-import io.mockk.mockkStatic
 import io.mockk.runs
-import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -48,6 +44,9 @@ class VaultAccessCheckTest {
         every { userState } answers { this@VaultAccessCheckTest.userStateFlow.value }
         every { this@mockk.userStateFlow } returns this@VaultAccessCheckTest.userStateFlow
         every { hasKeyringAccountProvenance(any()) } returns false
+        every { getAccountTokens(any()) } answers {
+            AccountTokensJson(accessToken = null, refreshToken = "token of ${firstArg<String>()}")
+        }
     }
     private val authRepository = mockk<AuthRepository> {
         every { refreshAccessTokenSynchronously(any()) } returns "token".asSuccess()
@@ -61,6 +60,8 @@ class VaultAccessCheckTest {
     private val toastManager = mockk<ToastManager> {
         every { show(message = any()) } just runs
     }
+    private val askedAbout = mutableListOf<String>()
+    private val statuses = mutableMapOf<String, Int?>()
     private val schedule = mockk<VaultAccessCheck.Schedule>(relaxed = true)
 
     @Test
@@ -89,38 +90,49 @@ class VaultAccessCheckTest {
 
         assertEquals(VaultAccessCheck.Outcome.DONE, createCheck(testDispatchers()).run())
 
-        verify(exactly = 1) {
-            authRepository.refreshAccessTokenSynchronously("krotri-1")
-            authRepository.refreshAccessTokenSynchronously("lost")
+        assertEquals(listOf("token of krotri-1", "token of lost"), askedAbout)
+    }
+
+    @Test
+    fun `account without a token is not asked about`() = runTest {
+        setAccounts("krotri-1")
+        every { authDiskSource.getAccountTokens(any()) } returns null
+
+        assertEquals(VaultAccessCheck.Outcome.DONE, createCheck(testDispatchers()).run())
+
+        assertEquals(emptyList<String>(), askedAbout)
+        verify(exactly = 0) { authRepository.refreshAccessTokenSynchronously(any()) }
+    }
+
+    @Test
+    fun `only a 401 leads to a refresh, once and for that account only`() = runTest {
+        setAccounts("krotri-1", "krotri-2")
+        for (status in listOf(null, 200, 204, 302, 400, 403, 404, 429, 500, 502, 503)) {
+            statuses["token of krotri-1"] = status
+            createCheck(testDispatchers()).run()
         }
-        verify(exactly = 0) { authRepository.refreshAccessTokenSynchronously("other") }
+        verify(exactly = 0) { authRepository.refreshAccessTokenSynchronously(any()) }
+
+        statuses["token of krotri-1"] = 401
+        assertEquals(VaultAccessCheck.Outcome.DONE, createCheck(testDispatchers()).run())
+        verify(exactly = 1) { authRepository.refreshAccessTokenSynchronously(any()) }
+        verify(exactly = 1) { authRepository.refreshAccessTokenSynchronously("krotri-1") }
     }
 
     @Test
     fun `only a busy server slows the check down, and every account is still asked about`() =
         runTest {
             setAccounts("krotri-1", "krotri-2")
-            val error = Throwable("HTTP")
-            mockkStatic(Throwable::toBitwardenError)
-            try {
-                every {
-                    authRepository.refreshAccessTokenSynchronously("krotri-1")
-                } returns error.asFailure()
-                for (code in listOf(400, 401, 403, 429, 500, 503)) {
-                    every { error.toBitwardenError() } returns mockk<BitwardenError.Http> {
-                        every { this@mockk.code } returns code
-                    }
-                    val expected = if (code == 429 || code == 503) {
-                        VaultAccessCheck.Outcome.BUSY
-                    } else {
-                        VaultAccessCheck.Outcome.DONE
-                    }
-                    assertEquals(expected, createCheck(testDispatchers()).run(), "HTTP $code")
+            for (status in listOf(null, 204, 400, 401, 404, 429, 500, 503)) {
+                statuses["token of krotri-1"] = status
+                val expected = if (status == 429 || status == 503) {
+                    VaultAccessCheck.Outcome.BUSY
+                } else {
+                    VaultAccessCheck.Outcome.DONE
                 }
-                verify(exactly = 6) { authRepository.refreshAccessTokenSynchronously("krotri-2") }
-            } finally {
-                unmockkStatic(Throwable::toBitwardenError)
+                assertEquals(expected, createCheck(testDispatchers()).run(), "HTTP $status")
             }
+            assertEquals(8, askedAbout.count { it == "token of krotri-2" })
         }
 
     @Test
@@ -213,5 +225,9 @@ class VaultAccessCheckTest {
         toastManager = toastManager,
         schedule = schedule,
         dispatcherManager = dispatcherManager,
+        requestStatus = { refreshToken ->
+            askedAbout += refreshToken
+            statuses.getOrDefault(refreshToken, 204)
+        },
     )
 }

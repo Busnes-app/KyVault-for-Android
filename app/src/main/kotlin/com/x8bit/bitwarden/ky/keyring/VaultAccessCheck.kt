@@ -4,8 +4,6 @@ import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.core.data.manager.toast.ToastManager
 import com.bitwarden.data.manager.appstate.AppStateManager
 import com.bitwarden.data.manager.appstate.model.AppForegroundState
-import com.bitwarden.network.model.BitwardenError
-import com.bitwarden.network.model.toBitwardenError
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore.EndedNotice
@@ -23,8 +21,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Asks the server every hour whether the Krotri keyring accounts on this phone still have access,
- * also while they are locked or paused and the app isn't open. It only asks for a token refresh:
- * [AuthRepository.refreshAccessTokenSynchronously] is the one place that acts on the answer.
+ * also while they are locked or paused and the app isn't open. [requestStatus] only reads: it uses
+ * no token up and starts no new 24 hours. Only a `401` leads to a token refresh, and
+ * [AuthRepository.refreshAccessTokenSynchronously] is the one place that acts on an answer.
+ * Every other answer, and none, changes nothing.
  */
 class VaultAccessCheck(
     private val authDiskSource: AuthDiskSource,
@@ -34,6 +34,7 @@ class VaultAccessCheck(
     private val toastManager: ToastManager,
     private val schedule: Schedule,
     private val dispatcherManager: DispatcherManager,
+    private val requestStatus: (refreshToken: String) -> Int?,
 ) {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
 
@@ -87,11 +88,15 @@ class VaultAccessCheck(
     suspend fun run(): Outcome = withContext(dispatcherManager.io) {
         val isBusy = keyringAccounts()
             .map { userId ->
-                val error = authRepository
-                    .refreshAccessTokenSynchronously(userId = userId)
-                    .exceptionOrNull()
+                val status = authDiskSource
+                    .getAccountTokens(userId = userId)
+                    ?.refreshToken
+                    ?.let(requestStatus)
+                if (status == HTTP_UNAUTHORIZED) {
+                    authRepository.refreshAccessTokenSynchronously(userId = userId)
+                }
                 awaitDeletion(userId = userId)
-                (error?.toBitwardenError() as? BitwardenError.Http)?.code in BUSY_CODES
+                status in BUSY_CODES
             }
             .any { it }
         if (isBusy) Outcome.BUSY else Outcome.DONE
@@ -115,6 +120,7 @@ class VaultAccessCheck(
     private companion object {
         const val DELETION_LIMIT_MS = 60_000L
         const val DELETION_POLL_MS = 100L
+        const val HTTP_UNAUTHORIZED = 401
         val BUSY_CODES: Set<Int?> = setOf(429, 503)
 
         // Android cuts a toast after two lines.

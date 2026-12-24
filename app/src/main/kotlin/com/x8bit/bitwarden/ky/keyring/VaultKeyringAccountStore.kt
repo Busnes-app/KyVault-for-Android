@@ -407,7 +407,10 @@ class VaultKeyringAccountStore(
         replacedPrefix = SUSPENDED_PREFIX,
     )
 
-    /** As [recordRefusal], because the organisation is suspended. An earlier refusal stays. */
+    /**
+     * As [recordRefusal], because the organisation is suspended. An earlier refusal stays and
+     * counts first.
+     */
     fun recordSuspension(vaultUserUuid: String): Boolean =
         recordPause(vaultUserUuid = vaultUserUuid, prefix = SUSPENDED_PREFIX)
 
@@ -454,14 +457,15 @@ class VaultKeyringAccountStore(
     /** Returns why access to [vaultUserUuid] is paused, or `null` when it is not. */
     fun accessPause(vaultUserUuid: String): AccessPause? = synchronized(stateLock) {
         when {
-            prefs.getBoolean(accessKey(SUSPENDED_PREFIX, vaultUserUuid), false) ->
-                AccessPause.SUSPENDED
-
+            // First, because a success ends every other pause and only a new sign-in ends this one.
             prefs.getBoolean(accessKey(REFUSED_PREFIX, vaultUserUuid), false) -> AccessPause.REFUSED
             // Its data is about to be deleted, so nothing may use it any more.
             isKeyringAccount(vaultUserUuid) && isSignOutPending(vaultUserUuid) -> {
                 AccessPause.REFUSED
             }
+            prefs.getBoolean(accessKey(SUSPENDED_PREFIX, vaultUserUuid), false) ->
+                AccessPause.SUSPENDED
+
             accessTimeLeftMs(vaultUserUuid) != 0L -> null
             accessClock?.isWaitingAfterRestart(
                 VaultKeyringUuid.canonicalize(vaultUserUuid),
