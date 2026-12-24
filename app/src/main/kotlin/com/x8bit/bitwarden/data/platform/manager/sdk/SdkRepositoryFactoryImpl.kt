@@ -49,7 +49,7 @@ class SdkRepositoryFactoryImpl(
             folder = null,
             localUserDataKeyState = SdkLocalUserDataKeyStateRepository(
                 authDiskSource = authDiskSource,
-                createWriter = ::createWriter,
+                lifecycleGate = lifecycleGate,
                 userId = userId,
             ),
             organization = null,

@@ -41,6 +41,9 @@ private const val SIGN_OUT_NOT_STARTED_MESSAGE: String =
 /**
  * Off until the server has a code of its own for sessions that somebody ended by hand, which now
  * look like a removed account.
+ *
+ * Before it is switched on: `CachedAccountFiles` must leave files alone that another account is
+ * using at that moment, such as an attachment, a photo or a file on its way into a Send.
  */
 private const val IS_ENDED_ACCOUNT_ERASED: Boolean = false
 

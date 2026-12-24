@@ -770,7 +770,9 @@ class SettingsRepositoryImpl(
         settingsDiskSource.getUserHasSignedInPreviously(userId)
 
     override fun storeUserHasLoggedInValue(userId: String) {
-        settingsDiskSource.storeUseHasLoggedInPreviously(userId)
+        lifecycleGate.writeIfOnPhone(authDiskSource, userId) {
+            settingsDiskSource.storeUseHasLoggedInPreviously(userId)
+        }
     }
 
     override fun isAppRegisteredForExport(): Boolean {

@@ -8,6 +8,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import okio.Path.Companion.toOkioPath
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -51,5 +52,25 @@ class CachedAccountFilesTest {
             disk.clear()
             memory.clear()
         }
+    }
+
+    @Test
+    fun `folder that can't be listed means not deleted, one that isn't there does`(
+        @TempDir dir: File,
+    ) {
+        val images = mockk<ImageLoader> {
+            every { diskCache } returns null
+            every { memoryCache } returns null
+        }
+        val unlisted = mockk<File> {
+            every { listFiles() } returns null
+            every { exists() } returns true
+        }
+        val empty = dir.resolve("empty").apply { mkdirs() }
+        val absent = dir.resolve("absent")
+
+        assertFalse(CachedAccountFiles(cacheDir = unlisted, filesDir = empty) { images }.delete())
+        assertFalse(CachedAccountFiles(cacheDir = empty, filesDir = unlisted) { images }.delete())
+        assertTrue(CachedAccountFiles(cacheDir = absent, filesDir = absent) { images }.delete())
     }
 }

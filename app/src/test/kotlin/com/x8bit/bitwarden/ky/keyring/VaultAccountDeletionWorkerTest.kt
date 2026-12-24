@@ -12,7 +12,9 @@ import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -28,7 +30,7 @@ class VaultAccountDeletionWorkerTest {
     }
 
     @Test
-    fun `deletion under way is waited for and not started twice`() = runTest {
+    fun `what is left is started at once and then waited for`() = runTest {
         launch {
             delay(30_000L)
             pending = emptyList()
@@ -36,12 +38,23 @@ class VaultAccountDeletionWorkerTest {
 
         assertTrue(finishAccountDeletions(logoutManager, accountStore))
 
-        verify(exactly = 0) { logoutManager.resumePendingSignOuts() }
+        assertEquals(30_000L, currentTime)
+        verify(exactly = 1) { logoutManager.resumePendingSignOuts() }
+    }
+
+    @Test
+    fun `deletion that failed before the job ran is finished without waiting`() = runTest {
+        isRetryUseful = true
+
+        assertTrue(finishAccountDeletions(logoutManager, accountStore))
+
+        assertEquals(0L, currentTime)
     }
 
     @Test
     fun `failed deletion is tried once more, then again by a later run`() = runTest {
         assertFalse(finishAccountDeletions(logoutManager, accountStore))
+        assertEquals(60_000L, currentTime)
         verify(exactly = 1) { logoutManager.resumePendingSignOuts() }
 
         isRetryUseful = true

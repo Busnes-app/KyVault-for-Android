@@ -19,12 +19,17 @@ class CachedAccountFiles(
         // It is open, so it has to empty itself. New icons of other accounts may come at any time.
         images.diskCache?.clear()
         val imageDir = images.diskCache?.directory?.toFile()
-        val files = cacheDir.listFiles().orEmpty().filter { it != imageDir } +
-            filesDir.listFiles().orEmpty().filter {
+        val cached = cacheDir.children()
+        val stored = filesDir.children()
+        val files = cached.orEmpty().filter { it != imageDir } +
+            stored.orEmpty().filter {
                 it.name.startsWith(SEND_FILE_PREFIX) || it.name == CAMERA_DIR
             }
-        return files.map { it.deleteRecursively() }.all { it }
+        return files.map { it.deleteRecursively() }.all { it } && cached != null && stored != null
     }
+
+    /** What is in this folder, or null if it is there but can't be listed. */
+    private fun File.children(): Array<File>? = listFiles() ?: if (exists()) null else emptyArray()
 
     private companion object {
         const val SEND_FILE_PREFIX = "temp_send_file."

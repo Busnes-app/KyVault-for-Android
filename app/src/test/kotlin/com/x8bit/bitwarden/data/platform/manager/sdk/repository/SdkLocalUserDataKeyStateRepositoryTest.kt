@@ -3,7 +3,6 @@ package com.x8bit.bitwarden.data.platform.manager.sdk.repository
 import com.bitwarden.core.LocalUserDataKeyState
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
-import com.x8bit.bitwarden.ky.keyring.SdkStateWriter
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -21,13 +20,7 @@ class SdkLocalUserDataKeyStateRepositoryTest {
 
     private val repository = SdkLocalUserDataKeyStateRepository(
         authDiskSource = fakeAuthDiskSource,
-        createWriter = { userId ->
-            SdkStateWriter(
-                userId = userId,
-                authDiskSource = fakeAuthDiskSource,
-                lifecycleGate = lifecycleGate,
-            )
-        },
+        lifecycleGate = lifecycleGate,
         userId = USER_ID,
     )
 
@@ -38,6 +31,41 @@ class SdkLocalUserDataKeyStateRepositoryTest {
         repository.set(id = USER_ID, value = LocalUserDataKeyState(wrappedKey = WRAPPED_KEY))
 
         assertNull(fakeAuthDiskSource.getLocalUserDataKey(userId = USER_ID))
+    }
+
+    @Test
+    fun `set should store nothing after a sign-out for the same account written differently`() =
+        runTest {
+            val id = "0A1B2C3D-0000-4000-8000-00000000000A"
+            val repository = SdkLocalUserDataKeyStateRepository(
+                authDiskSource = fakeAuthDiskSource,
+                lifecycleGate = lifecycleGate,
+                userId = id.lowercase(),
+            )
+            val value = LocalUserDataKeyState(wrappedKey = WRAPPED_KEY)
+            // During a sign-in, before the account is on this phone.
+            repository.set(id = id, value = value)
+            assertEquals(WRAPPED_KEY, fakeAuthDiskSource.getLocalUserDataKey(userId = id))
+
+            fakeAuthDiskSource.storeLocalUserDataKey(userId = id, wrappedKey = null)
+            lifecycleGate.withGate { lifecycleGate.bumpAccountInvalidatedInsideGate(id) }
+            repository.set(id = id, value = value)
+
+            assertNull(fakeAuthDiskSource.getLocalUserDataKey(userId = id))
+        }
+
+    @Test
+    fun `set should store the key of another account only while it is on this phone`() = runTest {
+        val value = LocalUserDataKeyState(wrappedKey = WRAPPED_KEY_2)
+        repository.set(id = USER_ID_2, value = value)
+        assertNull(fakeAuthDiskSource.getLocalUserDataKey(userId = USER_ID_2))
+
+        fakeAuthDiskSource.userState = UserStateJson(
+            activeUserId = USER_ID_2,
+            accounts = mapOf(USER_ID_2 to mockk()),
+        )
+        repository.set(id = USER_ID_2, value = value)
+        assertEquals(WRAPPED_KEY_2, fakeAuthDiskSource.getLocalUserDataKey(userId = USER_ID_2))
     }
 
     @Test
@@ -174,6 +202,10 @@ class SdkLocalUserDataKeyStateRepositoryTest {
 
     @Test
     fun `setBulk should store the wrapped key for each given id`() = runTest {
+        fakeAuthDiskSource.userState = UserStateJson(
+            activeUserId = USER_ID,
+            accounts = mapOf(USER_ID to mockk(), USER_ID_2 to mockk()),
+        )
         repository.setBulk(
             values = mapOf(
                 USER_ID to LocalUserDataKeyState(wrappedKey = WRAPPED_KEY),

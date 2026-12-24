@@ -167,6 +167,7 @@ import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.runs
 import io.mockk.slot
+import io.mockk.spyk
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import java.io.File
@@ -9731,6 +9732,7 @@ class AuthRepositoryTest {
                     VaultUserKeyStore.CacheOwnershipState.NONE
                 every { wipeCorruptOrUnowned() } returns false
             }
+            val refusingDiskSource = spyk(fakeAuthDiskSource)
             val guardedRepo = AuthRepositoryImpl(
                 lifecycleGate = VaultKeyringLifecycleGate(),
                 clock = FIXED_CLOCK,
@@ -9741,7 +9743,7 @@ class AuthRepositoryTest {
                 organizationService = organizationService,
                 authSdkSource = authSdkSource,
                 vaultSdkSource = vaultSdkSource,
-                authDiskSource = fakeAuthDiskSource,
+                authDiskSource = refusingDiskSource,
                 settingsDiskSource = fakeSettingsDiskSource,
                 configDiskSource = configDiskSource,
                 environmentRepository = fakeEnvironmentRepository,
@@ -9777,7 +9779,19 @@ class AuthRepositoryTest {
             )
             assertTrue(keyringStore.recordSignOut(USER_ID_1, isEnded = true))
 
-            coEvery { authSdkSource.prepareClient(any(), any()) } returns Throwable().asFailure()
+            // The tokens can't be stored: the sign-in is over, and the deletion mustn't wait for it.
+            every { refusingDiskSource.storeAccountTokens(USER_ID_1, any()) } throws
+                IllegalStateException("Keystore")
+            assertTrue(runCatching { login() }.isFailure)
+            assertFalse(keyringStore.isOrdinaryLoginInProgress(USER_ID_1))
+            assertTrue(keyringStore.isSignOutPending(USER_ID_1))
+            every { refusingDiskSource.storeAccountTokens(any(), any()) } answers { callOriginal() }
+
+            coEvery { authSdkSource.prepareClient(any(), any()) } coAnswers {
+                // From here on a deletion waits for the sign-in.
+                assertTrue(keyringStore.isOrdinaryLoginInProgress(USER_ID_1))
+                Throwable().asFailure()
+            }
             assertTrue(login() is LoginResult.Error)
             assertTrue(keyringStore.isSignOutPending(USER_ID_1))
             assertTrue(keyringStore.isEnded(USER_ID_1))

@@ -2108,7 +2108,6 @@ internal class AuthRepositoryImpl(
             if (isKeyringOrCorruptedAccount(userId)) {
                 true
             } else {
-                vaultKeyringAccountStore?.beginOrdinaryLogin(userId)
                 lifecycleGate.withGate {
                     val isSignedIn = authDiskSource.userState?.accounts?.get(userId) != null &&
                         authDiskSource.getAccountTokens(userId = userId)?.isLoggedIn == true
@@ -2121,6 +2120,9 @@ internal class AuthRepositoryImpl(
                             accountTokens = accountTokens,
                         )
                     }
+                    // Last: whatever fails before this must not hold up a deletion that waits.
+                    // From here on the finally below ends it.
+                    vaultKeyringAccountStore?.beginOrdinaryLogin(userId)
                 }
                 false
             }

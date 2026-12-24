@@ -58,6 +58,8 @@ import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
+import com.x8bit.bitwarden.ky.keyring.isAccountOnPhone
+import com.x8bit.bitwarden.ky.keyring.writeIfOnPhone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -495,13 +497,16 @@ internal class VaultLockManagerImpl(
      * if this new value is greater than [MAXIMUM_INVALID_UNLOCK_ATTEMPTS].
      */
     private fun incrementInvalidUnlockCount(userId: String) {
-        val previousInvalidUnlockAttempts =
-            authDiskSource.getInvalidUnlockAttempts(userId = userId) ?: 0
-        val invalidUnlockAttempts = previousInvalidUnlockAttempts + 1
-        authDiskSource.storeInvalidUnlockAttempts(
-            userId = userId,
-            invalidUnlockAttempts = invalidUnlockAttempts,
-        )
+        var invalidUnlockAttempts = 0
+        // An attempt that ends after a sign-out counts for nothing.
+        lifecycleGate.writeIfOnPhone(authDiskSource, userId) {
+            invalidUnlockAttempts =
+                (authDiskSource.getInvalidUnlockAttempts(userId = userId) ?: 0) + 1
+            authDiskSource.storeInvalidUnlockAttempts(
+                userId = userId,
+                invalidUnlockAttempts = invalidUnlockAttempts,
+            )
+        }
 
         if (invalidUnlockAttempts >= MAXIMUM_INVALID_UNLOCK_ATTEMPTS) {
             userLogoutManager.logout(userId = userId, reason = LogoutReason.TooManyUnlockAttempts)
@@ -595,18 +600,21 @@ internal class VaultLockManagerImpl(
             mutableVaultUnlockDataStateFlow.update {
                 it.update(userId, null)
             }
+            // Also for an account that isn't on the phone: a sign-in that failed can leave one.
+            authDiskSource.storeUserAutoUnlockKey(
+                userId = userId,
+                userAutoUnlockKey = null,
+            )
+            if (!alreadyLocked && authDiskSource.isAccountOnPhone(userId = userId)) {
+                authDiskSource.storeLastLockTimestamp(
+                    userId = userId,
+                    lastLockTimestamp = clock.instant(),
+                )
+            }
             alreadyLocked
         }
-        authDiskSource.storeUserAutoUnlockKey(
-            userId = userId,
-            userAutoUnlockKey = null,
-        )
         if (!wasVaultLocked) {
             mutableVaultStateEventSharedFlow.tryEmit(VaultStateEvent.Locked(userId = userId))
-            authDiskSource.storeLastLockTimestamp(
-                userId = userId,
-                lastLockTimestamp = clock.instant(),
-            )
         }
     }
 

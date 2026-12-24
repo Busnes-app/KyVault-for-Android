@@ -1356,9 +1356,16 @@ class SettingsRepositoryTest {
 
     @Test
     fun `storeUserHasLoggedInValue should store value of true to disk`() {
-        val userId = "userId"
-        settingsRepository.storeUserHasLoggedInValue(userId = userId)
-        assertTrue(fakeSettingsDiskSource.getUserHasSignedInPreviously(userId = userId))
+        fakeAuthDiskSource.userState = MOCK_USER_STATE
+        settingsRepository.storeUserHasLoggedInValue(userId = USER_ID)
+        assertTrue(fakeSettingsDiskSource.getUserHasSignedInPreviously(userId = USER_ID))
+    }
+
+    @Test
+    fun `storeUserHasLoggedInValue should store nothing for an account that isn't on the phone`() {
+        fakeAuthDiskSource.userState = null
+        settingsRepository.storeUserHasLoggedInValue(userId = USER_ID)
+        assertFalse(fakeSettingsDiskSource.getUserHasSignedInPreviously(userId = USER_ID))
     }
 
     @Test

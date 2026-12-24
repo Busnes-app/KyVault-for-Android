@@ -50,12 +50,11 @@ class VaultAccountDeletionWorker(
     }
 }
 
-/** Waits for the deletions under way and tries failed ones once more. Returns whether all ended. */
+/** Starts what is left once more and waits for all of it. Returns whether all ended. */
 internal suspend fun finishAccountDeletions(
     logoutManager: UserLogoutManager,
     accountStore: VaultKeyringAccountStore,
 ): Boolean {
-    if (accountStore.awaitNoPendingSignOuts()) return true
     logoutManager.resumePendingSignOuts()
     return accountStore.awaitNoPendingSignOuts()
 }
@@ -69,7 +68,7 @@ private suspend fun VaultKeyringAccountStore.awaitNoPendingSignOuts(): Boolean =
 /**
  * Runs [VaultAccountDeletionWorker] soon, also after a restart of the phone. With [isNew], a job
  * that waits to try again for an earlier account is replaced, so this one doesn't wait with it.
- * The job only waits for the deletions, which don't run in it, so replacing it interrupts none, and
+ * The deletions it starts and waits for don't run in it, so replacing it interrupts none, and
  * the new job covers every account. Otherwise a job that exists already is kept.
  */
 internal fun scheduleAccountDeletion(context: Context, isNew: Boolean) {
