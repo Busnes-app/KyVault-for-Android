@@ -777,7 +777,7 @@ class AuthDiskSourceImpl(
             while (true) {
                 val current = getAccountTokens(userId = userId)
                 if (current == tokens) break
-                // Stored, but not to be opened just now: that is no sign-out. The next call goes on.
+                // Stored, but not to be opened just now: no sign-out. The next call goes on.
                 if (current == null && hasStoredAccountTokens(userId = userId)) break
                 flow.tryEmit(current)
                 tokens = current ?: break
