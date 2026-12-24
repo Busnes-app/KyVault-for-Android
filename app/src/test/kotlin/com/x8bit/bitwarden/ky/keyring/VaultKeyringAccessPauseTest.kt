@@ -47,6 +47,27 @@ class VaultKeyringAccessPauseTest {
     }
 
     @Test
+    fun `refresh is due once the last success is six hours old, but never after a refusal`() {
+        val store = createSignedInStore()
+        val sixHours = 6L * 60L * 60L * 1000L
+        pass(sixHours - 1L)
+        assertFalse(store.isRefreshDue(USER_A))
+        pass(1L)
+        assertTrue(store.isRefreshDue(USER_A.uppercase()))
+        assertTrue(restart().isRefreshDue(USER_A))
+        // Another account has no limit while it isn't a keyring account.
+        assertFalse(store.isRefreshDue(USER_B))
+
+        store.acceptNow(USER_A)
+        assertFalse(store.isRefreshDue(USER_A))
+
+        pass(LIMIT_MS)
+        assertTrue(store.isRefreshDue(USER_A))
+        assertTrue(store.recordRefusal(USER_A))
+        assertFalse(store.isRefreshDue(USER_A))
+    }
+
+    @Test
     fun `a success counts from the moment its request was sent`() {
         val store = createSignedInStore()
         val askedAt = store.currentTime()
@@ -172,6 +193,46 @@ class VaultKeyringAccessPauseTest {
 
         store.completeSignIn(USER_B)
         assertEquals(AccessPause.REFUSED, store.accessPause(USER_A))
+        store.completeSignIn(USER_A)
+        assertNull(restart().accessPause(USER_A))
+    }
+
+    @Test
+    fun `new sign-in ends the notice about an ended account, a failed one does not`() {
+        val prefs = RestartablePreferences()
+        val store = VaultKeyringAccountStore(prefs = prefs, packageName = "test")
+        store.recordEndedNotice(USER_A)
+
+        prefs.isDiskFull = true
+        assertThrows<VaultKeyringException> { store.commitSignIn(USER_B) }
+        prefs.isDiskFull = false
+        assertEquals(VaultKeyringAccountStore.EndedNotice.DELETED, store.takeEndedNotice())
+
+        store.recordEndedNotice(USER_A)
+        store.commitSignIn(USER_B)
+        assertNull(store.takeEndedNotice())
+    }
+
+    @Test
+    fun `suspension ends with the next success and a refusal counts first`() {
+        val store = createSignedInStore()
+        assertTrue(store.recordSuspension(USER_A))
+        assertEquals(AccessPause.SUSPENDED, restart().accessPause(USER_A))
+        store.acceptNow(USER_A)
+        assertNull(restart().accessPause(USER_A))
+
+        store.recordSuspension(USER_A)
+        store.recordRefusal(USER_A)
+        assertEquals(AccessPause.REFUSED, restart().accessPause(USER_A))
+
+        // An earlier refusal is not forgotten when the organisation is active again.
+        store.recordSuspension(USER_A)
+        assertEquals(AccessPause.REFUSED, store.accessPause(USER_A))
+        assertEquals(AccessPause.REFUSED, restart().accessPause(USER_A))
+        store.acceptNow(USER_A)
+        assertEquals(AccessPause.REFUSED, restart().accessPause(USER_A))
+
+        store.recordSuspension(USER_A)
         store.completeSignIn(USER_A)
         assertNull(restart().accessPause(USER_A))
     }

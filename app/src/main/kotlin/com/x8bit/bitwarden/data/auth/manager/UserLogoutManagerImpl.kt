@@ -18,6 +18,7 @@ import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore.AccessPause
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
@@ -36,6 +37,20 @@ private const val SIGN_OUT_INCOMPLETE_MESSAGE: String =
 
 private const val SIGN_OUT_NOT_STARTED_MESSAGE: String =
     "You're still signed in: the phone couldn't save the sign-out. Free up storage."
+
+/**
+ * Off until the server has a code of its own for sessions that somebody ended by hand, which now
+ * look like a removed account.
+ *
+ * Before this is switched on:
+ * - The deletion needs scheduled work of its own. Ending the last account also ends the timetable
+ *   of the hourly check, which is what waits for the deletion now.
+ * - An ended account needs its own complete deletion, checked store by store. A sign-out keeps
+ *   some settings of the account on purpose.
+ * - The note about an ended account needs one record per account, and a sign-in may clear only the
+ *   note of its own account.
+ */
+private const val IS_ENDED_ACCOUNT_ERASED: Boolean = false
 
 /**
  * Primary implementation of [UserLogoutManager].
@@ -57,6 +72,7 @@ internal class UserLogoutManagerImpl(
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
     private val lifecycleGate: VaultKeyringLifecycleGate,
+    private val isEndedAccountErased: Boolean = IS_ENDED_ACCOUNT_ERASED,
 ) : UserLogoutManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val mainScope = CoroutineScope(dispatcherManager.main)
@@ -87,8 +103,10 @@ internal class UserLogoutManagerImpl(
             showToast(message = BitwardenString.login_expired)
         }
         val isKeyring = hasKeyringEvidence(userId = userId)
-        val isUserSignOut = reason is LogoutReason.Click || reason is LogoutReason.AccountDelete
-        if (isKeyring && !isUserSignOut) {
+        val isDeletion = reason is LogoutReason.Click ||
+            reason is LogoutReason.AccountDelete ||
+            reason is LogoutReason.AccountEnded
+        if (isKeyring && !isDeletion) {
             pauseKeyringAccount(userId = userId, reason = reason)
             return
         }
@@ -147,15 +165,39 @@ internal class UserLogoutManagerImpl(
 
     override fun pauseKeyringAccount(userId: String, reason: LogoutReason) {
         Timber.d("pauseKeyringAccount reason=$reason")
+        val store = vaultKeyringAccountStore
+        val isSuspension = reason is LogoutReason.OrganizationSuspended
+        val pause = if (isSuspension) AccessPause.SUSPENDED else AccessPause.REFUSED
+        // The hourly check hears the same answer again. That must not end a sign-in under way. A
+        // refusal already asks for a new sign-in, so a suspension adds nothing to it.
+        val current = store?.accessPause(userId)
+        if (current == pause || current == AccessPause.REFUSED) return
         lifecycleGate.requestAccountInvalidation(userId)
         lifecycleGate.withGate {
             lifecycleGate.bumpAccountInvalidatedInsideGate(userId)
-            if (vaultKeyringAccountStore?.recordRefusal(userId) == false) {
-                Timber.w("The refusal could not be stored")
+            val isStored = if (isSuspension) {
+                store?.recordSuspension(userId)
+            } else {
+                store?.recordRefusal(userId)
             }
+            if (isStored == false) Timber.w("The pause could not be stored")
             vaultSdkSource.clearCrypto(userId = userId)
         }
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
+    }
+
+    override fun endKeyringAccount(userId: String) {
+        lifecycleGate.withGate {
+            val store = vaultKeyringAccountStore
+            if (isEndedAccountErased && store != null &&
+                (store.isSignOutPending(userId) || store.recordSignOut(userId))
+            ) {
+                store.recordEndedNotice(userId)
+                logout(userId = userId, reason = LogoutReason.AccountEnded)
+            } else {
+                pauseKeyringAccount(userId = userId, reason = LogoutReason.AccountEnded)
+            }
+        }
     }
 
     override fun softLogout(userId: String, reason: LogoutReason) {
