@@ -22,6 +22,8 @@ import com.x8bit.bitwarden.data.platform.manager.model.SyncFolderDeleteData
 import com.x8bit.bitwarden.data.platform.manager.model.SyncFolderUpsertData
 import com.x8bit.bitwarden.data.platform.manager.model.SyncSendDeleteData
 import com.x8bit.bitwarden.data.platform.manager.model.SyncSendUpsertData
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
+import com.x8bit.bitwarden.ky.keyring.writeIfOnPhone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -55,6 +57,7 @@ internal class PushManagerImpl @Inject constructor(
     private val clock: Clock,
     private val json: Json,
     private val featureFlagManager: FeatureFlagManager,
+    private val lifecycleGate: VaultKeyringLifecycleGate,
     dispatcherManager: DispatcherManager,
 ) : PushManager {
     private val ioScope = CoroutineScope(dispatcherManager.io)
@@ -394,14 +397,16 @@ internal class PushManagerImpl @Inject constructor(
             )
             .fold(
                 onSuccess = {
-                    pushDiskSource.storeLastPushTokenRegistrationDate(
-                        userId = userId,
-                        registrationDate = clock.instant(),
-                    )
-                    pushDiskSource.storeCurrentPushToken(
-                        userId = userId,
-                        pushToken = token,
-                    )
+                    lifecycleGate.writeIfOnPhone(authDiskSource, userId) {
+                        pushDiskSource.storeLastPushTokenRegistrationDate(
+                            userId = userId,
+                            registrationDate = clock.instant(),
+                        )
+                        pushDiskSource.storeCurrentPushToken(
+                            userId = userId,
+                            pushToken = token,
+                        )
+                    }
                 },
                 onFailure = {
                     // Silently fail. This call will be attempted again the next time the token

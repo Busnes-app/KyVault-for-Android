@@ -6,6 +6,7 @@ import com.bitwarden.core.data.repository.util.bufferedMutableSharedFlow
 import com.bitwarden.core.data.serializer.SafeMapSerializer
 import com.bitwarden.core.data.util.decodeFromStringOrNull
 import com.bitwarden.data.datasource.disk.BaseEncryptedDiskSource
+import com.bitwarden.data.datasource.disk.KeyNamesSource
 import com.bitwarden.network.model.AccountKeysJson
 import com.bitwarden.network.model.SyncResponseJson
 import com.bitwarden.network.model.V2UpgradeTokenJson
@@ -69,6 +70,19 @@ private const val USER_KEY_ID_KEY = "userKeyId"
 private const val KEYRING_ACCOUNT_PROVENANCE_KEY = "keyringAccountProvenance"
 private const val V2_ENCRYPTED_MIGRATIONS_GRACE_PERIOD_START =
     "v2EncryptedMigrationsGracePeriodStart"
+
+/** Every key with a user ID that the old encrypted preferences could hold. */
+private val LEGACY_ENCRYPTED_KEYS = listOf(
+    ACCOUNT_TOKENS_KEY,
+    AUTHENTICATOR_SYNC_UNLOCK_KEY,
+    BIOMETRICS_INIT_VECTOR_KEY,
+    BIOMETRICS_UNLOCK_KEY,
+    USER_AUTO_UNLOCK_KEY_KEY,
+    DEVICE_KEY_KEY,
+    PENDING_ADMIN_AUTH_REQUEST_KEY,
+    ACCOUNT_CRYPTOGRAPHIC_STATE_KEY,
+    PROFILE_ACCOUNT_KEYS_KEY,
+)
 
 /**
  * Primary implementation of [AuthDiskSource].
@@ -280,7 +294,9 @@ class AuthDiskSourceImpl(
             .all { it }
         return isWritten &&
             userState?.accounts.orEmpty().keys.none { it.equals(userId, ignoreCase = true) } &&
-            !keystoreEncryptedPreferences.contains(ACCOUNT_TOKENS_KEY.appendIdentifier(userId))
+            keystoreEncryptedPreferences.keyNames().none {
+                it.equals(ACCOUNT_TOKENS_KEY.appendIdentifier(userId), ignoreCase = true)
+            }
     }
 
     override fun deleteEndedAccountOnDisk(userId: String): Boolean {
@@ -288,17 +304,29 @@ class AuthDiskSourceImpl(
         storeDeviceKey(userId = userId, deviceKey = null)
         storePendingAuthRequest(userId = userId, pendingAuthRequest = null)
         // All features keep their settings in these files, with the user ID in the key.
-        val files =
-            listOf(sharedPreferences, keystoreEncryptedPreferences, encryptedSharedPreferences)
+        val files = listOf(sharedPreferences, keystoreEncryptedPreferences)
         val suffix = "_$userId"
-        fun SharedPreferences.keysOfUser() = all.keys.filter {
+        fun SharedPreferences.keysOfUser() = keyNames().filter {
             it.endsWith(suffix, ignoreCase = true) || it.contains("${suffix}_", ignoreCase = true)
         }
         files.forEach { file ->
             file.edit().apply { file.keysOfUser().forEach { remove(it) } }.commit()
         }
-        return verifySignedOutOnDisk(userId = userId) && files.all { it.keysOfUser().isEmpty() }
+        // The old encrypted file can't list its keys without opening every value in it, also those
+        // of other accounts. Nothing new is stored there, so the names are known.
+        val oldKeys = setOf(userId, VaultKeyringUuid.canonicalize(userId))
+            .flatMap { id ->
+                LEGACY_ENCRYPTED_KEYS.map { "bwSecureStorage:${it.appendIdentifier(id)}" }
+            }
+        encryptedSharedPreferences.edit().apply { oldKeys.forEach { remove(it) } }.commit()
+        return verifySignedOutOnDisk(userId = userId) &&
+            files.all { it.keysOfUser().isEmpty() } &&
+            oldKeys.none { encryptedSharedPreferences.contains(it) }
     }
+
+    /** The names of all keys. Never opens a value: one that is damaged may belong to anyone. */
+    private fun SharedPreferences.keyNames(): Set<String> =
+        (this as? KeyNamesSource)?.keyNames ?: all.keys
 
     override fun getAuthenticatorSyncUnlockKey(userId: String): String? =
         getEncryptedString(AUTHENTICATOR_SYNC_UNLOCK_KEY.appendIdentifier(userId))

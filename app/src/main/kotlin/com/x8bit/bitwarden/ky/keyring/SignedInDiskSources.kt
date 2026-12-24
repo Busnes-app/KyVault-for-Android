@@ -4,11 +4,49 @@ import com.bitwarden.network.model.OrganizationEventJson
 import com.bitwarden.network.model.SyncResponseJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.EventDiskSource
+import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
+import com.x8bit.bitwarden.data.tools.generator.datasource.disk.entity.PasswordHistoryEntity
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 
 /** Whether [userId] is an account on this phone. Not so any more once its sign-out has begun. */
 internal fun AuthDiskSource.isAccountOnPhone(userId: String): Boolean =
     userState?.accounts?.keys.orEmpty().any { VaultKeyringUuid.equalsCanonical(it, userId) }
+
+/**
+ * Runs [write] only while [userId] is on this phone. A sign-out takes the account away under this
+ * gate and deletes after that, so what comes late brings nothing back. For writes that don't
+ * suspend, such as preferences; [SignedInWriter] is for the others.
+ */
+internal fun VaultKeyringLifecycleGate.writeIfOnPhone(
+    authDiskSource: AuthDiskSource,
+    userId: String,
+    write: () -> Unit,
+): Boolean = withGate {
+    authDiskSource.isAccountOnPhone(userId = userId).also { if (it) write() }
+}
+
+/**
+ * Writes what the SDK stores for [userId]. The SDK also stores during a sign-in, before the account
+ * is on this phone, so a write counts until the first sign-out after this was made.
+ */
+class SdkStateWriter(
+    private val userId: String,
+    private val authDiskSource: AuthDiskSource,
+    private val lifecycleGate: VaultKeyringLifecycleGate,
+) {
+    private val session = lifecycleGate.captureSessionSnapshot(userId)
+
+    /** Runs [write], or nothing if the account was signed out. */
+    fun write(write: () -> Unit) {
+        lifecycleGate.withGate {
+            if (lifecycleGate.isSessionCurrent(session) ||
+                authDiskSource.isAccountOnPhone(userId = userId)
+            ) {
+                write()
+            }
+        }
+    }
+}
 
 /**
  * Writes only for an account that is on this phone. An answer of the server can come after the
@@ -61,4 +99,15 @@ class SignedInEventDiskSource(
 ) : EventDiskSource by source {
     override suspend fun addOrganizationEvent(userId: String, event: OrganizationEventJson) =
         writer.write(userId) { source.addOrganizationEvent(userId = userId, event = event) }
+}
+
+/** A [PasswordHistoryDiskSource] that stores generated passwords through [writer]. */
+class SignedInPasswordHistoryDiskSource(
+    private val source: PasswordHistoryDiskSource,
+    private val writer: SignedInWriter,
+) : PasswordHistoryDiskSource by source {
+    override suspend fun insertPasswordHistory(passwordHistoryEntity: PasswordHistoryEntity) =
+        writer.write(passwordHistoryEntity.userId) {
+            source.insertPasswordHistory(passwordHistoryEntity = passwordHistoryEntity)
+        }
 }

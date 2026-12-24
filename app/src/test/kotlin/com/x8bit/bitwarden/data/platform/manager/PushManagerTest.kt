@@ -26,6 +26,7 @@ import com.x8bit.bitwarden.data.platform.manager.model.SyncFolderDeleteData
 import com.x8bit.bitwarden.data.platform.manager.model.SyncFolderUpsertData
 import com.x8bit.bitwarden.data.platform.manager.model.SyncSendDeleteData
 import com.x8bit.bitwarden.data.platform.manager.model.SyncSendUpsertData
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -73,6 +74,7 @@ class PushManagerTest {
             clock = clock,
             json = CoreModule.providesJson(buildInfoManager = mockk(relaxed = true)),
             featureFlagManager = mockFeatureFlagManager,
+            lifecycleGate = VaultKeyringLifecycleGate(),
         )
     }
 
@@ -833,6 +835,20 @@ class PushManagerTest {
                 authDiskSource.storeAccountTokens(userId, accountTokens)
                 val account = mockk<AccountJson>()
                 authDiskSource.userState = UserStateJson(userId, mapOf(userId to account))
+            }
+
+            @Test
+            fun `registration answered after the account is gone is not stored`() {
+                coEvery { pushService.putDeviceToken(any(), any()) } coAnswers {
+                    authDiskSource.userState = null
+                    Unit.asSuccess()
+                }
+
+                pushManager.registerPushTokenIfNecessary("newToken")
+
+                coVerify(exactly = 1) { pushService.putDeviceToken(any(), any()) }
+                assertEquals(existingToken, pushDiskSource.getCurrentPushToken(userId))
+                assertNull(pushDiskSource.getLastPushTokenRegistrationDate(userId))
             }
 
             @Nested

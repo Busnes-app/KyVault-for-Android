@@ -6,6 +6,7 @@ import app.cash.turbine.test
 import com.bitwarden.authenticatorbridge.util.generateSecretKey
 import com.bitwarden.core.WrappedAccountCryptographicState
 import com.bitwarden.core.di.CoreModule
+import com.bitwarden.data.datasource.disk.KeyNamesSource
 import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.network.model.KdfTypeJson
@@ -24,7 +25,9 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.serializer.WrappedAccountCryptographicStateSerializer
 import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.LegacySecureStorageMigrator
 import com.x8bit.bitwarden.data.platform.manager.sdk.statebridge.SdkStateBridge
+import com.x8bit.bitwarden.ky.keyring.SdkStateWriter
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -1565,10 +1568,11 @@ class AuthDiskSourceTest {
         // What an earlier version left in the older encrypted file, or a later one may add.
         val encryptedFiles =
             listOf(fakeKeystoreEncryptedPreferences, fakeEncryptedSharedPreferences)
+        fakeKeystoreEncryptedPreferences.edit { putString("anotherKey_$ended", "value") }
         for (file in encryptedFiles) {
             file.edit {
                 putString("bwSecureStorage:profileAccountKeys_$ended", "keys")
-                putString("anotherKey_$ended", "value")
+                putString("bwSecureStorage:accountTokens_$ended", "tokens")
                 putString("anotherKey_$other", "value")
                 // Another ID that only begins like this one.
                 putString("anotherKey_${ended}0", "value")
@@ -1589,6 +1593,49 @@ class AuthDiskSourceTest {
         assertNull(authDiskSource.getPendingAuthRequest(ended))
         assertEquals("deviceKey", authDiskSource.getDeviceKey(other))
         assertEquals(pendingAuthRequest, authDiskSource.getPendingAuthRequest(other))
+    }
+
+    @Test
+    fun `deletion of an ended account opens no value, not even its own`() {
+        val ended = "0a1b2c3d-0000-4000-8000-000000000001"
+        val values = FakeSharedPreferences()
+        var isSetUp = false
+        fun fail(): Nothing = throw SecurityException("damaged value")
+        class DamagedPreferences(
+            private val values: SharedPreferences,
+        ) : SharedPreferences by values, KeyNamesSource {
+            override val keyNames: Set<String> get() = values.all.keys
+            override fun getAll(): Map<String, *> = if (isSetUp) fail() else values.all
+            override fun getString(key: String, defValue: String?): String? =
+                if (isSetUp) fail() else values.getString(key, defValue)
+        }
+        val oldValues = FakeSharedPreferences()
+        val source = AuthDiskSourceImpl(
+            encryptedSharedPreferences = DamagedPreferences(oldValues),
+            keystoreEncryptedPreferences = DamagedPreferences(values),
+            sharedPreferences = fakeSharedPreferences,
+            legacySecureStorageMigrator = legacySecureStorageMigrator,
+            json = json,
+        )
+        values.edit {
+            putString("accountTokens_$ended", "tokens")
+            putString("accountTokens_other", "tokens")
+        }
+        oldValues.edit { putString("bwSecureStorage:deviceKey_$ended", "key") }
+        isSetUp = true
+
+        assertTrue(source.deleteEndedAccountOnDisk(userId = ended.uppercase()))
+
+        assertEquals(setOf("accountTokens_other"), values.all.keys)
+        assertTrue(oldValues.all.isEmpty())
+    }
+
+    @Test
+    fun `tokens under another spelling of the ID are not signed out`() {
+        val userId = "0a1b2c3d-0000-4000-8000-000000000001"
+        fakeKeystoreEncryptedPreferences.edit { putString("accountTokens_$userId", "tokens") }
+
+        assertFalse(authDiskSource.verifySignedOutOnDisk(userId = userId.uppercase()))
     }
 
     @Test
@@ -1921,6 +1968,11 @@ class AuthDiskSourceTest {
             val bridge = SdkStateBridge(
                 userId = keyringUserId,
                 authDiskSource = guardedAuthDiskSource,
+                writer = SdkStateWriter(
+                    userId = keyringUserId,
+                    authDiskSource = guardedAuthDiskSource,
+                    lifecycleGate = VaultKeyringLifecycleGate(),
+                ),
             )
             bridge.setEncryptedPin("bridge-pin")
             bridge.setPinLength(4u)

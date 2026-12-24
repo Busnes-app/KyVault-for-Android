@@ -46,6 +46,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
 import com.x8bit.bitwarden.ky.keyring.isAccountOnPhone
+import com.x8bit.bitwarden.ky.keyring.writeIfOnPhone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -425,13 +426,14 @@ internal class VaultSyncManagerImpl(
         SyncVaultDataResult.Error(throwable = NoActiveUserException())
 
     /**
-     * Runs [write] only while [userId] is on this phone. A sign-out takes the account away under
-     * the same gate and deletes after that, so an answer that comes late brings nothing back.
+     * Runs [write] only while [userId] is on this phone, so a late answer brings nothing back.
      */
     private fun writeIfOnPhone(userId: String, write: () -> Unit): Boolean =
-        lifecycleGate.withGate {
-            authDiskSource.isAccountOnPhone(userId = userId).also { if (it) write() }
-        }
+        lifecycleGate.writeIfOnPhone(
+            authDiskSource = authDiskSource,
+            userId = userId,
+            write = write,
+        )
 
     /**
      * Fills in every part this response leaves out with what is stored locally. The server never

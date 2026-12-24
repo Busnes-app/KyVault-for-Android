@@ -1395,10 +1395,22 @@ class AuthRepositoryTest {
             "malformed" to (400 to """{"error":"invalid_request"}"""),
         )
 
+        // The network layer reads a refusal itself, or passes on the answer as it came.
+        val refreshes = refreshAnswers.map { (name, answer) ->
+            name to { answerRefresh(statusCode = answer.first, body = answer.second) }
+        } + (bodies - "unknown").keys.map { name ->
+            val kyError = bodies.getValue(name).substringAfter("ky_error\":\"").substringBefore('"')
+            "$name, read" to {
+                every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns
+                    RefreshTokenResponseJson.Error(error = "invalid_grant", kyError = kyError)
+                        .asSuccess()
+            }
+        }
+
         val deleted = mutableListOf<Pair<String, String>>()
-        for ((refreshName, refresh) in refreshAnswers) {
+        for ((refreshName, answerRefresh) in refreshes) {
             for ((statusName, status) in statusAnswers) {
-                answerRefresh(statusCode = refresh.first, body = refresh.second)
+                answerRefresh()
                 endedUserIds.clear()
                 val httpClient = OkHttpClient.Builder()
                     .addInterceptor { chain ->
@@ -1420,7 +1432,7 @@ class AuthRepositoryTest {
             }
         }
 
-        assertEquals(listOf("ended" to "ended"), deleted)
+        assertEquals(listOf("ended" to "ended", "ended, read" to "ended"), deleted)
     }
 
     @Test
@@ -9704,6 +9716,78 @@ class AuthRepositoryTest {
             ) is LoginResult.Error)
             assertNull(fakeAuthDiskSource.userState)
             assertNull(fakeAuthDiskSource.getAccountTokens(USER_ID_1))
+        }
+
+    @Test
+    fun `ordinary sign-in ends the record of an earlier deletion, a failed one has it resumed`() =
+        runTest {
+            val keyringStore = VaultKeyringAccountStore(
+                prefs = FakeSharedPreferences(),
+                packageName = "org.kysecurity.vault",
+            )
+            val mockUserKeyStore = mockk<VaultUserKeyStore> {
+                every { hasCachedRecordForAccount(USER_ID_1) } returns false
+                every { inspectOwnershipForAccount(USER_ID_1) } returns
+                    VaultUserKeyStore.CacheOwnershipState.NONE
+                every { wipeCorruptOrUnowned() } returns false
+            }
+            val guardedRepo = AuthRepositoryImpl(
+                lifecycleGate = VaultKeyringLifecycleGate(),
+                clock = FIXED_CLOCK,
+                accountsService = accountsService,
+                devicesService = devicesService,
+                identityService = identityService,
+                haveIBeenPwnedService = haveIBeenPwnedService,
+                organizationService = organizationService,
+                authSdkSource = authSdkSource,
+                vaultSdkSource = vaultSdkSource,
+                authDiskSource = fakeAuthDiskSource,
+                settingsDiskSource = fakeSettingsDiskSource,
+                configDiskSource = configDiskSource,
+                environmentRepository = fakeEnvironmentRepository,
+                settingsRepository = settingsRepository,
+                vaultRepository = vaultRepository,
+                authRequestManager = authRequestManager,
+                biometricsEncryptionManager = mockk(),
+                keyConnectorManager = keyConnectorManager,
+                trustedDeviceManager = trustedDeviceManager,
+                userLogoutManager = userLogoutManager,
+                dispatcherManager = dispatcherManager,
+                pushManager = pushManager,
+                passwordPolicyManager = passwordPolicyManager,
+                logsManager = logsManager,
+                userStateManager = userStateManager,
+                kdfManager = kdfManager,
+                toastManager = toastManager,
+                featureFlagManager = featureFlagManager,
+                organizationManager = organizationManager,
+                onboardingManager = onboardingManager,
+                authStateManager = authStateManager,
+                vaultKeyringAccountStore = keyringStore,
+                vaultUserKeyStore = mockUserKeyStore,
+            )
+            setupPasswordLoginSuccess()
+            every { userLogoutManager.resumePendingSignOuts() } answers {
+                assertFalse(keyringStore.isOrdinaryLoginInProgress(USER_ID_1))
+            }
+            suspend fun login() = guardedRepo.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
+            assertTrue(keyringStore.recordSignOut(USER_ID_1, isEnded = true))
+
+            coEvery { authSdkSource.prepareClient(any(), any()) } returns Throwable().asFailure()
+            assertTrue(login() is LoginResult.Error)
+            assertTrue(keyringStore.isSignOutPending(USER_ID_1))
+            assertTrue(keyringStore.isEnded(USER_ID_1))
+            verify(exactly = 1) { userLogoutManager.resumePendingSignOuts() }
+
+            coEvery { authSdkSource.prepareClient(any(), any()) } returns true.asSuccess()
+            assertEquals(LoginResult.Success, login())
+            assertFalse(keyringStore.isSignOutPending(USER_ID_1))
+            assertFalse(keyringStore.isEnded(USER_ID_1))
+            verify(exactly = 1) { userLogoutManager.resumePendingSignOuts() }
         }
 
     @Test

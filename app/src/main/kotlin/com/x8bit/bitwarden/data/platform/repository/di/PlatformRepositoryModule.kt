@@ -84,6 +84,7 @@ object PlatformRepositoryModule {
         flightRecorderManager: FlightRecorderManager,
         vaultKeyringAccountStore: VaultKeyringAccountStore,
         vaultUserKeyStore: VaultUserKeyStore,
+        lifecycleGate: VaultKeyringLifecycleGate,
     ): SettingsRepository =
         SettingsRepositoryImpl(
             autofillManager = autofillManager,
@@ -96,6 +97,7 @@ object PlatformRepositoryModule {
             dispatcherManager = dispatcherManager,
             policyManager = policyManager,
             flightRecorderManager = flightRecorderManager,
+            lifecycleGate = lifecycleGate,
             vaultKeyringAccountStore = vaultKeyringAccountStore,
             vaultUserKeyStore = vaultUserKeyStore,
         )

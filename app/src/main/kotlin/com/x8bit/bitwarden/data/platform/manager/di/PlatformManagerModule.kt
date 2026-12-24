@@ -330,6 +330,7 @@ object PlatformManagerModule {
         clock: Clock,
         json: Json,
         featureFlagManager: FeatureFlagManager,
+        lifecycleGate: VaultKeyringLifecycleGate,
     ): PushManager = PushManagerImpl(
         authDiskSource = authDiskSource,
         pushDiskSource = pushDiskSource,
@@ -338,6 +339,7 @@ object PlatformManagerModule {
         clock = clock,
         json = json,
         featureFlagManager = featureFlagManager,
+        lifecycleGate = lifecycleGate,
     )
 
     @Provides
@@ -426,12 +428,14 @@ object PlatformManagerModule {
         configDiskSource: ConfigDiskSource,
         authDiskSource: AuthDiskSource,
         serviceClientConfig: BitwardenServiceClientConfig,
+        lifecycleGate: VaultKeyringLifecycleGate,
     ): SdkRepositoryFactory = SdkRepositoryFactoryImpl(
         vaultDiskSource = vaultDiskSource,
         cookieDiskSource = cookieDiskSource,
         configDiskSource = configDiskSource,
         authDiskSource = authDiskSource,
         serviceClientConfig = serviceClientConfig,
+        lifecycleGate = lifecycleGate,
     )
 
     @Provides

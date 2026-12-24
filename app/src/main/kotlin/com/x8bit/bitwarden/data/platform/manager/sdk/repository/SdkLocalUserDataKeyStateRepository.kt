@@ -3,13 +3,22 @@ package com.x8bit.bitwarden.data.platform.manager.sdk.repository
 import com.bitwarden.core.LocalUserDataKeyState
 import com.bitwarden.sdk.LocalUserDataKeyStateRepository
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
+import com.x8bit.bitwarden.ky.keyring.SdkStateWriter
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * An implementation of a Bitwarden SDK [LocalUserDataKeyStateRepository].
  */
 class SdkLocalUserDataKeyStateRepository(
     private val authDiskSource: AuthDiskSource,
+    private val createWriter: (userId: String) -> SdkStateWriter,
+    userId: String?,
 ) : LocalUserDataKeyStateRepository {
+    // Made together with the client, so it notices a sign-out from then on.
+    private val writers = ConcurrentHashMap<String, SdkStateWriter>().apply {
+        userId?.let { put(it, createWriter(it)) }
+    }
+
     override suspend fun get(id: String): LocalUserDataKeyState? {
         return authDiskSource
             .getLocalUserDataKey(userId = id)
@@ -40,7 +49,9 @@ class SdkLocalUserDataKeyStateRepository(
     }
 
     override suspend fun set(id: String, value: LocalUserDataKeyState) {
-        authDiskSource.storeLocalUserDataKey(userId = id, value.wrappedKey)
+        writers.getOrPut(id) { createWriter(id) }.write {
+            authDiskSource.storeLocalUserDataKey(userId = id, wrappedKey = value.wrappedKey)
+        }
     }
 
     override suspend fun setBulk(values: Map<String, LocalUserDataKeyState>) {

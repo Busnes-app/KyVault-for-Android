@@ -3,6 +3,8 @@ package com.x8bit.bitwarden.ky.keyring
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.EventDiskSource
+import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryDiskSource
+import com.x8bit.bitwarden.data.tools.generator.datasource.disk.entity.PasswordHistoryEntity
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import io.mockk.coVerify
 import io.mockk.confirmVerified
@@ -30,6 +32,15 @@ class SignedInDiskSourcesTest {
     private val vault = SignedInVaultDiskSource(source = vaultSource, writer = writer)
     private val events = SignedInEventDiskSource(source = eventSource, writer = writer)
 
+    private val historySource = mockk<PasswordHistoryDiskSource>(relaxed = true)
+    private val history = SignedInPasswordHistoryDiskSource(
+        source = historySource,
+        writer = writer,
+    )
+
+    private fun historyOf(userId: String) =
+        PasswordHistoryEntity(userId = userId, encryptedPassword = "text", generatedDateTimeMs = 1L)
+
     private suspend fun writeAll(userId: String) {
         vault.saveCipher(userId, mockk())
         vault.saveCiphers(userId, emptyList())
@@ -39,6 +50,7 @@ class SignedInDiskSourcesTest {
         vault.saveSend(userId, mockk())
         vault.replaceVaultData(userId, mockk())
         events.addOrganizationEvent(userId, mockk())
+        history.insertPasswordHistory(historyOf(userId))
     }
 
     @Test
@@ -47,7 +59,7 @@ class SignedInDiskSourcesTest {
         authDiskSource.userState = null
         writeAll(USER)
 
-        confirmVerified(vaultSource, eventSource)
+        confirmVerified(vaultSource, eventSource, historySource)
         vault.deleteVaultData(USER)
         coVerify(exactly = 1) { vaultSource.deleteVaultData(USER) }
     }
@@ -67,6 +79,7 @@ class SignedInDiskSourcesTest {
                 vaultSource.saveSend(userId, any())
                 vaultSource.replaceVaultData(userId, any())
                 eventSource.addOrganizationEvent(userId, any())
+                historySource.insertPasswordHistory(historyOf(userId))
             }
         }
     }
@@ -83,7 +96,7 @@ class SignedInDiskSourcesTest {
         deletion.complete(Unit)
         testScheduler.advanceUntilIdle()
 
-        confirmVerified(vaultSource, eventSource)
+        confirmVerified(vaultSource, eventSource, historySource)
     }
 }
 

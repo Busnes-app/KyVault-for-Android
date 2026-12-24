@@ -391,7 +391,10 @@ internal class UserLogoutManagerImpl(
         unconfinedScope.launch {
             store.withAccountCreationLock {
                 // A new sign-in to the same account has taken over its data.
-                if (!store.isSignOutPending(userId) || isSignedIn(userId)) {
+                if (!store.isSignOutPending(userId) ||
+                    store.isOrdinaryLoginInProgress(userId) ||
+                    isSignedIn(userId)
+                ) {
                     return@withAccountCreationLock
                 }
                 val isWiped = try {
@@ -407,8 +410,10 @@ internal class UserLogoutManagerImpl(
                 }
                 if (isWiped) {
                     store.finishSignOut(userId)
-                } else if (!store.isEnded(userId)) {
-                    // An ended account has a notice of its own.
+                } else if (store.isEnded(userId)) {
+                    // It has a notice of its own.
+                    store.reportUnfinishedSignOut()
+                } else {
                     mainScope.launch { toastManager.show(message = SIGN_OUT_INCOMPLETE_MESSAGE) }
                 }
             }

@@ -17,6 +17,7 @@ import com.x8bit.bitwarden.data.auth.repository.util.updateMasterPasswordUnlock
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeTokenJson
+import com.x8bit.bitwarden.ky.keyring.SdkStateWriter
 import java.time.Instant
 
 /**
@@ -26,6 +27,7 @@ import java.time.Instant
 internal class SdkStateBridge(
     private val userId: String,
     private val authDiskSource: AuthDiskSource,
+    private val writer: SdkStateWriter,
 ) : StateBridgeForeignImpl {
     @Volatile
     private var inMemoryUserKey: SymmetricCryptoKey? = null
@@ -41,7 +43,9 @@ internal class SdkStateBridge(
     }
 
     override suspend fun setUserKeyId(value: String) {
-        authDiskSource.storeUserKeyId(userId = userId, userKeyId = value)
+        writer.write {
+            authDiskSource.storeUserKeyId(userId = userId, userKeyId = value)
+        }
     }
 
     override suspend fun getUserKeyId(): String? = authDiskSource.getUserKeyId(userId = userId)
@@ -51,10 +55,12 @@ internal class SdkStateBridge(
     }
 
     override suspend fun setPersistentPinEnvelope(value: PasswordProtectedKeyEnvelope) {
-        authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
-            userId = userId,
-            pinProtectedUserKeyEnvelope = value,
-        )
+        writer.write {
+            authDiskSource.storePersistentPinProtectedUserKeyEnvelope(
+                userId = userId,
+                pinProtectedUserKeyEnvelope = value,
+            )
+        }
     }
 
     override suspend fun getPersistentPinEnvelope(): PasswordProtectedKeyEnvelope? =
@@ -68,10 +74,12 @@ internal class SdkStateBridge(
     }
 
     override suspend fun setEphemeralPinEnvelope(value: PasswordProtectedKeyEnvelope) {
-        authDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
-            userId = userId,
-            pinProtectedUserKeyEnvelope = value,
-        )
+        writer.write {
+            authDiskSource.storeEphemeralPinProtectedUserKeyEnvelope(
+                userId = userId,
+                pinProtectedUserKeyEnvelope = value,
+            )
+        }
     }
 
     override suspend fun getEphemeralPinEnvelope(): PasswordProtectedKeyEnvelope? =
@@ -85,7 +93,9 @@ internal class SdkStateBridge(
     }
 
     override suspend fun setEncryptedPin(value: EncString) {
-        authDiskSource.storeEncryptedPin(userId = userId, encryptedPin = value)
+        writer.write {
+            authDiskSource.storeEncryptedPin(userId = userId, encryptedPin = value)
+        }
     }
 
     override suspend fun getEncryptedPin(): EncString? =
@@ -96,7 +106,9 @@ internal class SdkStateBridge(
     }
 
     override suspend fun setPinLength(value: UInt) {
-        authDiskSource.storePinLength(userId = userId, pinLength = value.toInt())
+        writer.write {
+            authDiskSource.storePinLength(userId = userId, pinLength = value.toInt())
+        }
     }
 
     override suspend fun getPinLength(): UInt? =
@@ -107,10 +119,12 @@ internal class SdkStateBridge(
     }
 
     override suspend fun setV2UpgradeToken(value: V2UpgradeToken) {
-        authDiskSource.storeV2UpgradeToken(
-            userId = userId,
-            v2UpgradeToken = value.toV2UpgradeTokenJson(),
-        )
+        writer.write {
+            authDiskSource.storeV2UpgradeToken(
+                userId = userId,
+                v2UpgradeToken = value.toV2UpgradeTokenJson(),
+            )
+        }
     }
 
     override suspend fun getV2UpgradeToken(): V2UpgradeToken? =
@@ -123,10 +137,12 @@ internal class SdkStateBridge(
     }
 
     override suspend fun setAccountCryptographicState(value: WrappedAccountCryptographicState) {
-        authDiskSource.storeAccountCryptographicState(
-            userId = userId,
-            accountCryptographicState = value,
-        )
+        writer.write {
+            authDiskSource.storeAccountCryptographicState(
+                userId = userId,
+                accountCryptographicState = value,
+            )
+        }
     }
 
     override suspend fun getAccountCryptographicState(): WrappedAccountCryptographicState? =
@@ -140,10 +156,12 @@ internal class SdkStateBridge(
     }
 
     override suspend fun setMasterpasswordUnlockData(value: MasterPasswordUnlockData) {
-        authDiskSource.userState = authDiskSource.userState?.updateMasterPasswordUnlock(
-            userId = userId,
-            masterPasswordUnlock = value,
-        )
+        writer.write {
+            authDiskSource.userState = authDiskSource.userState?.updateMasterPasswordUnlock(
+                userId = userId,
+                masterPasswordUnlock = value,
+            )
+        }
     }
 
     override suspend fun getMasterpasswordUnlockData(): MasterPasswordUnlockData? =
@@ -156,34 +174,42 @@ internal class SdkStateBridge(
             ?.toSdkMasterPasswordUnlock()
 
     override suspend fun clearMasterpasswordUnlockData() {
-        authDiskSource.userState = authDiskSource.userState?.updateMasterPasswordUnlock(
-            userId = userId,
-            masterPasswordUnlock = null,
-        )
+        writer.write {
+            authDiskSource.userState = authDiskSource.userState?.updateMasterPasswordUnlock(
+                userId = userId,
+                masterPasswordUnlock = null,
+            )
+        }
     }
 
     override suspend fun getKdfConfig(): Kdf? =
         authDiskSource.userState?.accounts[userId]?.profile?.toSdkParams()
 
     override suspend fun setKdfConfig(value: Kdf) {
-        authDiskSource.userState = authDiskSource.userState?.updateKdf(
-            userId = userId,
-            kdf = value.toKdfRequestModel(),
-        )
+        writer.write {
+            authDiskSource.userState = authDiskSource.userState?.updateKdf(
+                userId = userId,
+                kdf = value.toKdfRequestModel(),
+            )
+        }
     }
 
     override suspend fun clearKdfConfig() {
-        authDiskSource.userState = authDiskSource.userState?.updateKdf(
-            userId = userId,
-            kdf = null,
-        )
+        writer.write {
+            authDiskSource.userState = authDiskSource.userState?.updateKdf(
+                userId = userId,
+                kdf = null,
+            )
+        }
     }
 
     override suspend fun setV2EncryptedMigrationsGracePeriodStart(value: Instant) {
-        authDiskSource.storeV2EncryptedMigrationsGracePeriodStart(
-            userId = userId,
-            gracePeriodStart = value,
-        )
+        writer.write {
+            authDiskSource.storeV2EncryptedMigrationsGracePeriodStart(
+                userId = userId,
+                gracePeriodStart = value,
+            )
+        }
     }
 
     override suspend fun getV2EncryptedMigrationsGracePeriodStart(): Instant? =

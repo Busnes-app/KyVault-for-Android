@@ -41,6 +41,7 @@ import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -95,6 +96,7 @@ class SettingsRepositoryTest {
         policyManager = policyManager,
         flightRecorderManager = flightRecorderManager,
         buildInfoManager = buildInfoManager,
+        lifecycleGate = VaultKeyringLifecycleGate(),
     )
 
     @BeforeEach
@@ -1381,6 +1383,19 @@ class SettingsRepositoryTest {
         }
 
     @Test
+    fun `authenticator sync key that arrives after the account is gone is not stored`() = runTest {
+        fakeAuthDiskSource.userState = MOCK_USER_STATE
+        coEvery { vaultSdkSource.getUserEncryptionKey(USER_ID) } coAnswers {
+            fakeAuthDiskSource.userState = null
+            AUTHENTICATION_SYNC_KEY.asSuccess()
+        }
+
+        settingsRepository.isAuthenticatorSyncEnabled = true
+
+        assertNull(fakeAuthDiskSource.getAuthenticatorSyncUnlockKey(USER_ID))
+    }
+
+    @Test
     @Suppress("MaxLineLength")
     fun `isAuthenticatorSyncEnabled set to true should generate an authenticator sync key and leave symmetric key untouched if already set`() =
         runTest {
@@ -1690,6 +1705,7 @@ class SettingsRepositoryTest {
                 policyManager = policyManager,
                 flightRecorderManager = flightRecorderManager,
                 buildInfoManager = buildInfoManager,
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 vaultKeyringAccountStore = keyringStore,
                 vaultUserKeyStore = mockUserKeyStore,
             )

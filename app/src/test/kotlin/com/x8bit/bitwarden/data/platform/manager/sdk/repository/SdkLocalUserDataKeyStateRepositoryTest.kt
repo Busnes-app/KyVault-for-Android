@@ -3,6 +3,8 @@ package com.x8bit.bitwarden.data.platform.manager.sdk.repository
 import com.bitwarden.core.LocalUserDataKeyState
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
+import com.x8bit.bitwarden.ky.keyring.SdkStateWriter
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -15,9 +17,28 @@ class SdkLocalUserDataKeyStateRepositoryTest {
 
     private val fakeAuthDiskSource = FakeAuthDiskSource()
 
+    private val lifecycleGate = VaultKeyringLifecycleGate()
+
     private val repository = SdkLocalUserDataKeyStateRepository(
         authDiskSource = fakeAuthDiskSource,
+        createWriter = { userId ->
+            SdkStateWriter(
+                userId = userId,
+                authDiskSource = fakeAuthDiskSource,
+                lifecycleGate = lifecycleGate,
+            )
+        },
+        userId = USER_ID,
     )
+
+    @Test
+    fun `set should store nothing after a sign-out`() = runTest {
+        lifecycleGate.withGate { lifecycleGate.bumpAccountInvalidatedInsideGate(USER_ID) }
+
+        repository.set(id = USER_ID, value = LocalUserDataKeyState(wrappedKey = WRAPPED_KEY))
+
+        assertNull(fakeAuthDiskSource.getLocalUserDataKey(userId = USER_ID))
+    }
 
     @Test
     fun `get should return null when no key is stored for the given id`() = runTest {

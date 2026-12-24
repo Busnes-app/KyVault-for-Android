@@ -14,6 +14,7 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.platform.datasource.disk.CookieDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -64,6 +65,7 @@ class SdkRepositoryFactoryTests {
         configDiskSource = configDiskSource,
         authDiskSource = authDiskSource,
         serviceClientConfig = serviceClientConfig,
+        lifecycleGate = VaultKeyringLifecycleGate(),
     )
 
     @Test

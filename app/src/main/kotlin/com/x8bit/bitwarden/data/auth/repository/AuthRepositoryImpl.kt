@@ -2226,6 +2226,8 @@ internal class AuthRepositoryImpl(
                         }
                         settingsRepository.hasUserLoggedInOrCreatedAccount = true
                         authDiskSource.userState = latestUserStateJson
+                        // A deletion still recorded for an earlier sign-in must not take this one.
+                        vaultKeyringAccountStore?.dropSignOut(userId)
                         isAccountStored = true
                     }
                     false
@@ -2254,6 +2256,14 @@ internal class AuthRepositoryImpl(
                 }
             }
             vaultKeyringAccountStore?.endOrdinaryLogin(userId)
+            if (!isAccountStored) {
+                // One of this account waited for this sign-in. The next start tries again, too.
+                runCatching {
+                    if (vaultKeyringAccountStore?.isSignOutPending(userId) == true) {
+                        userLogoutManager.resumePendingSignOuts()
+                    }
+                }
+            }
         }
         password?.let {
             // Automatically update kdf to minimums after password unlock and userState update

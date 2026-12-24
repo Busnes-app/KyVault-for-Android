@@ -40,6 +40,10 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -50,6 +54,7 @@ import java.security.KeyStoreException
 import java.time.Instant
 import com.x8bit.bitwarden.ky.keyring.completeSignIn
 import com.x8bit.bitwarden.ky.keyring.finishAccountDeletions
+import org.junit.jupiter.api.io.TempDir
 
 @ExtendWith(MainDispatcherExtension::class)
 class UserLogoutManagerTest {
@@ -795,6 +800,11 @@ class UserLogoutManagerTest {
         every { vaultKeyringFlowManager.wipeForTier1(any()) } returns true
         val steps = mutableListOf<String>()
         var isDeleted = false
+        // Every result has the user told at once if the app is open.
+        var results = 0
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            store.signOutResultFlow.collect { results++ }
+        }
         val gate = VaultKeyringLifecycleGate()
         val manager = createKeyringManager(
             store = store,
@@ -817,6 +827,7 @@ class UserLogoutManagerTest {
         manager.endKeyringAccount(userId = USER_ID_1) { true }
         assertEquals(listOf("scheduled", "deleted $USER_ID_1"), steps)
         assertTrue(store.isSignOutPending(USER_ID_1))
+        assertEquals(1, results)
         // Its own notice tells the user, not the message about a sign-out.
         verify(exactly = 0) { toastManager.show(message = any()) }
 
@@ -825,6 +836,7 @@ class UserLogoutManagerTest {
         assertFalse(store.isSignOutPending(USER_ID_1))
         assertEquals("deleted $USER_ID_1", steps.last())
         assertEquals(3, steps.size)
+        assertEquals(2, results)
 
         // The user's own sign-out keeps what it always kept.
         manager.logout(userId = USER_ID_2, reason = LogoutReason.Click(source = "test"))
@@ -939,6 +951,34 @@ class UserLogoutManagerTest {
     }
 
     @Test
+    fun `deletion that waits for its turn leaves an ordinary sign-in under way alone`() =
+        kotlinx.coroutines.test.runTest {
+            val store = createKeyringStore(prefs = FakeSharedPreferences())
+            assertTrue(store.recordSignOut(USER_ID_1, isEnded = true))
+            every { authDiskSource.userState } returns SINGLE_USER_STATE_2
+            coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1) } returns true
+            every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns true
+            var deletions = 0
+
+            lateinit var manager: UserLogoutManagerImpl
+            store.withAccountCreationLock {
+                manager = createKeyringManager(
+                    store = store,
+                    deleteEndedAccountData = { ++deletions > 0 },
+                )
+                store.beginOrdinaryLogin(USER_ID_1)
+            }
+            coVerify(exactly = 0) { vaultKeyringFlowManager.wipeRemainingAccountData(any()) }
+            assertEquals(0, deletions)
+            assertTrue(store.isSignOutPending(USER_ID_1))
+
+            store.endOrdinaryLogin(USER_ID_1)
+            manager.resumePendingSignOuts()
+            assertEquals(1, deletions)
+            assertFalse(store.isSignOutPending(USER_ID_1))
+        }
+
+    @Test
     fun `end of an earlier session changes nothing`() {
         val store = createKeyringStore(prefs = FakeSharedPreferences())
         every { authDiskSource.userState } returns MULTI_USER_STATE
@@ -975,7 +1015,9 @@ class UserLogoutManagerTest {
     }
 
     @Test
-    fun `app as Android builds it deletes an ended account even if nothing can be scheduled`() {
+    fun `app as Android builds it deletes an ended account even if nothing can be scheduled`(
+        @TempDir dir: File,
+    ) {
         val store = createKeyringStore(prefs = FakeSharedPreferences())
         assertTrue(store.recordSignOut(USER_ID_1, isEnded = true))
         every { authDiskSource.userState } returns SINGLE_USER_STATE_2
@@ -990,6 +1032,11 @@ class UserLogoutManagerTest {
             }
             coEvery { getOrganizationEvents(USER_ID_1) } answers { events.toList() }
         }
+        val copies = listOf("cache/attachment", "files/temp_send_file.bw").map(dir::resolve)
+        copies.forEach {
+            it.parentFile?.mkdirs()
+            it.writeText("text")
+        }
         var isKeyStuck = false
         val biometricsEncryptionManager = mockk<BiometricsEncryptionManager> {
             every { clearBiometrics(USER_ID_1) } answers {
@@ -999,7 +1046,12 @@ class UserLogoutManagerTest {
 
         val manager = AuthManagerModule.provideUserLogoutManager(
             // Has no WorkManager, so scheduling throws.
-            context = mockk { every { applicationContext } throws IllegalStateException() },
+            context = mockk {
+                every { applicationContext } throws IllegalStateException()
+                every { cacheDir } returns dir.resolve("cache")
+                every { filesDir } returns dir.resolve("files")
+            },
+            imageLoader = { mockk(relaxed = true) { every { diskCache } returns null } },
             eventDiskSource = eventDiskSource,
             biometricsEncryptionManager = biometricsEncryptionManager,
             authDiskSource = authDiskSource,
@@ -1030,6 +1082,7 @@ class UserLogoutManagerTest {
         manager.resumePendingSignOuts()
         assertFalse(store.isSignOutPending(USER_ID_1))
         verify(exactly = 2) { authDiskSource.deleteEndedAccountOnDisk(USER_ID_1) }
+        assertTrue(copies.none { it.exists() })
     }
 
     @Test

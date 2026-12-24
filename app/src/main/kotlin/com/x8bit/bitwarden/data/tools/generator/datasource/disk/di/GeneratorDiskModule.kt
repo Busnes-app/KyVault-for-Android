@@ -13,6 +13,8 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryD
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.dao.PasswordHistoryDao
 import com.x8bit.bitwarden.data.tools.generator.datasource.disk.database.PasswordHistoryDatabase
 import com.x8bit.bitwarden.data.vault.datasource.disk.callback.DatabaseSchemeCallback
+import com.x8bit.bitwarden.ky.keyring.SignedInPasswordHistoryDiskSource
+import com.x8bit.bitwarden.ky.keyring.SignedInWriter
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -42,8 +44,10 @@ object GeneratorDiskModule {
     @Singleton
     fun providePasswordHistoryDiskSource(
         passwordHistoryDao: PasswordHistoryDao,
-    ): PasswordHistoryDiskSource = PasswordHistoryDiskSourceImpl(
-        passwordHistoryDao = passwordHistoryDao,
+        signedInWriter: SignedInWriter,
+    ): PasswordHistoryDiskSource = SignedInPasswordHistoryDiskSource(
+        source = PasswordHistoryDiskSourceImpl(passwordHistoryDao = passwordHistoryDao),
+        writer = signedInWriter,
     )
 
     @Provides

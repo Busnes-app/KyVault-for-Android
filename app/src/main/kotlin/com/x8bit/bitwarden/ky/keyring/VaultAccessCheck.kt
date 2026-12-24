@@ -68,7 +68,7 @@ class VaultAccessCheck(
         merge(
             appStateManager.appForegroundStateFlow,
             // For an app that is open while the account ends.
-            accountStore.finishedSignOutFlow.map { appStateManager.appForegroundStateFlow.value },
+            accountStore.signOutResultFlow.map { appStateManager.appForegroundStateFlow.value },
         )
             .filter { it == AppForegroundState.FOREGROUNDED }
             .mapNotNull { accountStore.takeEndedNotice() }

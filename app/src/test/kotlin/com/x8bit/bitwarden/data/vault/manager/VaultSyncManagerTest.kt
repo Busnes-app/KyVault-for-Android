@@ -1040,6 +1040,27 @@ class VaultSyncManagerTest {
         }
 
     @Test
+    fun `answer that nothing is new stores nothing once the account is deleted`() = runTest {
+        for (isGone in listOf(false, true)) {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
+            every { settingsDiskSource.getLastSyncTime(any()) } returns
+                clock.instant().minusSeconds(3600)
+            every { settingsDiskSource.storeLastSyncTime(any(), any()) } just runs
+            coEvery { syncService.getAccountRevisionDateMillis() } coAnswers {
+                if (isGone) fakeAuthDiskSource.userState = null
+                0L.asSuccess()
+            }
+            coEvery { vaultDiskSource.resyncVaultData(any()) } just runs
+            every { vaultDiskSource.getCiphersFlow(any()) } returns flowOf(emptyList())
+
+            vaultSyncManager.syncForResult(forced = false)
+
+            verify(exactly = 1) { settingsDiskSource.storeLastSyncTime(any(), any()) }
+        }
+        coVerify(exactly = 0) { syncService.sync() }
+    }
+
+    @Test
     fun `sync answer for an account that was deleted meanwhile stores nothing`() = runTest {
         val userId = "mockId-1"
         val response = createMockSyncResponse(number = 1)

@@ -135,10 +135,13 @@ class VaultKeyringAccountStore(
     /** Monotonic revision emitted whenever keyring account metadata is saved or cleared. */
     val changesFlow: StateFlow<Long> = _changesFlow.asStateFlow()
 
-    private val mutableFinishedSignOutFlow = bufferedMutableSharedFlow<Unit>()
+    private val mutableSignOutResultFlow = bufferedMutableSharedFlow<Unit>()
 
-    /** Emits whenever the data of a signed-out or ended account is verified gone. */
-    val finishedSignOutFlow: SharedFlow<Unit> = mutableFinishedSignOutFlow.asSharedFlow()
+    /**
+     * Emits whenever the data of a signed-out or ended account is verified gone, or an attempt to
+     * delete that of an ended one has failed.
+     */
+    val signOutResultFlow: SharedFlow<Unit> = mutableSignOutResultFlow.asSharedFlow()
 
     init {
         loadPendingWipeMarkersLocked()
@@ -570,20 +573,28 @@ class VaultKeyringAccountStore(
                 .apply { if (isLastSignIn) removeSignInKeys(this, vaultUserUuid) }
                 .commit()
         }
-        mutableFinishedSignOutFlow.tryEmit(Unit)
+        mutableSignOutResultFlow.tryEmit(Unit)
+    }
+
+    /** Has the user told about an ended account that some of its data couldn't be deleted yet. */
+    fun reportUnfinishedSignOut() {
+        mutableSignOutResultFlow.tryEmit(Unit)
     }
 
     /**
      * Forgets an unfinished sign-out, and its notice, because [vaultUserUuid] is signed in again
-     * as an ordinary account, which owns the data now.
+     * as an ordinary account, which owns the data now. A failure never stops that sign-in: a record
+     * that comes back is dropped again before it can delete anything.
      */
     fun dropSignOut(vaultUserUuid: String) {
         synchronized(stateLock) {
-            prefs.edit()
-                .remove(accessKey(SIGN_OUT_PREFIX, vaultUserUuid))
-                .remove(accessKey(ENDED_PREFIX, vaultUserUuid))
-                .apply { removeSignInKeys(this, vaultUserUuid) }
-                .commit()
+            runCatching {
+                prefs.edit()
+                    .remove(accessKey(SIGN_OUT_PREFIX, vaultUserUuid))
+                    .remove(accessKey(ENDED_PREFIX, vaultUserUuid))
+                    .apply { removeSignInKeys(this, vaultUserUuid) }
+                    .commit()
+            }
         }
     }
 

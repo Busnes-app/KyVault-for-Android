@@ -27,7 +27,9 @@ import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
+import com.x8bit.bitwarden.ky.keyring.writeIfOnPhone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +64,7 @@ class SettingsRepositoryImpl(
     accessibilityEnabledManager: AccessibilityEnabledManager,
     policyManager: PolicyManager,
     dispatcherManager: DispatcherManager,
+    private val lifecycleGate: VaultKeyringLifecycleGate,
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
 ) : SettingsRepository,
@@ -165,10 +168,12 @@ class SettingsRepositoryImpl(
                     .getUserEncryptionKey(userId = userId)
                     .getOrNull()
                     ?.let {
-                        authDiskSource.storeAuthenticatorSyncUnlockKey(
-                            userId = userId,
-                            authenticatorSyncUnlockKey = it,
-                        )
+                        lifecycleGate.writeIfOnPhone(authDiskSource, userId) {
+                            authDiskSource.storeAuthenticatorSyncUnlockKey(
+                                userId = userId,
+                                authenticatorSyncUnlockKey = it,
+                            )
+                        }
                     }
             }
         }
@@ -604,10 +609,12 @@ class SettingsRepositoryImpl(
 
     override fun dismissIntroducingArchiveActionCard() {
         activeUserId?.let {
-            settingsDiskSource.storeIntroducingArchiveActionCardDismissed(
-                userId = it,
-                isDismissed = true,
-            )
+            lifecycleGate.writeIfOnPhone(authDiskSource, it) {
+                settingsDiskSource.storeIntroducingArchiveActionCardDismissed(
+                    userId = it,
+                    isDismissed = true,
+                )
+            }
         }
     }
 
