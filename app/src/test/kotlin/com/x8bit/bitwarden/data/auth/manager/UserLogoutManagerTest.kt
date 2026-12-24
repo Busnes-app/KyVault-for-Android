@@ -53,6 +53,8 @@ class UserLogoutManagerTest {
         every { hasKeyringAccountProvenance(any()) } returns false
         every { storeKeyringAccountProvenance(any(), any()) } returns true
         every { verifySignedOutOnDisk(any()) } returns true
+        every { rememberedEmailAddress } returns null
+        every { rememberedEmailAddress = any() } just runs
     }
     private val generatorDiskSource: GeneratorDiskSource = mockk {
         every { clearData(any()) } just runs
@@ -774,6 +776,89 @@ class UserLogoutManagerTest {
         assertNull(restarted.takeEndedNotice())
     }
 
+    @Test
+    fun `complete deletion is for ended accounts, is scheduled first and is tried again`() {
+        val store = createKeyringStore(prefs = FakeSharedPreferences())
+        var userState: UserStateJson? = MULTI_USER_STATE
+        every { authDiskSource.userState } answers { userState }
+        every { authDiskSource.userState = any() } answers { userState = firstArg() }
+        every { authDiskSource.hasKeyringAccountProvenance(any()) } answers {
+            userState?.accounts.orEmpty().containsKey(firstArg())
+        }
+        coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(any()) } returns true
+        every { vaultKeyringFlowManager.wipeForTier1(any()) } returns true
+        val steps = mutableListOf<String>()
+        var isDeleted = false
+        val manager = createKeyringManager(
+            store = store,
+            isEndedAccountErased = true,
+            scheduleDeletion = {
+                assertTrue(store.isSignOutPending(USER_ID_1))
+                assertEquals(MULTI_USER_STATE, userState)
+                steps += "scheduled"
+            },
+            deleteEndedAccountData = {
+                steps += "deleted $it"
+                isDeleted
+            },
+        )
+
+        manager.endKeyringAccount(userId = USER_ID_1)
+        assertEquals(listOf("scheduled", "deleted $USER_ID_1"), steps)
+        assertTrue(store.isSignOutPending(USER_ID_1))
+        // Its own notice tells the user, not the message about a sign-out.
+        verify(exactly = 0) { toastManager.show(message = any()) }
+
+        isDeleted = true
+        manager.resumePendingSignOuts()
+        assertFalse(store.isSignOutPending(USER_ID_1))
+        assertEquals("deleted $USER_ID_1", steps.last())
+        assertEquals(3, steps.size)
+
+        // The user's own sign-out keeps what it always kept.
+        manager.logout(userId = USER_ID_2, reason = LogoutReason.Click(source = "test"))
+        assertFalse(store.isSignOutPending(USER_ID_2))
+        assertEquals(3, steps.size)
+    }
+
+    @Test
+    fun `address of an ended account is not offered any more unless another account has it`() {
+        fun end(userState: UserStateJson, rememberedEmail: String?) {
+            every { authDiskSource.userState } returns userState
+            every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+            every { authDiskSource.rememberedEmailAddress } returns rememberedEmail
+            coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1) } returns true
+            every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns true
+            createKeyringManager(
+                store = createKeyringStore(prefs = FakeSharedPreferences()),
+                isEndedAccountErased = true,
+            )
+                .endKeyringAccount(userId = USER_ID_1)
+        }
+        val account = requireNotNull(MULTI_USER_STATE.accounts[USER_ID_1])
+        val sameAddress = MULTI_USER_STATE.copy(
+            accounts = mapOf(USER_ID_1 to account, USER_ID_2 to account),
+        )
+        end(MULTI_USER_STATE, rememberedEmail = "somebody@example.com")
+        end(MULTI_USER_STATE, rememberedEmail = null)
+        end(sameAddress, rememberedEmail = account.profile.email)
+        verify(exactly = 0) { authDiskSource.rememberedEmailAddress = any() }
+
+        end(MULTI_USER_STATE, rememberedEmail = account.profile.email.uppercase())
+        verify(exactly = 1) { authDiskSource.rememberedEmailAddress = null }
+
+        // The app stopped right after the record of the end: the next start does the same.
+        val store = createKeyringStore(prefs = FakeSharedPreferences())
+        store.recordSignOut(USER_ID_1, isEnded = true)
+        createKeyringManager(store = store)
+        verify(exactly = 2) { authDiskSource.rememberedEmailAddress = null }
+
+        // The user's own sign-out keeps the address.
+        createKeyringManager(store = createKeyringStore(prefs = FakeSharedPreferences()))
+            .logout(userId = USER_ID_1, reason = LogoutReason.Click(source = "test"))
+        verify(exactly = 2) { authDiskSource.rememberedEmailAddress = null }
+    }
+
     private fun assertPausedOnly(store: VaultKeyringAccountStore) {
         assertEquals(
             VaultKeyringAccountStore.AccessPause.REFUSED,
@@ -794,6 +879,8 @@ class UserLogoutManagerTest {
     private fun createKeyringManager(
         store: VaultKeyringAccountStore,
         isEndedAccountErased: Boolean = false,
+        scheduleDeletion: () -> Unit = {},
+        deleteEndedAccountData: suspend (String) -> Boolean = { true },
         gate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
         authDiskSource: AuthDiskSource = this.authDiskSource,
     ): UserLogoutManagerImpl = UserLogoutManagerImpl(
@@ -812,6 +899,8 @@ class UserLogoutManagerTest {
         vaultKeyringAccountStore = store,
         lifecycleGate = gate,
         isEndedAccountErased = isEndedAccountErased,
+        scheduleDeletion = scheduleDeletion,
+        deleteEndedAccountData = deleteEndedAccountData,
     )
 
     @Test

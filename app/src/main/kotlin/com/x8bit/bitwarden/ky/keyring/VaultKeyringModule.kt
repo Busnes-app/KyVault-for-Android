@@ -107,12 +107,7 @@ object VaultKeyringModule {
         toastManager = toastManager,
         schedule = WorkManagerAccessCheckSchedule(context = context),
         dispatcherManager = dispatcherManager,
-        requestStatus = { refreshToken ->
-            apiClient.deviceStatus(
-                origin = BuildConfig.HOSTED_VAULT_ORIGIN,
-                refreshToken = refreshToken,
-            )
-        },
+        requestStatus = apiClient::hostedDeviceStatus,
     )
 
     @Provides
@@ -156,3 +151,11 @@ object VaultKeyringModule {
         lifecycleGate = lifecycleGate,
     )
 }
+
+/** [VaultKeyringApiClient.deviceStatus] of Krotri's server, the only one with keyring accounts. */
+internal fun VaultKeyringApiClient.hostedDeviceStatus(
+    refreshToken: String,
+): VaultKeyringApiClient.DeviceStatus? = deviceStatus(
+    origin = BuildConfig.HOSTED_VAULT_ORIGIN,
+    refreshToken = refreshToken,
+)

@@ -198,19 +198,67 @@ class VaultKeyringAccessPauseTest {
     }
 
     @Test
-    fun `new sign-in ends the notice about an ended account, a failed one does not`() {
+    fun `sign-in ends the notice about its own account only, a failed one does not`() {
         val prefs = RestartablePreferences()
         val store = VaultKeyringAccountStore(prefs = prefs, packageName = "test")
-        store.recordEndedNotice(USER_A)
+        fun end(userId: String) {
+            assertTrue(store.recordSignOut(userId, isEnded = true))
+            store.finishSignOut(userId)
+        }
+        end(USER_A)
 
         prefs.isDiskFull = true
-        assertThrows<VaultKeyringException> { store.commitSignIn(USER_B) }
+        assertThrows<VaultKeyringException> { store.commitSignIn(USER_A) }
         prefs.isDiskFull = false
-        assertEquals(VaultKeyringAccountStore.EndedNotice.DELETED, store.takeEndedNotice())
+        assertTrue(store.isEnded(USER_A))
 
-        store.recordEndedNotice(USER_A)
         store.commitSignIn(USER_B)
+        assertTrue(store.isEnded(USER_A))
+        assertFalse(store.isEnded(USER_B))
+        store.commitSignIn(USER_A)
+        assertFalse(store.isEnded(USER_A))
         assertNull(store.takeEndedNotice())
+
+        end(USER_A)
+        assertEquals(VaultKeyringAccountStore.EndedNotice.DELETED, store.takeEndedNotice())
+        assertNull(store.takeEndedNotice())
+    }
+
+    @Test
+    fun `each ended account has its own notice`() {
+        val store = VaultKeyringAccountStore(
+            prefs = RestartablePreferences(),
+            packageName = "test",
+        )
+        store.recordSignOut(USER_A, isEnded = true)
+        store.recordSignOut(USER_B, isEnded = true)
+        assertEquals(VaultKeyringAccountStore.EndedNotice.INCOMPLETE, store.takeEndedNotice())
+
+        store.finishSignOut(USER_B)
+        assertEquals(VaultKeyringAccountStore.EndedNotice.DELETED, store.takeEndedNotice())
+        assertEquals(VaultKeyringAccountStore.EndedNotice.INCOMPLETE, store.takeEndedNotice())
+
+        store.finishSignOut(USER_A)
+        assertEquals(VaultKeyringAccountStore.EndedNotice.DELETED, store.takeEndedNotice())
+        assertNull(store.takeEndedNotice())
+    }
+
+    @Test
+    fun `failed record of an end changes nothing`() {
+        val prefs = RestartablePreferences()
+        val store = VaultKeyringAccountStore(prefs = prefs, packageName = "test")
+        prefs.isDiskFull = true
+        assertFalse(store.recordSignOut(USER_A, isEnded = true))
+        assertFalse(store.isEnded(USER_A))
+        assertFalse(store.isSignOutPending(USER_A))
+
+        // An unfinished sign-out by the user goes on as one.
+        prefs.isDiskFull = false
+        store.recordSignOut(USER_A)
+        prefs.isDiskFull = true
+        assertFalse(store.recordSignOut(USER_A, isEnded = true))
+        assertFalse(store.isEnded(USER_A))
+        assertTrue(store.isSignOutPending(USER_A))
     }
 
     @Test

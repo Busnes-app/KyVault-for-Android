@@ -245,7 +245,9 @@ class VaultAccessCheckTest {
         dispatcherManager = dispatcherManager,
         requestStatus = { refreshToken ->
             askedAbout += refreshToken
-            statuses.getOrDefault(refreshToken, 204)
+            statuses.getOrDefault(refreshToken, 204)?.let {
+                VaultKeyringApiClient.DeviceStatus(statusCode = it)
+            }
         },
     )
 }

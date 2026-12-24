@@ -137,6 +137,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
 import com.x8bit.bitwarden.ky.crypto.unsupportedOrNull
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringApiClient.DeviceStatus
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultRefreshTierClassifier
@@ -197,6 +198,7 @@ internal class AuthRepositoryImpl(
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
     private val lifecycleGate: VaultKeyringLifecycleGate,
+    private val requestDeviceStatus: ((refreshToken: String) -> DeviceStatus?)? = null,
 ) : AuthRepository,
     AuthRequestManager by authRequestManager,
     AuthStateManager by authStateManager,
@@ -218,6 +220,9 @@ internal class AuthRepositoryImpl(
      */
     private val ioScope = CoroutineScope(dispatcherManager.io)
     private val refreshLocks = ConcurrentHashMap<String, Any>()
+
+    /** Only used by a refresh of that account, inside its lock. */
+    private val endedSessions = ConcurrentHashMap<String, EndedSession>()
 
     private val signInMutex = Mutex()
 
@@ -711,7 +716,9 @@ internal class AuthRepositoryImpl(
     override fun refreshAccessTokenSynchronously(
         userId: String,
     ): Result<String> = synchronized(refreshLocks.computeIfAbsent(userId) { Any() }) {
+        endedSessions.remove(userId)
         refreshAccessToken(userId = userId)
+            .also { deleteIfEndIsConfirmed(userId = userId) }
     }
 
     @Suppress("LongMethod")
@@ -925,15 +932,41 @@ internal class AuthRepositoryImpl(
         action: () -> Unit,
     ) {
         lifecycleGate.withGate {
-            val currentRefreshToken = authDiskSource.getAccountTokens(userId = userId)?.refreshToken
-            if (lifecycleGate.isSessionCurrent(refreshSessionSnapshot) &&
-                authDiskSource.userState?.accounts?.get(userId) != null &&
-                currentRefreshToken == refreshToken
-            ) {
-                action()
+            if (isSameSession(userId, refreshSessionSnapshot, refreshToken)) action()
+        }
+    }
+
+    /** Whether the account still holds the session that asked. Call this inside the gate. */
+    private fun isSameSession(
+        userId: String,
+        sessionSnapshot: VaultKeyringLifecycleGate.SessionSnapshot,
+        refreshToken: String,
+    ): Boolean = lifecycleGate.isSessionCurrent(sessionSnapshot) &&
+        authDiskSource.userState?.accounts?.get(userId) != null &&
+        authDiskSource.getAccountTokens(userId = userId)?.refreshToken == refreshToken
+
+    /**
+     * Asks a second endpoint about an account that the token endpoint called ended, and deletes it
+     * only if both say so. It is paused already, and stays so after any other answer or none; the
+     * next refused refresh asks again.
+     */
+    private fun deleteIfEndIsConfirmed(userId: String) {
+        if (!userLogoutManager.isEndedAccountErased) return
+        val ended = endedSessions.remove(userId) ?: return
+        if (requestDeviceStatus?.invoke(ended.refreshToken)?.isEnded != true) return
+        // A new sign-in may have taken over while the server was asked.
+        lifecycleGate.withGate {
+            if (isSameSession(userId, ended.snapshot, ended.refreshToken)) {
+                userLogoutManager.endKeyringAccount(userId = userId)
             }
         }
     }
+
+    /** A session that the token endpoint called ended, as it was once the account was paused. */
+    private class EndedSession(
+        val refreshToken: String,
+        val snapshot: VaultKeyringLifecycleGate.SessionSnapshot,
+    )
 
     private fun applyRefreshTier(
         userId: String,
@@ -942,7 +975,16 @@ internal class AuthRepositoryImpl(
     ) {
         when (tier) {
             VaultRefreshTierClassifier.Tier.ENDED -> {
-                userLogoutManager.endKeyringAccount(userId = userId)
+                userLogoutManager.pauseKeyringAccount(
+                    userId = userId,
+                    reason = LogoutReason.AccountEnded,
+                )
+                authDiskSource.getAccountTokens(userId = userId)?.refreshToken?.let {
+                    endedSessions[userId] = EndedSession(
+                        refreshToken = it,
+                        snapshot = lifecycleGate.captureSessionSnapshot(userId),
+                    )
+                }
             }
 
             VaultRefreshTierClassifier.Tier.SUSPENDED -> {

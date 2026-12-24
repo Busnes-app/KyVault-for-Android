@@ -41,14 +41,6 @@ private const val SIGN_OUT_NOT_STARTED_MESSAGE: String =
 /**
  * Off until the server has a code of its own for sessions that somebody ended by hand, which now
  * look like a removed account.
- *
- * Before this is switched on:
- * - The deletion needs scheduled work of its own. Ending the last account also ends the timetable
- *   of the hourly check, which is what waits for the deletion now.
- * - An ended account needs its own complete deletion, checked store by store. A sign-out keeps
- *   some settings of the account on purpose.
- * - The note about an ended account needs one record per account, and a sign-in may clear only the
- *   note of its own account.
  */
 private const val IS_ENDED_ACCOUNT_ERASED: Boolean = false
 
@@ -72,7 +64,9 @@ internal class UserLogoutManagerImpl(
     private val vaultKeyringAccountStore: VaultKeyringAccountStore? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
     private val lifecycleGate: VaultKeyringLifecycleGate,
-    private val isEndedAccountErased: Boolean = IS_ENDED_ACCOUNT_ERASED,
+    override val isEndedAccountErased: Boolean = IS_ENDED_ACCOUNT_ERASED,
+    private val scheduleDeletion: () -> Unit = {},
+    private val deleteEndedAccountData: suspend (userId: String) -> Boolean = { true },
 ) : UserLogoutManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val mainScope = CoroutineScope(dispatcherManager.main)
@@ -84,6 +78,10 @@ internal class UserLogoutManagerImpl(
 
     init {
         // Finish sign-outs that failed or were interrupted before the last restart.
+        resumePendingSignOuts()
+    }
+
+    override fun resumePendingSignOuts() {
         vaultKeyringAccountStore?.pendingSignOuts()?.forEach { userId ->
             // An account that is signed in without keyring evidence is a new, ordinary one.
             if (!hasKeyringEvidence(userId = userId)) return@forEach
@@ -121,6 +119,10 @@ internal class UserLogoutManagerImpl(
                 !vaultKeyringAccountStore.recordSignOut(userId)
             ) {
                 return@withGate false
+            }
+            // While the account, and with it the address, is still known.
+            if (vaultKeyringAccountStore?.isEnded(userId) == true) {
+                forgetRememberedEmail(userId = userId)
             }
             ableToSwitchToNewAccount = switchUserIfAvailable(
                 currentUserId = userId,
@@ -189,14 +191,25 @@ internal class UserLogoutManagerImpl(
     override fun endKeyringAccount(userId: String) {
         lifecycleGate.withGate {
             val store = vaultKeyringAccountStore
-            if (isEndedAccountErased && store != null &&
-                (store.isSignOutPending(userId) || store.recordSignOut(userId))
-            ) {
-                store.recordEndedNotice(userId)
+            if (isEndedAccountErased && store?.recordSignOut(userId, isEnded = true) == true) {
+                // Finishes the deletion if Android stops the app before that.
+                scheduleDeletion()
                 logout(userId = userId, reason = LogoutReason.AccountEnded)
             } else {
                 pauseKeyringAccount(userId = userId, reason = LogoutReason.AccountEnded)
             }
+        }
+    }
+
+    /** Clears the address the sign-in screen offers, unless another account here has it too. */
+    private fun forgetRememberedEmail(userId: String) {
+        val accounts = authDiskSource.userState?.accounts.orEmpty()
+        val email = accounts[userId]?.profile?.email ?: return
+        val isShared = accounts.any { (id, account) ->
+            id != userId && account.profile.email.equals(email, ignoreCase = true)
+        }
+        if (!isShared && email.equals(authDiskSource.rememberedEmailAddress, ignoreCase = true)) {
+            authDiskSource.rememberedEmailAddress = null
         }
     }
 
@@ -339,7 +352,8 @@ internal class UserLogoutManagerImpl(
                 val isWiped = try {
                     // The account and its tokens were only removed in memory until this returns.
                     vaultKeyringFlowManager?.wipeRemainingAccountData(userId) == true &&
-                        authDiskSource.verifySignedOutOnDisk(userId = userId)
+                        authDiskSource.verifySignedOutOnDisk(userId = userId) &&
+                        (!store.isEnded(userId) || deleteEndedAccountData(userId))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -348,7 +362,8 @@ internal class UserLogoutManagerImpl(
                 }
                 if (isWiped) {
                     store.finishSignOut(userId)
-                } else {
+                } else if (!store.isEnded(userId)) {
+                    // An ended account has a notice of its own.
                     mainScope.launch { toastManager.show(message = SIGN_OUT_INCOMPLETE_MESSAGE) }
                 }
             }

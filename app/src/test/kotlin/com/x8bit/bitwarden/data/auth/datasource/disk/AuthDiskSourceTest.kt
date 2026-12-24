@@ -1545,6 +1545,36 @@ class AuthDiskSourceTest {
     }
 
     @Test
+    fun `deleteEndedAccountOnDisk should leave nothing of the account and all of the others`() {
+        val ended = "0a1b2c3d-0000-4000-8000-000000000001"
+        val other = "0a1b2c3d-0000-4000-8000-000000000002"
+        val pendingAuthRequest = PendingAuthRequestJson("id", "privateKey", "fingerprint", "code")
+        for (userId in listOf(ended, other)) {
+            authDiskSource.storeDeviceKey(userId = userId, deviceKey = "deviceKey")
+            authDiskSource.storePendingAuthRequest(userId, pendingAuthRequest)
+            authDiskSource.storeOnboardingStatus(userId, OnboardingStatus.COMPLETE)
+        }
+        // Another feature's settings, one with something after the ID and one written differently.
+        fakeSharedPreferences.edit {
+            putBoolean("bwPreferencesStorage:screenCaptureAllowed_$ended", true)
+            putBoolean("bwPreferencesStorage:biometricIntegrityValid_${ended}_state", true)
+            putBoolean("bwPreferencesStorage:setting_${ended.uppercase()}", true)
+            putBoolean("bwPreferencesStorage:screenCaptureAllowed_$other", true)
+            putString("bwPreferencesStorage:appId", "app")
+        }
+        val otherKeys = fakeSharedPreferences.all.keys.filterNot { it.contains(ended, true) }
+
+        assertFalse(authDiskSource.deleteEndedAccountOnDisk(userId = " "))
+        assertTrue(authDiskSource.deleteEndedAccountOnDisk(userId = ended))
+
+        assertEquals(otherKeys.toSet(), fakeSharedPreferences.all.keys)
+        assertNull(authDiskSource.getDeviceKey(ended))
+        assertNull(authDiskSource.getPendingAuthRequest(ended))
+        assertEquals("deviceKey", authDiskSource.getDeviceKey(other))
+        assertEquals(pendingAuthRequest, authDiskSource.getPendingAuthRequest(other))
+    }
+
+    @Test
     fun `storeAccountTokens should update SharedPreferences`() {
         val baseKey = "accountTokens"
         val mockUserId = "mockUserId"

@@ -497,17 +497,36 @@ class VaultKeyringAccountStore(
 
     /**
      * Records a user's sign-out before it deletes anything, so an unfinished one is resumed. It
-     * names the sign-in it ends. Returns `false`, with nothing recorded, if it can't be written.
+     * names the sign-in it ends. [isEnded] means that the server ended the account: then all of
+     * its data goes, and the user is told. Returns `false`, with nothing changed, if it can't be
+     * written.
      */
-    fun recordSignOut(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+    fun recordSignOut(
+        vaultUserUuid: String,
+        isEnded: Boolean = false,
+    ): Boolean = synchronized(stateLock) {
         val key = accessKey(SIGN_OUT_PREFIX, vaultUserUuid)
+        val endedKey = accessKey(ENDED_PREFIX, vaultUserUuid)
+        val previous = prefs.getString(key, null)
+        val wasEnded = prefs.contains(endedKey)
         val signInId = prefs.getString(accessKey(SIGN_IN_PREFIX, vaultUserUuid), null).orEmpty()
-        val isWritten = prefs.edit().putString(key, "$signInId/$vaultUserUuid").commit()
+        val isWritten = prefs.edit()
+            .putString(key, "$signInId/$vaultUserUuid")
+            .apply { if (isEnded) putBoolean(endedKey, true) }
+            .commit()
         if (!isWritten) {
             // A failed commit has still changed the values in memory.
-            prefs.edit().remove(key).commit()
+            prefs.edit()
+                .putString(key, previous)
+                .apply { if (!wasEnded) remove(endedKey) }
+                .commit()
         }
         isWritten
+    }
+
+    /** Whether the server ended [vaultUserUuid], from its record until the user was told. */
+    fun isEnded(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        prefs.contains(accessKey(ENDED_PREFIX, vaultUserUuid))
     }
 
     /**
@@ -542,23 +561,21 @@ class VaultKeyringAccountStore(
         mutableFinishedSignOutFlow.tryEmit(Unit)
     }
 
-    /** Remembers to tell the user that [vaultUserUuid] has ended and is deleted. */
-    fun recordEndedNotice(vaultUserUuid: String) {
-        synchronized(stateLock) {
-            prefs.edit()
-                .putString(ENDED_NOTICE_KEY, VaultKeyringUuid.canonicalize(vaultUserUuid))
-                .commit()
-        }
-    }
-
     /**
-     * Returns what the user should be told now about an ended account, or `null`. Nothing calls it
-     * deleted before all of it is verified gone; until then the notice stays recorded.
+     * Returns what the user should be told now about ended accounts, or `null`. Nothing calls one
+     * deleted before all of it is verified gone; until then its notice stays recorded.
      */
     fun takeEndedNotice(): EndedNotice? = synchronized(stateLock) {
-        val userId = prefs.getString(ENDED_NOTICE_KEY, null) ?: return@synchronized null
-        if (isSignOutPending(userId)) return@synchronized EndedNotice.INCOMPLETE
-        prefs.edit().remove(ENDED_NOTICE_KEY).commit()
+        val userIds = prefs.all.keys
+            .filter { it.startsWith(ENDED_PREFIX) }
+            .map { it.removePrefix(ENDED_PREFIX) }
+        val deletedIds = userIds.filterNot { isSignOutPending(it) }
+        if (deletedIds.isEmpty()) {
+            return@synchronized EndedNotice.INCOMPLETE.takeIf { userIds.isNotEmpty() }
+        }
+        prefs.edit()
+            .apply { deletedIds.forEach { remove(accessKey(ENDED_PREFIX, it)) } }
+            .commit()
         EndedNotice.DELETED
     }
 
@@ -577,13 +594,14 @@ class VaultKeyringAccountStore(
             val wasSuspended = prefs.getBoolean(suspendedKey, false)
             val previousSignOut = prefs.getString(signOutKey, null)
             val previousSignIn = prefs.getString(signInKey, null)
-            val previousNotice = prefs.getString(ENDED_NOTICE_KEY, null)
+            val endedKey = accessKey(ENDED_PREFIX, vaultUserUuid)
+            val wasEnded = prefs.contains(endedKey)
             val isWritten = prefs.edit()
                 .remove(refusedKey)
                 .remove(suspendedKey)
                 .remove(signOutKey)
-                // A notice about an earlier account must not look like one about this one.
-                .remove(ENDED_NOTICE_KEY)
+                // This account is in use again. Notices about other accounts stay.
+                .remove(endedKey)
                 .putString(signInKey, UUID.randomUUID().toString())
                 .commit()
             if (!isWritten) {
@@ -593,7 +611,7 @@ class VaultKeyringAccountStore(
                     .apply { if (wasSuspended) putBoolean(suspendedKey, true) }
                     .putString(signOutKey, previousSignOut)
                     .putString(signInKey, previousSignIn)
-                    .putString(ENDED_NOTICE_KEY, previousNotice)
+                    .apply { if (wasEnded) putBoolean(endedKey, true) }
                     .commit()
                 throw VaultKeyringException(
                     VaultKeyringErrorCode.UNAVAILABLE,
@@ -1081,7 +1099,7 @@ class VaultKeyringAccountStore(
         // Outside KEY_PREFIX, so these never count as part of a kind record.
         private const val REFUSED_PREFIX = "vault_access_refused_"
         private const val SUSPENDED_PREFIX = "vault_access_suspended_"
-        private const val ENDED_NOTICE_KEY = "vault_ended_notice"
+        private const val ENDED_PREFIX = "vault_ended_"
         private const val SIGN_IN_PREFIX = "vault_sign_in_id_"
         private const val SIGN_OUT_PREFIX = "vault_sign_out_pending_"
 

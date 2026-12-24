@@ -283,6 +283,18 @@ class AuthDiskSourceImpl(
             !keystoreEncryptedPreferences.contains(ACCOUNT_TOKENS_KEY.appendIdentifier(userId))
     }
 
+    override fun deleteEndedAccountOnDisk(userId: String): Boolean {
+        if (userId.isBlank()) return false
+        storeDeviceKey(userId = userId, deviceKey = null)
+        storePendingAuthRequest(userId = userId, pendingAuthRequest = null)
+        // All features keep their settings in this file, with the user ID in the key.
+        fun leftKeys() = sharedPreferences.all.keys.filter {
+            it.contains(other = "_$userId", ignoreCase = true)
+        }
+        sharedPreferences.edit().apply { leftKeys().forEach { remove(it) } }.commit()
+        return verifySignedOutOnDisk(userId = userId) && leftKeys().isEmpty()
+    }
+
     override fun getAuthenticatorSyncUnlockKey(userId: String): String? =
         getEncryptedString(AUTHENTICATOR_SYNC_UNLOCK_KEY.appendIdentifier(userId))
 

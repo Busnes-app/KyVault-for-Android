@@ -37,6 +37,7 @@ import com.x8bit.bitwarden.data.auth.manager.UserStateManagerImpl
 import com.x8bit.bitwarden.data.auth.manager.onboarding.OnboardingManager
 import com.x8bit.bitwarden.data.auth.manager.onboarding.OnboardingManagerImpl
 import com.x8bit.bitwarden.data.autofill.manager.browser.BrowserThirdPartyAutofillEnabledManager
+import com.x8bit.bitwarden.data.platform.datasource.disk.EventDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.PushDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
 import com.x8bit.bitwarden.data.platform.manager.CredentialExchangeRegistryManager
@@ -55,6 +56,7 @@ import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
+import com.x8bit.bitwarden.ky.keyring.scheduleAccountDeletion
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -165,6 +167,8 @@ object AuthManagerModule {
     @Provides
     @Singleton
     fun provideUserLogoutManager(
+        @ApplicationContext context: Context,
+        eventDiskSource: EventDiskSource,
         authDiskSource: AuthDiskSource,
         generatorDiskSource: GeneratorDiskSource,
         passwordHistoryDiskSource: PasswordHistoryDiskSource,
@@ -197,6 +201,11 @@ object AuthManagerModule {
             vaultKeyringAccountStore = vaultKeyringAccountStore,
             vaultUserKeyStore = vaultUserKeyStore,
             lifecycleGate = vaultKeyringLifecycleGate,
+            scheduleDeletion = { scheduleAccountDeletion(context = context) },
+            deleteEndedAccountData = { userId ->
+                eventDiskSource.deleteOrganizationEvents(userId = userId)
+                authDiskSource.deleteEndedAccountOnDisk(userId = userId)
+            },
         )
 
     @Provides
