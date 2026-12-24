@@ -1,0 +1,96 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Forks reach this job, so it uses no repository secret.
+  analyze:
+    name: codeql-analyze
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: java-kotlin
+            build-mode: manual
+          - language: python
+            build-mode: none
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: matrix.build-mode == 'manual'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.build-mode == 'manual'
+        with:
+          distribution: temurin
+          java-version: "21"
+      # The toolchain, cache and SDK steps are those of ci.yml.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # 1.99.0
+        if: matrix.build-mode == 'manual'
+        with:
+          toolchain: "1.99.0"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.build-mode == 'manual'
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            .sdk-build/
+          key: ${{ runner.os }}-cargo-sdk-${{ hashFiles('scripts/build-sdk.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-sdk-
+      # Before CodeQL starts: the SDK isn't this repository's code.
+      - name: Build GPL-3.0-only non-commercial bitwarden-uniffi SDK
+        if: matrix.build-mode == 'manual'
+        run: ./scripts/build-sdk.sh --host-only
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: matrix.build-mode == 'manual'
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-and-quality
+          build-mode: ${{ matrix.build-mode }}
+      # The app code that ci.yml compiles, without its tests. Cached classes would leave nothing to look at.
+      - name: Build for CodeQL
+        if: matrix.build-mode == 'manual'
+        run: |
+          ./gradlew \
+            :app:compileKrotriPlayDebugKotlin \
+            :app:compileKrotriGithubDebugKotlin \
+            :app:compileKrotriFdroidDebugKotlin \
+            :app:compileKyFdroidDebugKotlin \
+            :cxf:compileDebugKotlin \
+            --no-build-cache --no-daemon
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: "/language:${{ matrix.language }}"
