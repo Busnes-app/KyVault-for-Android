@@ -13,6 +13,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -37,7 +39,6 @@ import java.util.concurrent.TimeUnit
 class VaultKeyringApiClient(
     private val httpClient: OkHttpClient = defaultHttpClient(),
     private val json: Json = defaultJson(),
-    private val deviceStatusLimitMs: Long = 30_000L,
 ) {
     @Serializable
     private data class DeviceStatusRequest(
@@ -175,11 +176,28 @@ class VaultKeyringApiClient(
         data class Failed(val statusCode: Int, val message: String) : GetKeyringOutcome()
     }
 
+    /** What the server said about a sign-in. The reasons are `null` if the body can't be read. */
+    data class DeviceStatus(
+        val statusCode: Int,
+        val error: String? = null,
+        val kyError: String? = null,
+    ) {
+        /** Whether this confirms that the account was disabled or removed. */
+        val isEnded: Boolean
+            get() = statusCode == HTTP_UNAUTHORIZED &&
+                error == "invalid_grant" &&
+                kyError == "device_revoked"
+    }
+
     /**
      * Asks whether the sign-in with this refresh token still has access, without using the token
-     * up. Returns the HTTP status, or `null` without an answer.
+     * up. Returns `null` without an answer.
      */
-    fun deviceStatus(origin: String, refreshToken: String): Int? {
+    fun deviceStatus(
+        origin: String,
+        refreshToken: String,
+        limitMs: Long = DEVICE_STATUS_LIMIT_MS,
+    ): DeviceStatus? {
         val body = json
             .encodeToString(DeviceStatusRequest.serializer(), DeviceStatusRequest(refreshToken))
             .toRequestBody(JSON_MEDIA_TYPE)
@@ -191,12 +209,34 @@ class VaultKeyringApiClient(
         return try {
             httpClient
                 .newCall(req)
-                .apply { timeout().timeout(deviceStatusLimitMs, TimeUnit.MILLISECONDS) }
+                .apply { timeout().timeout(limitMs, TimeUnit.MILLISECONDS) }
                 .execute()
-                .use { it.code }
+                .use { it.toDeviceStatus() }
         } catch (_: IOException) {
             null
         }
+    }
+
+    private fun Response.toDeviceStatus(): DeviceStatus {
+        // The status counts without its reason too. Only a complete, valid body gives one.
+        val body = try {
+            readBoundedBody(this)
+                .also { VaultKeyringJsonGuard.validateJsonPayload(raw = it, json = json) }
+                .let { json.parseToJsonElement(it) as? JsonObject }
+        } catch (_: IOException) {
+            null
+        } catch (_: SerializationException) {
+            null
+        } catch (_: VaultKeyringException) {
+            null
+        }
+        fun field(name: String): String? =
+            (body?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
+        return DeviceStatus(
+            statusCode = code,
+            error = field("error"),
+            kyError = field("ky_error"),
+        )
     }
 
     fun nativeStart(
@@ -561,6 +601,7 @@ class VaultKeyringApiClient(
 
     companion object {
         private const val ANDROID_DEVICE_TYPE = "0"
+        internal const val DEVICE_STATUS_LIMIT_MS: Long = 30_000L
         private const val HTTP_BAD_REQUEST = 400
         private const val HTTP_UNAUTHORIZED = 401
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

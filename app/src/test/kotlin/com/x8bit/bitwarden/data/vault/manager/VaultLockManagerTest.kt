@@ -61,6 +61,7 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.slot
+import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -103,7 +104,7 @@ class VaultLockManagerTest {
         @SuppressLint("UnspecifiedRegisterReceiverFlag")
         every { registerReceiver(capture(broadcastReceiver), any()) } returns null
     }
-    private val fakeAuthDiskSource = FakeAuthDiskSource()
+    private val fakeAuthDiskSource = spyk(FakeAuthDiskSource())
     private val fakeAppStateManager = FakeAppStateManager()
     private val authSdkSource: AuthSdkSource = mockk {
         coEvery {
@@ -155,8 +156,10 @@ class VaultLockManagerTest {
         coEvery { rotateAuthenticatorSyncKey(userId = any()) } just runs
     }
 
+    private val lifecycleGate = VaultKeyringLifecycleGate()
+
     private val vaultLockManager: VaultLockManager = VaultLockManagerImpl(
-        lifecycleGate = VaultKeyringLifecycleGate(),
+        lifecycleGate = lifecycleGate,
         context = context,
         clock = FIXED_CLOCK,
         realtimeManager = realtimeManager,
@@ -298,6 +301,7 @@ class VaultLockManagerTest {
     @Test
     fun `vaultStateEventFlow should emit Locked event when vault state changes to locked`() =
         runTest {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
             // Ensure the vault is unlocked
             verifyUnlockedVault(userId = USER_ID)
 
@@ -310,6 +314,73 @@ class VaultLockManagerTest {
                 )
             }
         }
+
+    @Test
+    fun `lock that comes after a sign-out keeps no time and leaves no auto-unlock key`() =
+        runTest {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
+            verifyUnlockedVault(userId = USER_ID)
+            fakeAuthDiskSource.userState = null
+            fakeAuthDiskSource.storeUserAutoUnlockKey(USER_ID, "key")
+
+            vaultLockManager.lockVault(userId = USER_ID, isUserInitiated = false)
+
+            fakeAuthDiskSource.assertLastLockTimestamp(userId = USER_ID, expectedValue = null)
+            assertNull(fakeAuthDiskSource.getUserAutoUnlockKey(userId = USER_ID))
+        }
+
+    @Test
+    fun `lock stores its time and drops the auto-unlock key while no sign-out can begin`() =
+        runTest {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
+            verifyUnlockedVault(userId = USER_ID)
+            val isGateFree = mutableListOf<Boolean>()
+            fun noteGate() {
+                val other = Thread { lifecycleGate.withGate { } }.apply { isDaemon = true }
+                other.start()
+                other.join(200L)
+                isGateFree += !other.isAlive
+            }
+            every { fakeAuthDiskSource.storeUserAutoUnlockKey(USER_ID, null) } answers {
+                noteGate()
+                callOriginal()
+            }
+            every { fakeAuthDiskSource.storeLastLockTimestamp(USER_ID, any()) } answers {
+                noteGate()
+                callOriginal()
+            }
+
+            vaultLockManager.lockVault(userId = USER_ID, isUserInitiated = false)
+
+            assertEquals(listOf(false, false), isGateFree)
+        }
+
+    @Test
+    fun `failed unlocks that end after a sign-out count for nothing`() = runTest {
+        fakeAuthDiskSource.userState = null
+        coEvery { vaultSdkSource.initializeCrypto(userId = USER_ID, request = any()) } returns
+            InitializeCryptoResult.AuthenticationError(error = Throwable("Fail")).asSuccess()
+
+        repeat(6) {
+            vaultLockManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.MasterPasswordUnlock(
+                    password = "wrong",
+                    masterPasswordUnlock = MOCK_MASTER_PASSWORD_UNLOCK_DATA,
+                ),
+                organizationKeys = null,
+            )
+        }
+
+        fakeAuthDiskSource.assertInvalidUnlockAttempts(
+            userId = USER_ID,
+            invalidUnlockAttempts = null,
+        )
+        verify(exactly = 0) { userLogoutManager.logout(userId = any(), reason = any()) }
+    }
 
     @Test
     fun `vaultStateEventFlow should not emit Locked event when vault state remains locked`() =
@@ -1401,6 +1472,7 @@ class VaultLockManagerTest {
     @Test
     fun `unlockVault with initializeCrypto authentication failure for users should return AuthenticationError and increment invalid unlock attempts`() =
         runTest {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
             val kdf = MOCK_PROFILE.toSdkParams()
             val email = MOCK_PROFILE.email
             val masterPassword = "mockValue"
@@ -1475,6 +1547,7 @@ class VaultLockManagerTest {
     @Test
     fun `unlockVault with initializeCrypto authentication failure for orgs should return AuthenticationError and increment invalid unlock attempts`() =
         runTest {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
             val kdf = MOCK_PROFILE.toSdkParams()
             val email = MOCK_PROFILE.email
             val masterPassword = "mockValue"
@@ -1561,6 +1634,7 @@ class VaultLockManagerTest {
     @Test
     fun `unlockVault with initializeCrypto failure for users should return GenericError and increment invalid unlock attempts`() =
         runTest {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
             val kdf = MOCK_PROFILE.toSdkParams()
             val email = MOCK_PROFILE.email
             val masterPassword = "mockValue"
@@ -1675,6 +1749,7 @@ class VaultLockManagerTest {
     @Test
     fun `unlockVault with initializeCrypto failure for orgs should return GenericError and increment invalid unlock attempts`() =
         runTest {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
             val kdf = MOCK_PROFILE.toSdkParams()
             val email = MOCK_PROFILE.email
             val masterPassword = "mockValue"
@@ -1760,6 +1835,7 @@ class VaultLockManagerTest {
     @Test
     fun `unlockVault error when reaching the maximum number of invalid unlock attempts should log out the user`() =
         runTest {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
             val kdf = MOCK_PROFILE.toSdkParams()
             val email = MOCK_PROFILE.email
             val masterPassword = "mockValue"

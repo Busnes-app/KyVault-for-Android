@@ -39,7 +39,7 @@ import java.util.concurrent.TimeUnit
 class VaultAccessCheckTest {
     private val userStateFlow = MutableStateFlow<UserStateJson?>(null)
     private val foregroundFlow = MutableStateFlow(AppForegroundState.BACKGROUNDED)
-    private val finishedSignOutFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val signOutResultFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val authDiskSource = mockk<AuthDiskSource> {
         every { userState } answers { this@VaultAccessCheckTest.userStateFlow.value }
         every { this@mockk.userStateFlow } returns this@VaultAccessCheckTest.userStateFlow
@@ -56,7 +56,7 @@ class VaultAccessCheckTest {
         every { isSignOutPending(any()) } returns false
         every { isRefreshDue(any()) } returns false
         every { takeEndedNotice() } returns null
-        every { finishedSignOutFlow } returns this@VaultAccessCheckTest.finishedSignOutFlow
+        every { signOutResultFlow } returns this@VaultAccessCheckTest.signOutResultFlow
     }
     private val toastManager = mockk<ToastManager> {
         every { show(message = any()) } just runs
@@ -192,7 +192,7 @@ class VaultAccessCheckTest {
         every { toastManager.show(message = capture(messages)) } just runs
         createCheck().initialize()
         // Not while the app is closed: nobody would see it.
-        finishedSignOutFlow.tryEmit(Unit)
+        signOutResultFlow.tryEmit(Unit)
         verify(exactly = 0) { accountStore.takeEndedNotice() }
 
         every { accountStore.takeEndedNotice() } returns
@@ -200,7 +200,7 @@ class VaultAccessCheckTest {
         foregroundFlow.value = AppForegroundState.FOREGROUNDED
         every { accountStore.takeEndedNotice() } returns
             VaultKeyringAccountStore.EndedNotice.DELETED
-        finishedSignOutFlow.tryEmit(Unit)
+        signOutResultFlow.tryEmit(Unit)
 
         assertEquals(2, messages.size)
         assertTrue(messages[0].endsWith("Not all of its data is deleted yet."))
@@ -245,7 +245,9 @@ class VaultAccessCheckTest {
         dispatcherManager = dispatcherManager,
         requestStatus = { refreshToken ->
             askedAbout += refreshToken
-            statuses.getOrDefault(refreshToken, 204)
+            statuses.getOrDefault(refreshToken, 204)?.let {
+                VaultKeyringApiClient.DeviceStatus(statusCode = it)
+            }
         },
     )
 }

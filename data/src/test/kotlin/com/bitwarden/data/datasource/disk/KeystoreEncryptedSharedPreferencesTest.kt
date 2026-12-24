@@ -80,6 +80,15 @@ class KeystoreEncryptedSharedPreferencesTest {
     }
 
     @Test
+    fun `keyNames should name every key without decrypting anything`() {
+        keystoreEncryptedSharedPreferences.edit().putString(KEY, VALUE).apply()
+        fakeSharedPreferences.edit().putString("damaged", "?").apply()
+
+        assertEquals(setOf(KEY, "damaged"), keystoreEncryptedSharedPreferences.keyNames)
+        verify(exactly = 0) { mockEncryptionManager.decrypt(alias = any(), bytes = any()) }
+    }
+
+    @Test
     fun `putString with a null value should remove the stored value`() {
         keystoreEncryptedSharedPreferences.edit().putString(KEY, VALUE).apply()
 

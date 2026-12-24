@@ -112,6 +112,7 @@ object VaultManagerModule {
         reviewPromptManager: ReviewPromptManager,
         dispatcherManager: DispatcherManager,
         pushManager: PushManager,
+        lifecycleGate: VaultKeyringLifecycleGate,
     ): CipherManager = CipherManagerImpl(
         downloadService = downloadService,
         fileManager = fileManager,
@@ -124,6 +125,7 @@ object VaultManagerModule {
         reviewPromptManager = reviewPromptManager,
         dispatcherManager = dispatcherManager,
         pushManager = pushManager,
+        lifecycleGate = lifecycleGate,
     )
 
     @Provides
@@ -253,6 +255,7 @@ object VaultManagerModule {
         databaseSchemeManager: DatabaseSchemeManager,
         pushManager: PushManager,
         dispatcherManager: DispatcherManager,
+        lifecycleGate: VaultKeyringLifecycleGate,
     ): VaultSyncManager = VaultSyncManagerImpl(
         fillAssistManager = fillAssistManager,
         syncService = syncService,
@@ -267,6 +270,7 @@ object VaultManagerModule {
         databaseSchemeManager = databaseSchemeManager,
         pushManager = pushManager,
         dispatcherManager = dispatcherManager,
+        lifecycleGate = lifecycleGate,
     )
 
     @Provides

@@ -28,13 +28,15 @@ internal class KeystoreEncryptedSharedPreferences(
     app: Application,
     private val encryptionManager: EncryptionManager,
     private val isMainThread: () -> Boolean = { Looper.getMainLooper().isCurrentThread },
-) : SharedPreferences {
+) : SharedPreferences, KeyNamesSource {
     private val sharedPreferences: SharedPreferences = app.getSharedPreferences(
         "${app.packageName}_keystore_encrypted_preferences",
         Context.MODE_PRIVATE,
     )
 
     private val wrappedListeners: MutableMap<OnChangeListener, OnChangeListener> = mutableMapOf()
+
+    override val keyNames: Set<String> get() = sharedPreferences.all.keys
 
     override fun contains(key: String): Boolean = sharedPreferences.contains(key)
 

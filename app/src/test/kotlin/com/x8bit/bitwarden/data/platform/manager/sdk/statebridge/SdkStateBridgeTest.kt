@@ -16,6 +16,8 @@ import com.x8bit.bitwarden.data.auth.repository.model.createMockWrappedAccountCr
 import com.x8bit.bitwarden.data.auth.repository.util.updateKdf
 import com.x8bit.bitwarden.data.auth.repository.util.updateMasterPasswordUnlock
 import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
+import com.x8bit.bitwarden.ky.keyring.SdkStateWriter
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -26,10 +28,52 @@ import java.time.Instant
 class SdkStateBridgeTest {
     private val authDiskSource = FakeAuthDiskSource()
 
-    private val stateBridge = SdkStateBridge(
+    private val lifecycleGate = VaultKeyringLifecycleGate()
+
+    private val stateBridge = createBridge()
+
+    private fun createBridge() = SdkStateBridge(
         userId = USER_ID,
         authDiskSource = authDiskSource,
+        writer = SdkStateWriter(
+            userId = USER_ID,
+            authDiskSource = authDiskSource,
+            lifecycleGate = lifecycleGate,
+        ),
     )
+
+    @Test
+    fun `nothing is stored after a sign-out, until the next sign-in`() = runTest {
+        // A sign-in stores before its account is on the phone.
+        stateBridge.setUserKeyId(value = "first")
+        assertEquals("first", authDiskSource.getUserKeyId(userId = USER_ID))
+        stateBridge.clearUserKeyId()
+
+        lifecycleGate.withGate { lifecycleGate.bumpAccountInvalidatedInsideGate(USER_ID) }
+        stateBridge.setUserKeyId(value = "late")
+        stateBridge.setPinLength(value = 4u)
+        stateBridge.setEncryptedPin(value = "pin")
+        stateBridge.setPersistentPinEnvelope(value = "persistent")
+        stateBridge.setEphemeralPinEnvelope(value = "ephemeral")
+        assertNull(authDiskSource.getUserKeyId(userId = USER_ID))
+        assertNull(authDiskSource.getPinLength(userId = USER_ID))
+        assertNull(authDiskSource.getEncryptedPin(userId = USER_ID))
+        assertNull(authDiskSource.getPersistentPinProtectedUserKeyEnvelope(userId = USER_ID))
+        assertNull(authDiskSource.getEphemeralPinProtectedUserKeyEnvelope(userId = USER_ID))
+
+        createBridge().setUserKeyId(value = "next")
+        assertEquals("next", authDiskSource.getUserKeyId(userId = USER_ID))
+    }
+
+    @Test
+    fun `account that is still on this phone stores after a pause`() = runTest {
+        authDiskSource.userState = UserStateJson(USER_ID, mapOf(USER_ID to mockk()))
+        lifecycleGate.withGate { lifecycleGate.bumpAccountInvalidatedInsideGate(USER_ID) }
+
+        stateBridge.setUserKeyId(value = "key")
+
+        assertEquals("key", authDiskSource.getUserKeyId(userId = USER_ID))
+    }
 
     @Test
     fun `setUserKey should store the user key in memory`() = runTest {

@@ -41,6 +41,7 @@ import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -95,6 +96,7 @@ class SettingsRepositoryTest {
         policyManager = policyManager,
         flightRecorderManager = flightRecorderManager,
         buildInfoManager = buildInfoManager,
+        lifecycleGate = VaultKeyringLifecycleGate(),
     )
 
     @BeforeEach
@@ -1354,9 +1356,16 @@ class SettingsRepositoryTest {
 
     @Test
     fun `storeUserHasLoggedInValue should store value of true to disk`() {
-        val userId = "userId"
-        settingsRepository.storeUserHasLoggedInValue(userId = userId)
-        assertTrue(fakeSettingsDiskSource.getUserHasSignedInPreviously(userId = userId))
+        fakeAuthDiskSource.userState = MOCK_USER_STATE
+        settingsRepository.storeUserHasLoggedInValue(userId = USER_ID)
+        assertTrue(fakeSettingsDiskSource.getUserHasSignedInPreviously(userId = USER_ID))
+    }
+
+    @Test
+    fun `storeUserHasLoggedInValue should store nothing for an account that isn't on the phone`() {
+        fakeAuthDiskSource.userState = null
+        settingsRepository.storeUserHasLoggedInValue(userId = USER_ID)
+        assertFalse(fakeSettingsDiskSource.getUserHasSignedInPreviously(userId = USER_ID))
     }
 
     @Test
@@ -1379,6 +1388,19 @@ class SettingsRepositoryTest {
             assertNotNull(fakeAuthDiskSource.authenticatorSyncSymmetricKey)
             coVerify { vaultSdkSource.getUserEncryptionKey(USER_ID) }
         }
+
+    @Test
+    fun `authenticator sync key that arrives after the account is gone is not stored`() = runTest {
+        fakeAuthDiskSource.userState = MOCK_USER_STATE
+        coEvery { vaultSdkSource.getUserEncryptionKey(USER_ID) } coAnswers {
+            fakeAuthDiskSource.userState = null
+            AUTHENTICATION_SYNC_KEY.asSuccess()
+        }
+
+        settingsRepository.isAuthenticatorSyncEnabled = true
+
+        assertNull(fakeAuthDiskSource.getAuthenticatorSyncUnlockKey(USER_ID))
+    }
 
     @Test
     @Suppress("MaxLineLength")
@@ -1690,6 +1712,7 @@ class SettingsRepositoryTest {
                 policyManager = policyManager,
                 flightRecorderManager = flightRecorderManager,
                 buildInfoManager = buildInfoManager,
+                lifecycleGate = VaultKeyringLifecycleGate(),
                 vaultKeyringAccountStore = keyringStore,
                 vaultUserKeyStore = mockUserKeyStore,
             )

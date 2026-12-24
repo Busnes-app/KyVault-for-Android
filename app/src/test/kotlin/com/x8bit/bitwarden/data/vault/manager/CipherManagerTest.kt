@@ -64,6 +64,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedNetworkCipher
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedNetworkCipherResponse
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCipher
 import com.x8bit.bitwarden.data.vault.repository.util.toNetworkAttachmentRequest
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import io.mockk.Ordering
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -128,6 +129,7 @@ class CipherManagerTest {
         reviewPromptManager = reviewPromptManager,
         pushManager = pushManager,
         dispatcherManager = FakeDispatcherManager(),
+        lifecycleGate = VaultKeyringLifecycleGate(),
     )
 
     @BeforeEach
@@ -759,6 +761,28 @@ class CipherManagerTest {
             )
 
             assertTrue(result is ArchiveCipherResult.Error)
+        }
+
+    @Test
+    fun `archiveCipher answered after the account is gone stores nothing about the card`() =
+        runTest {
+            val cipher = createMockCipher(number = 1)
+            fakeAuthDiskSource.userState = MOCK_USER_STATE
+            coEvery { ciphersService.archiveCipher(cipherId = "mockId-1") } coAnswers {
+                fakeAuthDiskSource.userState = null
+                ArchiveCipherResponseJson.Success(cipher = cipher).asSuccess()
+            }
+            coEvery { vaultDiskSource.saveCipher(userId = any(), cipher = any()) } just runs
+
+            cipherManager.archiveCipher(
+                cipherId = "mockId-1",
+                cipherView = createMockCipherView(number = 1),
+            )
+
+            fakeSettingsDiskSource.assertIntroducingArchiveActionCardDismissed(
+                userId = "mockId-1",
+                expected = null,
+            )
         }
 
     @Suppress("MaxLineLength")

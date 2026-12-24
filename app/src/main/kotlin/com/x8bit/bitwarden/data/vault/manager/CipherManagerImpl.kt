@@ -45,6 +45,8 @@ import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedNetworkCipher
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedNetworkCipherResponse
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCipher
 import com.x8bit.bitwarden.data.vault.repository.util.toNetworkAttachmentRequest
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
+import com.x8bit.bitwarden.ky.keyring.writeIfOnPhone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
@@ -66,6 +68,7 @@ class CipherManagerImpl(
     private val vaultSdkSource: VaultSdkSource,
     private val clock: Clock,
     private val reviewPromptManager: ReviewPromptManager,
+    private val lifecycleGate: VaultKeyringLifecycleGate,
     dispatcherManager: DispatcherManager,
     pushManager: PushManager,
 ) : CipherManager {
@@ -185,10 +188,12 @@ class CipherManagerImpl(
                                 collectionIds = cipherView.collectionIds,
                             ),
                         )
-                        settingsDiskSource.storeIntroducingArchiveActionCardDismissed(
-                            userId = userId,
-                            isDismissed = true,
-                        )
+                        lifecycleGate.writeIfOnPhone(authDiskSource, userId) {
+                            settingsDiskSource.storeIntroducingArchiveActionCardDismissed(
+                                userId = userId,
+                                isDismissed = true,
+                            )
+                        }
                         response.asSuccess()
                     }
                 }

@@ -500,4 +500,11 @@ interface AuthDiskSource : AppIdProvider {
      * neither the account of [userId] nor its tokens are left.
      */
     fun verifySignedOutOnDisk(userId: String): Boolean
+
+    /**
+     * Deletes everything that is still stored on the disk for [userId], in any feature, and what a
+     * sign-out keeps on purpose. Only for an account that has ended for good. Returns `true` once
+     * nothing is left.
+     */
+    fun deleteEndedAccountOnDisk(userId: String): Boolean
 }

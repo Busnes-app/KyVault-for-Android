@@ -35,7 +35,7 @@ class VaultAccessCheck(
     private val toastManager: ToastManager,
     private val schedule: Schedule,
     private val dispatcherManager: DispatcherManager,
-    private val requestStatus: (refreshToken: String) -> Int?,
+    private val requestStatus: (refreshToken: String) -> VaultKeyringApiClient.DeviceStatus?,
 ) {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
 
@@ -68,7 +68,7 @@ class VaultAccessCheck(
         merge(
             appStateManager.appForegroundStateFlow,
             // For an app that is open while the account ends.
-            accountStore.finishedSignOutFlow.map { appStateManager.appForegroundStateFlow.value },
+            accountStore.signOutResultFlow.map { appStateManager.appForegroundStateFlow.value },
         )
             .filter { it == AppForegroundState.FOREGROUNDED }
             .mapNotNull { accountStore.takeEndedNotice() }
@@ -93,6 +93,7 @@ class VaultAccessCheck(
                     .getAccountTokens(userId = userId)
                     ?.refreshToken
                     ?.let(requestStatus)
+                    ?.statusCode
                 val isRefreshNeeded = status == HTTP_UNAUTHORIZED ||
                     status == HTTP_NO_CONTENT && accountStore.isRefreshDue(userId)
                 if (isRefreshNeeded) {

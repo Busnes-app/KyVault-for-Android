@@ -48,6 +48,16 @@ object VaultKeyringModule {
 
     @Provides
     @Singleton
+    fun provideSignedInWriter(
+        authDiskSource: AuthDiskSource,
+        accountStore: VaultKeyringAccountStore,
+    ): SignedInWriter = SignedInWriter(
+        authDiskSource = authDiskSource,
+        accountStore = accountStore,
+    )
+
+    @Provides
+    @Singleton
     fun provideVaultKeyringLifecycleGate(): VaultKeyringLifecycleGate =
         VaultKeyringLifecycleGate()
 
@@ -107,12 +117,7 @@ object VaultKeyringModule {
         toastManager = toastManager,
         schedule = WorkManagerAccessCheckSchedule(context = context),
         dispatcherManager = dispatcherManager,
-        requestStatus = { refreshToken ->
-            apiClient.deviceStatus(
-                origin = BuildConfig.HOSTED_VAULT_ORIGIN,
-                refreshToken = refreshToken,
-            )
-        },
+        requestStatus = { apiClient.hostedDeviceStatus(refreshToken = it) },
     )
 
     @Provides
@@ -156,3 +161,13 @@ object VaultKeyringModule {
         lifecycleGate = lifecycleGate,
     )
 }
+
+/** [VaultKeyringApiClient.deviceStatus] of Krotri's server, the only one with keyring accounts. */
+internal fun VaultKeyringApiClient.hostedDeviceStatus(
+    refreshToken: String,
+    limitMs: Long = VaultKeyringApiClient.DEVICE_STATUS_LIMIT_MS,
+): VaultKeyringApiClient.DeviceStatus? = deviceStatus(
+    origin = BuildConfig.HOSTED_VAULT_ORIGIN,
+    refreshToken = refreshToken,
+    limitMs = limitMs,
+)

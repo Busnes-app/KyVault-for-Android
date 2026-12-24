@@ -137,6 +137,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
 import com.x8bit.bitwarden.ky.crypto.unsupportedOrNull
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountPolicy
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringApiClient.DeviceStatus
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultRefreshTierClassifier
@@ -197,6 +198,7 @@ internal class AuthRepositoryImpl(
     private val vaultKeyringFlowManager: VaultKeyringFlowManager? = null,
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
     private val lifecycleGate: VaultKeyringLifecycleGate,
+    private val requestDeviceStatus: ((refreshToken: String) -> DeviceStatus?)? = null,
 ) : AuthRepository,
     AuthRequestManager by authRequestManager,
     AuthStateManager by authStateManager,
@@ -710,12 +712,21 @@ internal class AuthRepositoryImpl(
     // just replaced. Other accounts don't wait for it.
     override fun refreshAccessTokenSynchronously(
         userId: String,
-    ): Result<String> = synchronized(refreshLocks.computeIfAbsent(userId) { Any() }) {
-        refreshAccessToken(userId = userId)
+    ): Result<String> {
+        var ended: EndedSession? = null
+        val result = synchronized(refreshLocks.computeIfAbsent(userId) { Any() }) {
+            refreshAccessToken(userId = userId, onEnded = { ended = it })
+        }
+        // Asks the server once more, so no other refresh waits for that.
+        ended?.let { deleteIfEndIsConfirmed(userId = userId, ended = it) }
+        return result
     }
 
     @Suppress("LongMethod")
-    private fun refreshAccessToken(userId: String): Result<String> {
+    private fun refreshAccessToken(
+        userId: String,
+        onEnded: (EndedSession) -> Unit,
+    ): Result<String> {
         val (refreshToken, refreshSessionSnapshot) = lifecycleGate.withGate {
             val token = authDiskSource
                 .getAccountTokens(userId = userId)
@@ -758,6 +769,7 @@ internal class AuthRepositoryImpl(
                                     userId = userId,
                                     tier = tier,
                                     reason = LogoutReason.InvalidGrant,
+                                    onEnded = onEnded,
                                 )
                             } else if (refreshTokenResponse.isInvalidGrant) {
                                 userLogoutManager.softLogout(
@@ -784,6 +796,7 @@ internal class AuthRepositoryImpl(
                                         responseBody = refreshTokenResponse.rawBody,
                                     ),
                                     reason = LogoutReason.RefreshForbidden,
+                                    onEnded = onEnded,
                                 )
                             } else {
                                 userLogoutManager.softLogout(
@@ -810,6 +823,7 @@ internal class AuthRepositoryImpl(
                                         responseBody = refreshTokenResponse.rawBody,
                                     ),
                                     reason = LogoutReason.RefreshUnauthorized,
+                                    onEnded = onEnded,
                                 )
                             } else {
                                 userLogoutManager.softLogout(
@@ -836,6 +850,7 @@ internal class AuthRepositoryImpl(
                                         responseBody = refreshTokenResponse.rawBody,
                                     ),
                                     reason = LogoutReason.InvalidGrant,
+                                    onEnded = onEnded,
                                 )
                             }
                         }
@@ -902,6 +917,7 @@ internal class AuthRepositoryImpl(
                                     responseBody = httpError?.responseBodyString,
                                 ),
                                 reason = LogoutReason.InvalidGrant,
+                                onEnded = onEnded,
                             )
                         }
                     }
@@ -925,24 +941,61 @@ internal class AuthRepositoryImpl(
         action: () -> Unit,
     ) {
         lifecycleGate.withGate {
-            val currentRefreshToken = authDiskSource.getAccountTokens(userId = userId)?.refreshToken
-            if (lifecycleGate.isSessionCurrent(refreshSessionSnapshot) &&
-                authDiskSource.userState?.accounts?.get(userId) != null &&
-                currentRefreshToken == refreshToken
-            ) {
-                action()
-            }
+            if (isSameSession(userId, refreshSessionSnapshot, refreshToken)) action()
         }
     }
+
+    /** Whether the account still holds the session that asked. Call this inside the gate. */
+    private fun isSameSession(
+        userId: String,
+        sessionSnapshot: VaultKeyringLifecycleGate.SessionSnapshot,
+        refreshToken: String,
+    ): Boolean = lifecycleGate.isSessionCurrent(sessionSnapshot) &&
+        authDiskSource.userState?.accounts?.get(userId) != null &&
+        authDiskSource.getAccountTokens(userId = userId)?.refreshToken == refreshToken
+
+    /**
+     * Asks a second endpoint about an account that the token endpoint called ended, and deletes it
+     * only if both say so. It is paused already, and stays so after any other answer or none; the
+     * next refused refresh asks again.
+     */
+    private fun deleteIfEndIsConfirmed(userId: String, ended: EndedSession) {
+        if (requestDeviceStatus?.invoke(ended.refreshToken)?.isEnded != true) return
+        // A new sign-in may have taken over while the server was asked.
+        userLogoutManager.endKeyringAccount(
+            userId = userId,
+            isSameSession = { isSameSession(userId, ended.snapshot, ended.refreshToken) },
+        )
+    }
+
+    /** A session that the token endpoint called ended, as it was once the account was paused. */
+    private class EndedSession(
+        val refreshToken: String,
+        val snapshot: VaultKeyringLifecycleGate.SessionSnapshot,
+    )
 
     private fun applyRefreshTier(
         userId: String,
         tier: VaultRefreshTierClassifier.Tier,
         reason: LogoutReason,
+        onEnded: (EndedSession) -> Unit,
     ) {
         when (tier) {
             VaultRefreshTierClassifier.Tier.ENDED -> {
-                userLogoutManager.endKeyringAccount(userId = userId)
+                userLogoutManager.pauseKeyringAccount(
+                    userId = userId,
+                    reason = LogoutReason.AccountEnded,
+                )
+                // The token is kept for the second question only, and only if that will be asked.
+                if (!userLogoutManager.isEndedAccountErased) return
+                authDiskSource.getAccountTokens(userId = userId)?.refreshToken?.let {
+                    onEnded(
+                        EndedSession(
+                            refreshToken = it,
+                            snapshot = lifecycleGate.captureSessionSnapshot(userId),
+                        ),
+                    )
+                }
             }
 
             VaultRefreshTierClassifier.Tier.SUSPENDED -> {
@@ -2055,7 +2108,6 @@ internal class AuthRepositoryImpl(
             if (isKeyringOrCorruptedAccount(userId)) {
                 true
             } else {
-                vaultKeyringAccountStore?.beginOrdinaryLogin(userId)
                 lifecycleGate.withGate {
                     val isSignedIn = authDiskSource.userState?.accounts?.get(userId) != null &&
                         authDiskSource.getAccountTokens(userId = userId)?.isLoggedIn == true
@@ -2068,6 +2120,9 @@ internal class AuthRepositoryImpl(
                             accountTokens = accountTokens,
                         )
                     }
+                    // Last: whatever fails before this must not hold up a deletion that waits.
+                    // From here on the finally below ends it.
+                    vaultKeyringAccountStore?.beginOrdinaryLogin(userId)
                 }
                 false
             }
@@ -2173,6 +2228,8 @@ internal class AuthRepositoryImpl(
                         }
                         settingsRepository.hasUserLoggedInOrCreatedAccount = true
                         authDiskSource.userState = latestUserStateJson
+                        // A deletion still recorded for an earlier sign-in must not take this one.
+                        vaultKeyringAccountStore?.dropSignOut(userId)
                         isAccountStored = true
                     }
                     false
@@ -2201,6 +2258,14 @@ internal class AuthRepositoryImpl(
                 }
             }
             vaultKeyringAccountStore?.endOrdinaryLogin(userId)
+            if (!isAccountStored) {
+                // One of this account waited for this sign-in. The next start tries again, too.
+                runCatching {
+                    if (vaultKeyringAccountStore?.isSignOutPending(userId) == true) {
+                        userLogoutManager.resumePendingSignOuts()
+                    }
+                }
+            }
         }
         password?.let {
             // Automatically update kdf to minimums after password unlock and userState update

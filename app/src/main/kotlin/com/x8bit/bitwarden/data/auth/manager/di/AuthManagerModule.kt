@@ -1,6 +1,7 @@
 package com.x8bit.bitwarden.data.auth.manager.di
 
 import android.content.Context
+import coil3.ImageLoader
 import com.bitwarden.core.data.manager.biometrics.BiometricsSupportManager
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.core.data.manager.toast.ToastManager
@@ -37,8 +38,10 @@ import com.x8bit.bitwarden.data.auth.manager.UserStateManagerImpl
 import com.x8bit.bitwarden.data.auth.manager.onboarding.OnboardingManager
 import com.x8bit.bitwarden.data.auth.manager.onboarding.OnboardingManagerImpl
 import com.x8bit.bitwarden.data.autofill.manager.browser.BrowserThirdPartyAutofillEnabledManager
+import com.x8bit.bitwarden.data.platform.datasource.disk.EventDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.PushDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
+import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
 import com.x8bit.bitwarden.data.platform.manager.CredentialExchangeRegistryManager
 import com.x8bit.bitwarden.data.platform.manager.FeatureFlagManager
 import com.x8bit.bitwarden.data.platform.manager.FirstTimeActionManager
@@ -51,10 +54,13 @@ import com.x8bit.bitwarden.data.tools.generator.datasource.disk.PasswordHistoryD
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
+import com.x8bit.bitwarden.ky.keyring.CachedAccountFiles
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
+import com.x8bit.bitwarden.ky.keyring.scheduleAccountDeletion
+import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -165,6 +171,10 @@ object AuthManagerModule {
     @Provides
     @Singleton
     fun provideUserLogoutManager(
+        @ApplicationContext context: Context,
+        eventDiskSource: EventDiskSource,
+        imageLoader: Lazy<ImageLoader>,
+        biometricsEncryptionManager: BiometricsEncryptionManager,
         authDiskSource: AuthDiskSource,
         generatorDiskSource: GeneratorDiskSource,
         passwordHistoryDiskSource: PasswordHistoryDiskSource,
@@ -197,6 +207,22 @@ object AuthManagerModule {
             vaultKeyringAccountStore = vaultKeyringAccountStore,
             vaultUserKeyStore = vaultUserKeyStore,
             lifecycleGate = vaultKeyringLifecycleGate,
+            scheduleDeletion = { isNew ->
+                scheduleAccountDeletion(context = context, isNew = isNew)
+            },
+            deleteEndedAccountData = { userId ->
+                eventDiskSource.deleteOrganizationEvents(userId = userId)
+                // Throws if the Keystore can't delete the key, which counts as not finished.
+                biometricsEncryptionManager.clearBiometrics(userId = userId)
+                val hasDeletedFiles = CachedAccountFiles(
+                    cacheDir = context.cacheDir,
+                    filesDir = context.filesDir,
+                    imageLoader = imageLoader::get,
+                ).delete()
+                authDiskSource.deleteEndedAccountOnDisk(userId = userId) &&
+                    hasDeletedFiles &&
+                    eventDiskSource.getOrganizationEvents(userId = userId).isEmpty()
+            },
         )
 
     @Provides

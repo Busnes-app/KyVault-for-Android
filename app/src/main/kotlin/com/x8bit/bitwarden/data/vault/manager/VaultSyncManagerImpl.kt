@@ -43,7 +43,10 @@ import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCollectionLi
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkFolderList
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkSendList
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
+import com.x8bit.bitwarden.ky.keyring.isAccountOnPhone
+import com.x8bit.bitwarden.ky.keyring.writeIfOnPhone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -99,6 +102,7 @@ internal class VaultSyncManagerImpl(
     databaseSchemeManager: DatabaseSchemeManager,
     pushManager: PushManager,
     dispatcherManager: DispatcherManager,
+    private val lifecycleGate: VaultKeyringLifecycleGate,
 ) : VaultSyncManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
     private val ioScope = CoroutineScope(dispatcherManager.io)
@@ -324,10 +328,12 @@ internal class VaultSyncManagerImpl(
                         if (serverRevisionDate < lastSyncTimeMs) {
                             // We can skip the actual sync call if there is no new data or
                             // database scheme changes since the last sync.
-                            settingsDiskSource.storeLastSyncTime(
-                                userId = userId,
-                                lastSyncTime = clock.instant(),
-                            )
+                            writeIfOnPhone(userId = userId) {
+                                settingsDiskSource.storeLastSyncTime(
+                                    userId = userId,
+                                    lastSyncTime = clock.instant(),
+                                )
+                            }
                             vaultDiskSource.resyncVaultData(userId = userId)
                             val itemsAvailable = vaultDiskSource
                                 .getCiphersFlow(userId)
@@ -360,6 +366,9 @@ internal class VaultSyncManagerImpl(
                     serverResponse
                 }
                 userStateManager.userStateTransaction {
+                    if (!authDiskSource.isAccountOnPhone(userId = userId)) {
+                        return@userStateTransaction signedOutDuringSync()
+                    }
                     val localSecurityStamp = authDiskSource.userState?.activeAccount?.profile?.stamp
                     val serverSecurityStamp = syncResponse.profile.securityStamp
                     // Log the user out if the stamps do not match
@@ -377,24 +386,29 @@ internal class VaultSyncManagerImpl(
                     }
 
                     // Update user information with additional information from sync response
-                    authDiskSource.userState = authDiskSource.userState?.toUpdatedUserStateJson(
-                        syncResponse = syncResponse,
-                    )
+                    writeIfOnPhone(userId = userId) {
+                        authDiskSource.userState = authDiskSource
+                            .userState
+                            ?.toUpdatedUserStateJson(syncResponse = syncResponse)
+                    }
 
                     unlockVaultForOrganizationsIfNecessary(syncResponse = syncResponse)
                     storeProfileData(syncResponse = syncResponse)
 
-                    // Treat absent network policies as known empty data to
-                    // distinguish between unknown null data.
-                    authDiskSource.storePolicies(
-                        userId = userId,
-                        policies = syncResponse.policies.orEmpty(),
-                    )
+                    val isStored = writeIfOnPhone(userId = userId) {
+                        // Treat absent network policies as known empty data to
+                        // distinguish between unknown null data.
+                        authDiskSource.storePolicies(
+                            userId = userId,
+                            policies = syncResponse.policies.orEmpty(),
+                        )
 
-                    settingsDiskSource.storeLastSyncTime(
-                        userId = userId,
-                        lastSyncTime = clock.instant(),
-                    )
+                        settingsDiskSource.storeLastSyncTime(
+                            userId = userId,
+                            lastSyncTime = clock.instant(),
+                        )
+                    }
+                    if (!isStored) return@userStateTransaction signedOutDuringSync()
                     vaultDiskSource.replaceVaultData(userId = userId, vault = syncResponse)
                     fillAssistManager.syncIfNecessary()
                     val itemsAvailable = syncResponse.ciphers?.isNotEmpty() == true
@@ -407,6 +421,19 @@ internal class VaultSyncManagerImpl(
             },
         )
     }
+
+    private fun signedOutDuringSync(): SyncVaultDataResult =
+        SyncVaultDataResult.Error(throwable = NoActiveUserException())
+
+    /**
+     * Runs [write] only while [userId] is on this phone, so a late answer brings nothing back.
+     */
+    private fun writeIfOnPhone(userId: String, write: () -> Unit): Boolean =
+        lifecycleGate.writeIfOnPhone(
+            authDiskSource = authDiskSource,
+            userId = userId,
+            write = write,
+        )
 
     /**
      * Fills in every part this response leaves out with what is stored locally. The server never
@@ -468,13 +495,15 @@ internal class VaultSyncManagerImpl(
             val v2UpgradeToken = syncResponse.userDecryption?.v2UpgradeToken
             // A keyring account may have no private key yet. What the answer leaves out isn't gone.
             val isKeyring = hasKeyringAccountProvenance(userId = userId)
-            if (accountCryptographicState != null || !isKeyring) {
-                storeAccountCryptographicState(
-                    userId = userId,
-                    accountCryptographicState = accountCryptographicState,
-                )
+            writeIfOnPhone(userId = userId) {
+                if (accountCryptographicState != null || !isKeyring) {
+                    storeAccountCryptographicState(
+                        userId = userId,
+                        accountCryptographicState = accountCryptographicState,
+                    )
+                }
+                storeV2UpgradeToken(userId = userId, v2UpgradeToken = v2UpgradeToken)
             }
-            storeV2UpgradeToken(userId = userId, v2UpgradeToken = v2UpgradeToken)
             if (accountCryptographicState != null &&
                 v2UpgradeToken != null &&
                 vaultLockManager.isVaultUnlocked(userId = userId)
@@ -487,20 +516,22 @@ internal class VaultSyncManagerImpl(
                     ),
                 )
             }
-            if (profile.organizations != null || !isKeyring) {
-                storeOrganizationKeys(
+            writeIfOnPhone(userId = userId) {
+                if (profile.organizations != null || !isKeyring) {
+                    storeOrganizationKeys(
+                        userId = userId,
+                        organizationKeys = profile.organizations
+                            .orEmpty()
+                            .filter { it.key != null }
+                            .associate { it.id to requireNotNull(it.key) },
+                    )
+                    storeOrganizations(userId = userId, organizations = profile.organizations)
+                }
+                storeShouldUseKeyConnector(
                     userId = userId,
-                    organizationKeys = profile.organizations
-                        .orEmpty()
-                        .filter { it.key != null }
-                        .associate { it.id to requireNotNull(it.key) },
+                    shouldUseKeyConnector = profile.shouldUseKeyConnector,
                 )
-                storeOrganizations(userId = userId, organizations = profile.organizations)
             }
-            storeShouldUseKeyConnector(
-                userId = userId,
-                shouldUseKeyConnector = profile.shouldUseKeyConnector,
-            )
         }
     }
 

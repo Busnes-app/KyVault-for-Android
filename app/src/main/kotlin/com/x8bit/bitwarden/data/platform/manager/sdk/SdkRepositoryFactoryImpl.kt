@@ -20,6 +20,8 @@ import com.x8bit.bitwarden.data.platform.manager.sdk.repository.SdkTokenReposito
 import com.x8bit.bitwarden.data.platform.manager.sdk.repository.ServerCommunicationConfigRepositoryImpl
 import com.x8bit.bitwarden.data.platform.manager.sdk.statebridge.SdkStateBridge
 import com.x8bit.bitwarden.data.vault.datasource.disk.VaultDiskSource
+import com.x8bit.bitwarden.ky.keyring.SdkStateWriter
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 
 /**
  * The default implementation for the [SdkRepositoryFactory].
@@ -30,6 +32,7 @@ class SdkRepositoryFactoryImpl(
     private val configDiskSource: ConfigDiskSource,
     private val authDiskSource: AuthDiskSource,
     private val serviceClientConfig: BitwardenServiceClientConfig,
+    private val lifecycleGate: VaultKeyringLifecycleGate,
 ) : SdkRepositoryFactory {
     override fun getStateBridge(
         userId: String,
@@ -37,6 +40,7 @@ class SdkRepositoryFactoryImpl(
         SdkStateBridge(
             userId = userId,
             authDiskSource = authDiskSource,
+            writer = createWriter(userId = userId),
         )
 
     override fun getRepositories(userId: String?): Repositories =
@@ -45,6 +49,8 @@ class SdkRepositoryFactoryImpl(
             folder = null,
             localUserDataKeyState = SdkLocalUserDataKeyStateRepository(
                 authDiskSource = authDiskSource,
+                lifecycleGate = lifecycleGate,
+                userId = userId,
             ),
             organization = null,
             organizationSharedKey = null,
@@ -98,6 +104,12 @@ class SdkRepositoryFactoryImpl(
             cookieDiskSource = cookieDiskSource,
             configDiskSource = configDiskSource,
         )
+
+    private fun createWriter(userId: String): SdkStateWriter = SdkStateWriter(
+        userId = userId,
+        authDiskSource = authDiskSource,
+        lifecycleGate = lifecycleGate,
+    )
 
     private fun getSdkCipherRepository(
         userId: String?,
