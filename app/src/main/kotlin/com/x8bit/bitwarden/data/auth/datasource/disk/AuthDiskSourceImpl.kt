@@ -26,6 +26,7 @@ import kotlinx.serialization.json.Json
 import timber.log.Timber
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 // These keys should be encrypted
 private const val ACCOUNT_TOKENS_KEY = "accountTokens"
@@ -91,6 +92,9 @@ class AuthDiskSourceImpl(
     private val ephemeralPinProtectedUserKeys = mutableMapOf<String, String?>()
     private val ephemeralPinProtectedUserKeyEnvelopes = mutableMapOf<String, String?>()
 
+    // Users whose stored tokens couldn't be opened, until getAccountTokensFlow has emitted them.
+    private val userIdsWithUnreadTokens = ConcurrentHashMap.newKeySet<String>()
+
     // Shared flows for observing data changes
     private val mutableShouldUseKeyConnectorFlowMap =
         mutableMapOf<String, MutableSharedFlow<Boolean?>>()
@@ -99,7 +103,7 @@ class AuthDiskSourceImpl(
     private val mutablePoliciesFlowMap =
         mutableMapOf<String, MutableSharedFlow<List<SyncResponseJson.Policy>?>>()
     private val mutableAccountTokensFlowMap =
-        mutableMapOf<String, MutableSharedFlow<AccountTokensJson?>>()
+        ConcurrentHashMap<String, MutableSharedFlow<AccountTokensJson?>>()
     private val mutableOnboardingStatusFlowMap =
         mutableMapOf<String, MutableSharedFlow<OnboardingStatus?>>()
     private val mutableShowImportLoginsFlowMap = mutableMapOf<String, MutableSharedFlow<Boolean?>>()
@@ -753,7 +757,33 @@ class AuthDiskSourceImpl(
 
     override fun getAccountTokens(userId: String): AccountTokensJson? =
         getEncryptedString(key = ACCOUNT_TOKENS_KEY.appendIdentifier(userId))
-            ?.let { json.decodeFromStringOrNull(it) }
+            ?.let { json.decodeFromStringOrNull<AccountTokensJson>(it) }
+            .also { tokens ->
+                if (tokens == null && hasStoredAccountTokens(userId = userId)) {
+                    userIdsWithUnreadTokens += userId
+                }
+            }
+
+    override fun hasStoredAccountTokens(userId: String): Boolean =
+        keystoreEncryptedPreferences.contains(ACCOUNT_TOKENS_KEY.appendIdentifier(userId))
+
+    override fun rereadAccountTokens() {
+        userIdsWithUnreadTokens.toList().forEach { userId ->
+            userIdsWithUnreadTokens -= userId
+            var tokens = getAccountTokens(userId = userId) ?: return@forEach
+            val flow = getMutableAccountTokensFlow(userId = userId)
+            flow.tryEmit(tokens)
+            // Others may store or remove tokens meanwhile: what is on the disk has the last word.
+            while (true) {
+                val current = getAccountTokens(userId = userId)
+                if (current == tokens) break
+                // Stored, but not to be opened just now: no sign-out. The next call goes on.
+                if (current == null && hasStoredAccountTokens(userId = userId)) break
+                flow.tryEmit(current)
+                tokens = current ?: break
+            }
+        }
+    }
 
     override fun getAccountTokensFlow(userId: String): Flow<AccountTokensJson?> =
         getMutableAccountTokensFlow(userId = userId)
@@ -771,6 +801,7 @@ class AuthDiskSourceImpl(
             key = ACCOUNT_TOKENS_KEY.appendIdentifier(userId),
             value = accountTokens?.let { json.encodeToString(it) },
         )
+        userIdsWithUnreadTokens -= userId
         getMutableAccountTokensFlow(userId = userId).tryEmit(accountTokens)
     }
 

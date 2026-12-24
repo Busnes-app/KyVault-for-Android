@@ -382,6 +382,19 @@ interface AuthDiskSource : AppIdProvider {
     fun getAccountTokens(userId: String): AccountTokensJson?
 
     /**
+     * Whether account tokens are stored, also if they can't be opened now. Only an account
+     * without stored tokens is signed out for certain when [getAccountTokens] returns `null`.
+     */
+    fun hasStoredAccountTokens(userId: String): Boolean
+
+    /**
+     * Reads the account tokens again that are stored but couldn't be opened, and lets
+     * [getAccountTokensFlow] emit those that can be opened now. This may wait for the Android
+     * Keystore, so don't call it on the main thread.
+     */
+    fun rereadAccountTokens()
+
+    /**
      * Emits updates that track [getAccountTokens]. This will replay the last known value, if any.
      */
     fun getAccountTokensFlow(userId: String): Flow<AccountTokensJson?>

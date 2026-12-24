@@ -3,14 +3,21 @@ package com.bitwarden.data.datasource.disk
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Looper
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import com.bitwarden.annotation.OmitFromCoverage
 import com.bitwarden.core.data.manager.encryption.EncryptionManager
 import timber.log.Timber
+import java.security.InvalidKeyException
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 
 private typealias OnChangeListener = SharedPreferences.OnSharedPreferenceChangeListener
 
 private const val ALIAS: String = "KeystoreEncryptedSharedPreferences"
+// The IV and the authentication tag.
+private const val MIN_VALUE_SIZE_BYTES: Int = 12 + 16
+private val RETRY_PAUSES_MS: List<Long> = listOf(50L, 150L)
 
 /**
  * An implementation of [SharedPreferences] that encrypts the values using the AndroidKeystore.
@@ -20,6 +27,7 @@ private const val ALIAS: String = "KeystoreEncryptedSharedPreferences"
 internal class KeystoreEncryptedSharedPreferences(
     app: Application,
     private val encryptionManager: EncryptionManager,
+    private val isMainThread: () -> Boolean = { Looper.getMainLooper().isCurrentThread },
 ) : SharedPreferences {
     private val sharedPreferences: SharedPreferences = app.getSharedPreferences(
         "${app.packageName}_keystore_encrypted_preferences",
@@ -96,11 +104,45 @@ internal class KeystoreEncryptedSharedPreferences(
         .getString(key, null)
         ?.let { Base64.getDecoder().decode(it) }
         ?.let { bytes ->
-            encryptionManager
-                .decrypt(alias = ALIAS, bytes = bytes)
+            decryptWithRetries(bytes = bytes)
                 .onFailure { Timber.e(it, "Failed to decrypt value for key: $key") }
                 .getOrNull()
         }
+
+    /**
+     * The Android Keystore can be unavailable for a moment, for example right after a restart. The
+     * main thread doesn't wait for it.
+     */
+    private fun decryptWithRetries(bytes: ByteArray): Result<ByteArray> {
+        var result = encryptionManager.decrypt(alias = ALIAS, bytes = bytes)
+        for (pauseMs in RETRY_PAUSES_MS) {
+            val error = result.exceptionOrNull() ?: break
+            if (isMainThread() || bytes.size < MIN_VALUE_SIZE_BYTES || error.isPermanent()) break
+            try {
+                Thread.sleep(pauseMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+            result = encryptionManager.decrypt(alias = ALIAS, bytes = bytes)
+        }
+        return result
+    }
+
+    /**
+     * A missing or invalid key and a damaged value don't get better by asking again. The Keystore
+     * also reports a passing failure of its own as an [InvalidKeyException], then with a cause.
+     */
+    private fun Throwable.isPermanent(): Boolean = when (this) {
+        is IllegalStateException,
+        is IndexOutOfBoundsException,
+        is AEADBadTagException,
+        is KeyPermanentlyInvalidatedException,
+            -> true
+
+        is InvalidKeyException -> cause == null
+        else -> false
+    }
 }
 
 @Suppress("TooManyFunctions")

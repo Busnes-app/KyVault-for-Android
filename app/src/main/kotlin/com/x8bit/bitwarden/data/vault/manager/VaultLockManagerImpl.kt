@@ -32,7 +32,6 @@ import com.x8bit.bitwarden.data.auth.repository.model.UpdateKdfMinimumsResult
 import com.x8bit.bitwarden.data.auth.repository.util.activeUserIdChangesFlow
 import com.x8bit.bitwarden.data.auth.repository.util.toSdkParams
 import com.x8bit.bitwarden.data.auth.repository.util.updateForcePasswordReset
-import com.x8bit.bitwarden.data.auth.repository.util.userAccountTokens
 import com.x8bit.bitwarden.data.auth.repository.util.userSwitchingChangesFlow
 import com.x8bit.bitwarden.data.platform.error.NoActiveUserException
 import com.x8bit.bitwarden.data.platform.manager.keyrotation.KeyRotationManager
@@ -664,6 +663,7 @@ internal class VaultLockManagerImpl(
                             isFirstCreated = isFirstCreated,
                         )
                         isFirstCreated = false
+                        rereadAccountTokens()
                     }
 
                     AppCreationState.Destroyed -> Unit
@@ -709,7 +709,12 @@ internal class VaultLockManagerImpl(
         )
     }
 
+    private fun rereadAccountTokens() {
+        ioScope.launch { authDiskSource.rereadAccountTokens() }
+    }
+
     private fun handleOnForeground() {
+        rereadAccountTokens()
         lockVaultsWithPausedAccess()
         val userId = activeUserId ?: return
         userIdTimerJobMap.remove(key = userId)?.job?.cancel()
@@ -1025,8 +1030,11 @@ internal class VaultLockManagerImpl(
         )
 
     private fun isUserLoggedOut(userId: String): Boolean {
-        val accounts = authDiskSource.userAccountTokens
-        return (accounts.find { it.userId == userId }?.isLoggedIn) == false
+        if (authDiskSource.userState?.accounts?.containsKey(userId) != true) return false
+        // Tokens that are stored but can't be opened now are no sign-out: the timeout still counts.
+        val tokens = authDiskSource.getAccountTokens(userId = userId)
+            ?: return !authDiskSource.hasStoredAccountTokens(userId = userId)
+        return !tokens.isLoggedIn
     }
 
     private suspend fun updateKdfIfNeeded(
