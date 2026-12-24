@@ -1,5 +1,6 @@
 package com.x8bit.bitwarden.data.auth.datasource.disk
 
+import android.content.SharedPreferences
 import androidx.core.content.edit
 import app.cash.turbine.test
 import com.bitwarden.authenticatorbridge.util.generateSecretKey
@@ -1410,6 +1411,50 @@ class AuthDiskSourceTest {
                 accountTokens = null,
             )
             assertNull(awaitItem())
+        }
+    }
+
+    @Test
+    fun `rereadAccountTokens should emit stored tokens once they can be opened again`() = runTest {
+        val userId = "mockUserId"
+        val tokens = AccountTokensJson(accessToken = "accessToken", refreshToken = "refreshToken")
+        authDiskSource.storeAccountTokens(userId = userId, accountTokens = tokens)
+        var isBusy = true
+        val source = AuthDiskSourceImpl(
+            encryptedSharedPreferences = fakeEncryptedSharedPreferences,
+            keystoreEncryptedPreferences = object :
+                SharedPreferences by fakeKeystoreEncryptedPreferences {
+                override fun getString(key: String?, defValue: String?): String? =
+                    if (isBusy) {
+                        defValue
+                    } else {
+                        fakeKeystoreEncryptedPreferences.getString(key.orEmpty(), defValue)
+                    }
+            },
+            sharedPreferences = fakeSharedPreferences,
+            legacySecureStorageMigrator = legacySecureStorageMigrator,
+            json = json,
+        )
+
+        source.getAccountTokensFlow(userId = userId).test {
+            assertNull(awaitItem())
+            source.rereadAccountTokens()
+            expectNoEvents()
+
+            isBusy = false
+            source.rereadAccountTokens()
+            assertEquals(tokens, awaitItem())
+            source.rereadAccountTokens()
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `rereadAccountTokens should not emit for a user without stored tokens`() = runTest {
+        authDiskSource.getAccountTokensFlow(userId = "mockUserId").test {
+            assertNull(awaitItem())
+            authDiskSource.rereadAccountTokens()
+            expectNoEvents()
         }
     }
 

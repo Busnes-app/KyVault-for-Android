@@ -382,6 +382,12 @@ interface AuthDiskSource : AppIdProvider {
     fun getAccountTokens(userId: String): AccountTokensJson?
 
     /**
+     * Reads the account tokens again that are stored but couldn't be opened, and lets
+     * [getAccountTokensFlow] emit those that can be opened now.
+     */
+    fun rereadAccountTokens()
+
+    /**
      * Emits updates that track [getAccountTokens]. This will replay the last known value, if any.
      */
     fun getAccountTokensFlow(userId: String): Flow<AccountTokensJson?>

@@ -8,6 +8,7 @@ import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -16,7 +17,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.security.ProviderException
+import java.security.UnrecoverableKeyException
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 
 class KeystoreEncryptedSharedPreferencesTest {
 
@@ -102,6 +106,38 @@ class KeystoreEncryptedSharedPreferencesTest {
             "mockDefault",
             keystoreEncryptedSharedPreferences.getString(KEY, "mockDefault"),
         )
+    }
+
+    @Test
+    fun `getString should ask again when the keystore is unavailable for a moment`() {
+        keystoreEncryptedSharedPreferences.edit().putString(KEY, VALUE).apply()
+        val encrypted = Base64.getDecoder().decode(fakeSharedPreferences.getString(KEY, null))
+        every {
+            mockEncryptionManager.decrypt(alias = ALIAS, bytes = any())
+        } returnsMany listOf(
+            ProviderException("busy").asFailure(),
+            UnrecoverableKeyException("busy").asFailure(),
+            VALUE.encodeToByteArray().asSuccess(),
+        )
+
+        assertEquals(VALUE, keystoreEncryptedSharedPreferences.getString(KEY, null))
+        verify(exactly = 3) { mockEncryptionManager.decrypt(alias = ALIAS, bytes = encrypted) }
+    }
+
+    @Test
+    fun `getString should not ask again when the key is gone or the value is damaged`() {
+        keystoreEncryptedSharedPreferences.edit().putString(KEY, VALUE).apply()
+        listOf(IllegalStateException(), AEADBadTagException()).forEachIndexed { index, error ->
+            every {
+                mockEncryptionManager.decrypt(alias = ALIAS, bytes = any())
+            } returns error.asFailure()
+
+            assertNull(keystoreEncryptedSharedPreferences.getString(KEY, null))
+            verify(exactly = index + 1) {
+                mockEncryptionManager.decrypt(alias = ALIAS, bytes = any())
+            }
+        }
+        assertTrue(keystoreEncryptedSharedPreferences.contains(KEY))
     }
 
     @Test

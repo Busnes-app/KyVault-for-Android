@@ -710,6 +710,7 @@ internal class VaultLockManagerImpl(
     }
 
     private fun handleOnForeground() {
+        authDiskSource.rereadAccountTokens()
         lockVaultsWithPausedAccess()
         val userId = activeUserId ?: return
         userIdTimerJobMap.remove(key = userId)?.job?.cancel()

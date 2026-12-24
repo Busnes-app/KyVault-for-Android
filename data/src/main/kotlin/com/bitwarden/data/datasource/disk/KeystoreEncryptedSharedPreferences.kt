@@ -7,10 +7,12 @@ import com.bitwarden.annotation.OmitFromCoverage
 import com.bitwarden.core.data.manager.encryption.EncryptionManager
 import timber.log.Timber
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 
 private typealias OnChangeListener = SharedPreferences.OnSharedPreferenceChangeListener
 
 private const val ALIAS: String = "KeystoreEncryptedSharedPreferences"
+private val RETRY_PAUSES_MS: List<Long> = listOf(50L, 150L)
 
 /**
  * An implementation of [SharedPreferences] that encrypts the values using the AndroidKeystore.
@@ -96,11 +98,25 @@ internal class KeystoreEncryptedSharedPreferences(
         .getString(key, null)
         ?.let { Base64.getDecoder().decode(it) }
         ?.let { bytes ->
-            encryptionManager
-                .decrypt(alias = ALIAS, bytes = bytes)
+            decryptWithRetries(bytes = bytes)
                 .onFailure { Timber.e(it, "Failed to decrypt value for key: $key") }
                 .getOrNull()
         }
+
+    /**
+     * The Android Keystore can be unavailable for a moment, for example right after a restart. A
+     * missing key or a damaged value doesn't get better by asking again.
+     */
+    private fun decryptWithRetries(bytes: ByteArray): Result<ByteArray> {
+        var result = encryptionManager.decrypt(alias = ALIAS, bytes = bytes)
+        for (pauseMs in RETRY_PAUSES_MS) {
+            val error = result.exceptionOrNull() ?: break
+            if (error is IllegalStateException || error is AEADBadTagException) break
+            Thread.sleep(pauseMs)
+            result = encryptionManager.decrypt(alias = ALIAS, bytes = bytes)
+        }
+        return result
+    }
 }
 
 @Suppress("TooManyFunctions")

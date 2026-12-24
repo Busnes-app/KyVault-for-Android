@@ -26,6 +26,7 @@ import kotlinx.serialization.json.Json
 import timber.log.Timber
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 // These keys should be encrypted
 private const val ACCOUNT_TOKENS_KEY = "accountTokens"
@@ -90,6 +91,9 @@ class AuthDiskSourceImpl(
     // Ephemeral in-memory values
     private val ephemeralPinProtectedUserKeys = mutableMapOf<String, String?>()
     private val ephemeralPinProtectedUserKeyEnvelopes = mutableMapOf<String, String?>()
+
+    // Users whose stored tokens the last read couldn't open.
+    private val userIdsWithUnreadTokens = ConcurrentHashMap.newKeySet<String>()
 
     // Shared flows for observing data changes
     private val mutableShouldUseKeyConnectorFlowMap =
@@ -753,7 +757,28 @@ class AuthDiskSourceImpl(
 
     override fun getAccountTokens(userId: String): AccountTokensJson? =
         getEncryptedString(key = ACCOUNT_TOKENS_KEY.appendIdentifier(userId))
-            ?.let { json.decodeFromStringOrNull(it) }
+            ?.let { json.decodeFromStringOrNull<AccountTokensJson>(it) }
+            .also { tokens ->
+                val isStored = keystoreEncryptedPreferences
+                    .contains(ACCOUNT_TOKENS_KEY.appendIdentifier(userId))
+                if (tokens == null && isStored) userIdsWithUnreadTokens += userId
+            }
+
+    override fun rereadAccountTokens() {
+        userIdsWithUnreadTokens.toList().forEach { userId ->
+            userIdsWithUnreadTokens -= userId
+            var tokens = getAccountTokens(userId = userId) ?: return@forEach
+            val flow = getMutableAccountTokensFlow(userId = userId)
+            flow.tryEmit(tokens)
+            // Others may store or remove tokens meanwhile: what is on the disk has the last word.
+            while (true) {
+                val current = getAccountTokens(userId = userId)
+                if (current == tokens) break
+                flow.tryEmit(current)
+                tokens = current ?: break
+            }
+        }
+    }
 
     override fun getAccountTokensFlow(userId: String): Flow<AccountTokensJson?> =
         getMutableAccountTokensFlow(userId = userId)

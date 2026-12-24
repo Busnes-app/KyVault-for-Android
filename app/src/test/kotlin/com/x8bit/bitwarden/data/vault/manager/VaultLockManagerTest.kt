@@ -182,6 +182,16 @@ class VaultLockManagerTest {
     }
 
     @Test
+    fun `return to the foreground should read tokens again`() {
+        fakeAppStateManager.appForegroundState = AppForegroundState.BACKGROUNDED
+        val previousCount = fakeAuthDiskSource.rereadAccountTokensCount
+
+        fakeAppStateManager.appForegroundState = AppForegroundState.FOREGROUNDED
+
+        assertEquals(previousCount + 1, fakeAuthDiskSource.rereadAccountTokensCount)
+    }
+
+    @Test
     fun `broadcast intent should reset active job`() {
         setAccountTokens()
         fakeAuthDiskSource.userState = MOCK_USER_STATE
