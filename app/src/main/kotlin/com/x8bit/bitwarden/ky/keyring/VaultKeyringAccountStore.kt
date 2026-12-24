@@ -486,6 +486,16 @@ class VaultKeyringAccountStore(
     }
 
     /**
+     * Whether the last success of [vaultUserUuid] is so old that the server would soon end the
+     * sign-in as unused. Never after a refusal, which only a new sign-in ends.
+     */
+    fun isRefreshDue(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        val timeLeftMs = accessTimeLeftMs(vaultUserUuid) ?: return@synchronized false
+        timeLeftMs <= VaultAccessClock.LIMIT_MS - REFRESH_AFTER_MS &&
+            accessPause(vaultUserUuid) != AccessPause.REFUSED
+    }
+
+    /**
      * Records a user's sign-out before it deletes anything, so an unfinished one is resumed. It
      * names the sign-in it ends. Returns `false`, with nothing recorded, if it can't be written.
      */
@@ -1058,6 +1068,9 @@ class VaultKeyringAccountStore(
     private fun key(userId: String, field: String): String = "$KEY_PREFIX${userId}_$field"
 
     companion object {
+        /** The server ends a sign-in after 8 hours without a refresh; the check runs hourly. */
+        internal const val REFRESH_AFTER_MS: Long = 6L * 60L * 60L * 1000L
+
         private const val PREFS_NAME = "ky_vault_keyring_meta"
         private const val PENDING_WIPE_DIR_NAME = "ky_vault_keyring_pending_wipes"
         private const val WIPE_ALL_MARKER_NAME = "wipe_all.pending"

@@ -22,9 +22,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Asks the server every hour whether the Krotri keyring accounts on this phone still have access,
  * also while they are locked or paused and the app isn't open. [requestStatus] only reads: it uses
- * no token up and starts no new 24 hours. Only a `401` leads to a token refresh, and
- * [AuthRepository.refreshAccessTokenSynchronously] is the one place that acts on an answer.
- * Every other answer, and none, changes nothing.
+ * no token up, starts no new 24 hours and doesn't keep the sign-in in use. A token refresh follows
+ * a `401`, and a `204` once the last success is six hours old, because the server ends a sign-in
+ * that wasn't refreshed for eight. [AuthRepository.refreshAccessTokenSynchronously] is the one
+ * place that acts on an answer. Every other answer, and none, changes nothing.
  */
 class VaultAccessCheck(
     private val authDiskSource: AuthDiskSource,
@@ -92,7 +93,9 @@ class VaultAccessCheck(
                     .getAccountTokens(userId = userId)
                     ?.refreshToken
                     ?.let(requestStatus)
-                if (status == HTTP_UNAUTHORIZED) {
+                val isRefreshNeeded = status == HTTP_UNAUTHORIZED ||
+                    status == HTTP_NO_CONTENT && accountStore.isRefreshDue(userId)
+                if (isRefreshNeeded) {
                     authRepository.refreshAccessTokenSynchronously(userId = userId)
                 }
                 awaitDeletion(userId = userId)
@@ -120,6 +123,7 @@ class VaultAccessCheck(
     private companion object {
         const val DELETION_LIMIT_MS = 60_000L
         const val DELETION_POLL_MS = 100L
+        const val HTTP_NO_CONTENT = 204
         const val HTTP_UNAUTHORIZED = 401
         val BUSY_CODES: Set<Int?> = setOf(429, 503)
 

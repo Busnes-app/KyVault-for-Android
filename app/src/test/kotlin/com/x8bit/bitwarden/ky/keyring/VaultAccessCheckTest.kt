@@ -54,6 +54,7 @@ class VaultAccessCheckTest {
     private val accountStore = mockk<VaultKeyringAccountStore> {
         every { isKeyringAccount(any()) } answers { firstArg<String>().startsWith("krotri") }
         every { isSignOutPending(any()) } returns false
+        every { isRefreshDue(any()) } returns false
         every { takeEndedNotice() } returns null
         every { finishedSignOutFlow } returns this@VaultAccessCheckTest.finishedSignOutFlow
     }
@@ -118,6 +119,23 @@ class VaultAccessCheckTest {
         verify(exactly = 1) { authRepository.refreshAccessTokenSynchronously(any()) }
         verify(exactly = 1) { authRepository.refreshAccessTokenSynchronously("krotri-1") }
     }
+
+    @Test
+    fun `live sign-in is refreshed before the server ends it as unused`() =
+        runTest {
+            setAccounts("krotri-1", "krotri-2")
+            every { accountStore.isRefreshDue("krotri-1") } returns true
+            for (status in listOf(null, 200, 400, 403, 404, 429, 500, 503)) {
+                statuses["token of krotri-1"] = status
+                createCheck(testDispatchers()).run()
+            }
+            verify(exactly = 0) { authRepository.refreshAccessTokenSynchronously(any()) }
+
+            statuses["token of krotri-1"] = 204
+            createCheck(testDispatchers()).run()
+            verify(exactly = 1) { authRepository.refreshAccessTokenSynchronously(any()) }
+            verify(exactly = 1) { authRepository.refreshAccessTokenSynchronously("krotri-1") }
+        }
 
     @Test
     fun `only a busy server slows the check down, and every account is still asked about`() =
