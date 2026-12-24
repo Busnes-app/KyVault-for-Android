@@ -41,9 +41,11 @@ interface UserLogoutManager {
     /**
      * Deletes all local data of a Krotri keyring account because two endpoints of the server said
      * that it was disabled or removed. Only pauses it while that is switched off, or if the
-     * deletion can't be recorded first; the next answers try again.
+     * deletion can't be recorded first; the next answers try again. Does nothing unless
+     * [isSameSession], asked under the lifecycle gate, says that the answers are about the session
+     * the account still has.
      */
-    fun endKeyringAccount(userId: String)
+    fun endKeyringAccount(userId: String, isSameSession: () -> Boolean)
 
     /** Tries unfinished sign-outs and deletions of Krotri keyring accounts again. */
     fun resumePendingSignOuts()

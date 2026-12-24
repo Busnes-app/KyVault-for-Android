@@ -82,9 +82,9 @@ class VaultKeyringApiClientDeviceStatusTest {
 
         // Takes the connection and never says anything.
         ServerSocket(0).use { silent ->
-            val client = VaultKeyringApiClient(deviceStatusLimitMs = 300L)
+            val origin = "http://127.0.0.1:${silent.localPort}"
             assertTimeoutPreemptively(Duration.ofSeconds(10)) {
-                assertNull(client.deviceStatus("http://127.0.0.1:${silent.localPort}", TOKEN))
+                assertNull(VaultKeyringApiClient().deviceStatus(origin, TOKEN, limitMs = 300L))
             }
         }
     }

@@ -475,6 +475,11 @@ class VaultKeyringAccountStore(
         }
     }
 
+    /** Deletes the time of the last success. Returns `true` once it is gone from the disk. */
+    fun deleteAccessTime(vaultUserUuid: String): Boolean = synchronized(stateLock) {
+        accessClock?.close(VaultKeyringUuid.canonicalize(vaultUserUuid)) ?: true
+    }
+
     /**
      * Returns how long [vaultUserUuid] may still be used without a new success, or `null` when
      * there is no limit because it is not a keyring account.
@@ -551,14 +556,35 @@ class VaultKeyringAccountStore(
     }
 
     /**
-     * Forgets the sign-out of [vaultUserUuid] once its data is verified gone. If that can't be
-     * written, the next start only repeats a finished deletion, never one of a later sign-in.
+     * Forgets the sign-out of [vaultUserUuid] once its data is verified gone, together with the
+     * sign-in it ended. If that can't be written, the next start only repeats a finished deletion,
+     * never one of a later sign-in.
      */
     fun finishSignOut(vaultUserUuid: String) {
         synchronized(stateLock) {
-            prefs.edit().remove(accessKey(SIGN_OUT_PREFIX, vaultUserUuid)).commit()
+            // Whatever belongs to a later sign-in stays.
+            val isLastSignIn = isSignOutPending(vaultUserUuid)
+            // One commit: a record without the name of its sign-in would count for the next one.
+            prefs.edit()
+                .remove(accessKey(SIGN_OUT_PREFIX, vaultUserUuid))
+                .apply { if (isLastSignIn) removeSignInKeys(this, vaultUserUuid) }
+                .commit()
         }
         mutableFinishedSignOutFlow.tryEmit(Unit)
+    }
+
+    /**
+     * Forgets an unfinished sign-out, and its notice, because [vaultUserUuid] is signed in again
+     * as an ordinary account, which owns the data now.
+     */
+    fun dropSignOut(vaultUserUuid: String) {
+        synchronized(stateLock) {
+            prefs.edit()
+                .remove(accessKey(SIGN_OUT_PREFIX, vaultUserUuid))
+                .remove(accessKey(ENDED_PREFIX, vaultUserUuid))
+                .apply { removeSignInKeys(this, vaultUserUuid) }
+                .commit()
+        }
     }
 
     /**
@@ -1076,11 +1102,16 @@ class VaultKeyringAccountStore(
             for (field in ALL_FIELDS) {
                 editor.remove(key(id, field))
             }
-            editor.remove(accessKey(REFUSED_PREFIX, id))
-            editor.remove(accessKey(SUSPENDED_PREFIX, id))
-            editor.remove(accessKey(SIGN_IN_PREFIX, id))
         }
-        accessClock?.close(canonicalId)
+        removeSignInKeys(editor, canonicalId)
+    }
+
+    /** Removes what is kept about the last sign-in outside the kind record. */
+    private fun removeSignInKeys(editor: SharedPreferences.Editor, vaultUserUuid: String) {
+        editor.remove(accessKey(REFUSED_PREFIX, vaultUserUuid))
+        editor.remove(accessKey(SUSPENDED_PREFIX, vaultUserUuid))
+        editor.remove(accessKey(SIGN_IN_PREFIX, vaultUserUuid))
+        accessClock?.close(VaultKeyringUuid.canonicalize(vaultUserUuid))
     }
 
     private fun key(userId: String, field: String): String = "$KEY_PREFIX${userId}_$field"

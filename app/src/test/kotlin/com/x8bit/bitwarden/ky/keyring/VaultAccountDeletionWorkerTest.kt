@@ -1,9 +1,15 @@
 package com.x8bit.bitwarden.ky.keyring
 
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
+import androidx.work.WorkManager
 import com.x8bit.bitwarden.data.auth.manager.UserLogoutManager
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -40,5 +46,24 @@ class VaultAccountDeletionWorkerTest {
 
         isRetryUseful = true
         assertTrue(finishAccountDeletions(logoutManager, accountStore))
+    }
+
+    @Test
+    fun `new end replaces a job that waits, a start of the app keeps it`() {
+        val workManager = mockk<WorkManager>(relaxed = true)
+        mockkObject(WorkManager.Companion)
+        try {
+            every { WorkManager.getInstance(any()) } returns workManager
+            scheduleAccountDeletion(context = mockk(), isNew = true)
+            scheduleAccountDeletion(context = mockk(), isNew = false)
+        } finally {
+            unmockkObject(WorkManager.Companion)
+        }
+        verifyOrder {
+            workManager
+                .enqueueUniqueWork(any(), ExistingWorkPolicy.REPLACE, any<OneTimeWorkRequest>())
+            workManager
+                .enqueueUniqueWork(any(), ExistingWorkPolicy.KEEP, any<OneTimeWorkRequest>())
+        }
     }
 }

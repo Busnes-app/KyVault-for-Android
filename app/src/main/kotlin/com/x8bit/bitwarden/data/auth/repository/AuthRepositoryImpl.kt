@@ -221,9 +221,6 @@ internal class AuthRepositoryImpl(
     private val ioScope = CoroutineScope(dispatcherManager.io)
     private val refreshLocks = ConcurrentHashMap<String, Any>()
 
-    /** Only used by a refresh of that account, inside its lock. */
-    private val endedSessions = ConcurrentHashMap<String, EndedSession>()
-
     private val signInMutex = Mutex()
 
     /**
@@ -715,14 +712,21 @@ internal class AuthRepositoryImpl(
     // just replaced. Other accounts don't wait for it.
     override fun refreshAccessTokenSynchronously(
         userId: String,
-    ): Result<String> = synchronized(refreshLocks.computeIfAbsent(userId) { Any() }) {
-        endedSessions.remove(userId)
-        refreshAccessToken(userId = userId)
-            .also { deleteIfEndIsConfirmed(userId = userId) }
+    ): Result<String> {
+        var ended: EndedSession? = null
+        val result = synchronized(refreshLocks.computeIfAbsent(userId) { Any() }) {
+            refreshAccessToken(userId = userId, onEnded = { ended = it })
+        }
+        // Asks the server once more, so no other refresh waits for that.
+        ended?.let { deleteIfEndIsConfirmed(userId = userId, ended = it) }
+        return result
     }
 
     @Suppress("LongMethod")
-    private fun refreshAccessToken(userId: String): Result<String> {
+    private fun refreshAccessToken(
+        userId: String,
+        onEnded: (EndedSession) -> Unit,
+    ): Result<String> {
         val (refreshToken, refreshSessionSnapshot) = lifecycleGate.withGate {
             val token = authDiskSource
                 .getAccountTokens(userId = userId)
@@ -765,6 +769,7 @@ internal class AuthRepositoryImpl(
                                     userId = userId,
                                     tier = tier,
                                     reason = LogoutReason.InvalidGrant,
+                                    onEnded = onEnded,
                                 )
                             } else if (refreshTokenResponse.isInvalidGrant) {
                                 userLogoutManager.softLogout(
@@ -791,6 +796,7 @@ internal class AuthRepositoryImpl(
                                         responseBody = refreshTokenResponse.rawBody,
                                     ),
                                     reason = LogoutReason.RefreshForbidden,
+                                    onEnded = onEnded,
                                 )
                             } else {
                                 userLogoutManager.softLogout(
@@ -817,6 +823,7 @@ internal class AuthRepositoryImpl(
                                         responseBody = refreshTokenResponse.rawBody,
                                     ),
                                     reason = LogoutReason.RefreshUnauthorized,
+                                    onEnded = onEnded,
                                 )
                             } else {
                                 userLogoutManager.softLogout(
@@ -843,6 +850,7 @@ internal class AuthRepositoryImpl(
                                         responseBody = refreshTokenResponse.rawBody,
                                     ),
                                     reason = LogoutReason.InvalidGrant,
+                                    onEnded = onEnded,
                                 )
                             }
                         }
@@ -909,6 +917,7 @@ internal class AuthRepositoryImpl(
                                     responseBody = httpError?.responseBodyString,
                                 ),
                                 reason = LogoutReason.InvalidGrant,
+                                onEnded = onEnded,
                             )
                         }
                     }
@@ -950,16 +959,13 @@ internal class AuthRepositoryImpl(
      * only if both say so. It is paused already, and stays so after any other answer or none; the
      * next refused refresh asks again.
      */
-    private fun deleteIfEndIsConfirmed(userId: String) {
-        if (!userLogoutManager.isEndedAccountErased) return
-        val ended = endedSessions.remove(userId) ?: return
+    private fun deleteIfEndIsConfirmed(userId: String, ended: EndedSession) {
         if (requestDeviceStatus?.invoke(ended.refreshToken)?.isEnded != true) return
         // A new sign-in may have taken over while the server was asked.
-        lifecycleGate.withGate {
-            if (isSameSession(userId, ended.snapshot, ended.refreshToken)) {
-                userLogoutManager.endKeyringAccount(userId = userId)
-            }
-        }
+        userLogoutManager.endKeyringAccount(
+            userId = userId,
+            isSameSession = { isSameSession(userId, ended.snapshot, ended.refreshToken) },
+        )
     }
 
     /** A session that the token endpoint called ended, as it was once the account was paused. */
@@ -972,6 +978,7 @@ internal class AuthRepositoryImpl(
         userId: String,
         tier: VaultRefreshTierClassifier.Tier,
         reason: LogoutReason,
+        onEnded: (EndedSession) -> Unit,
     ) {
         when (tier) {
             VaultRefreshTierClassifier.Tier.ENDED -> {
@@ -979,10 +986,14 @@ internal class AuthRepositoryImpl(
                     userId = userId,
                     reason = LogoutReason.AccountEnded,
                 )
+                // The token is kept for the second question only, and only if that will be asked.
+                if (!userLogoutManager.isEndedAccountErased) return
                 authDiskSource.getAccountTokens(userId = userId)?.refreshToken?.let {
-                    endedSessions[userId] = EndedSession(
-                        refreshToken = it,
-                        snapshot = lifecycleGate.captureSessionSnapshot(userId),
+                    onEnded(
+                        EndedSession(
+                            refreshToken = it,
+                            snapshot = lifecycleGate.captureSessionSnapshot(userId),
+                        ),
                     )
                 }
             }

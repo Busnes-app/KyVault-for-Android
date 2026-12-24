@@ -6,6 +6,7 @@ import com.bitwarden.core.di.CoreModule
 import com.bitwarden.core.data.manager.toast.ToastManager
 import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.network.model.KdfTypeJson
+import com.bitwarden.network.model.OrganizationEventJson
 import com.bitwarden.ui.platform.base.MainDispatcherExtension
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
@@ -14,8 +15,11 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
+import com.x8bit.bitwarden.data.auth.manager.di.AuthManagerModule
+import com.x8bit.bitwarden.data.platform.datasource.disk.EventDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.PushDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
+import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
 import com.x8bit.bitwarden.data.platform.manager.CredentialExchangeRegistryManager
 import com.x8bit.bitwarden.data.platform.manager.model.UnregisterExportResult
 import com.x8bit.bitwarden.data.platform.manager.policy.UserNotificationPolicyManager
@@ -42,8 +46,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import java.security.KeyStoreException
 import java.time.Instant
 import com.x8bit.bitwarden.ky.keyring.completeSignIn
+import com.x8bit.bitwarden.ky.keyring.finishAccountDeletions
 
 @ExtendWith(MainDispatcherExtension::class)
 class UserLogoutManagerTest {
@@ -701,7 +707,7 @@ class UserLogoutManagerTest {
         every { authDiskSource.userState } returns MULTI_USER_STATE
         every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
 
-        createKeyringManager(store = store).endKeyringAccount(userId = USER_ID_1)
+        createKeyringManager(store = store).endKeyringAccount(userId = USER_ID_1) { true }
 
         assertPausedOnly(store)
     }
@@ -715,7 +721,7 @@ class UserLogoutManagerTest {
         val manager = createKeyringManager(store = store, isEndedAccountErased = true)
         prefs.isDiskFull = true
 
-        manager.endKeyringAccount(userId = USER_ID_1)
+        manager.endKeyringAccount(userId = USER_ID_1) { true }
 
         assertPausedOnly(store)
     }
@@ -732,7 +738,7 @@ class UserLogoutManagerTest {
         every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns true
 
         createKeyringManager(store = store, isEndedAccountErased = true)
-            .endKeyringAccount(userId = USER_ID_1)
+            .endKeyringAccount(userId = USER_ID_1) { true }
 
         assertEquals(SINGLE_USER_STATE_2, userState)
         assertFalse(store.isSignOutPending(USER_ID_1))
@@ -763,7 +769,7 @@ class UserLogoutManagerTest {
         every { toastManager.show(message = any()) } just runs
 
         createKeyringManager(store = store, isEndedAccountErased = true)
-            .endKeyringAccount(userId = USER_ID_1)
+            .endKeyringAccount(userId = USER_ID_1) { true }
 
         repeat(2) {
             assertEquals(VaultKeyringAccountStore.EndedNotice.INCOMPLETE, store.takeEndedNotice())
@@ -789,21 +795,26 @@ class UserLogoutManagerTest {
         every { vaultKeyringFlowManager.wipeForTier1(any()) } returns true
         val steps = mutableListOf<String>()
         var isDeleted = false
+        val gate = VaultKeyringLifecycleGate()
         val manager = createKeyringManager(
             store = store,
             isEndedAccountErased = true,
-            scheduleDeletion = {
+            scheduleDeletion = { isNew ->
+                assertTrue(isNew)
+                assertTrue(gate.isFree())
                 assertTrue(store.isSignOutPending(USER_ID_1))
                 assertEquals(MULTI_USER_STATE, userState)
                 steps += "scheduled"
             },
             deleteEndedAccountData = {
+                assertTrue(gate.isFree())
                 steps += "deleted $it"
                 isDeleted
             },
+            gate = gate,
         )
 
-        manager.endKeyringAccount(userId = USER_ID_1)
+        manager.endKeyringAccount(userId = USER_ID_1) { true }
         assertEquals(listOf("scheduled", "deleted $USER_ID_1"), steps)
         assertTrue(store.isSignOutPending(USER_ID_1))
         // Its own notice tells the user, not the message about a sign-out.
@@ -822,6 +833,206 @@ class UserLogoutManagerTest {
     }
 
     @Test
+    fun `record of an ended account is dropped once an ordinary sign-in has taken over`() =
+        kotlinx.coroutines.test.runTest {
+            val store = createKeyringStore(prefs = FakeSharedPreferences())
+            assertTrue(store.recordSignOut(USER_ID_1, isEnded = true))
+            assertTrue(store.recordSignOut(USER_ID_2, isEnded = true))
+            // The first account is signed in again, without keyring evidence.
+            every { authDiskSource.userState } returns SINGLE_USER_STATE_1
+            every { authDiskSource.hasKeyringAccountProvenance(any()) } returns false
+            coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_2) } returns false
+            every { vaultKeyringFlowManager.wipeForTier1(USER_ID_2) } returns true
+
+            val manager = createKeyringManager(store = store, isEndedAccountErased = true)
+
+            assertFalse(store.isSignOutPending(USER_ID_1))
+            assertFalse(store.isEnded(USER_ID_1))
+            verify(exactly = 0) {
+                vaultKeyringFlowManager.wipeForTier1(USER_ID_1)
+                authDiskSource.clearData(userId = USER_ID_1)
+            }
+            // The other one still waits for its own deletion.
+            assertEquals(listOf(USER_ID_2), store.pendingSignOuts())
+            assertTrue(store.isEnded(USER_ID_2))
+
+            coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_2) } returns true
+            assertTrue(finishAccountDeletions(logoutManager = manager, accountStore = store))
+            assertTrue(store.isEnded(USER_ID_2))
+        }
+
+    /** Whether another thread can take the gate now. */
+    private fun VaultKeyringLifecycleGate.isFree(): Boolean {
+        val other = Thread { withGate { } }.apply { isDaemon = true }
+        other.start()
+        other.join(5_000L)
+        return !other.isAlive
+    }
+
+    /** Runs [action] elsewhere until it waits for the gate, then [meanwhile], then the rest. */
+    private fun VaultKeyringLifecycleGate.holdBack(action: () -> Unit, meanwhile: () -> Unit) {
+        val other = Thread(action).apply { isDaemon = true }
+        withGate {
+            other.start()
+            val end = System.nanoTime() + 10_000_000_000L
+            while (other.state != Thread.State.BLOCKED && System.nanoTime() < end) Thread.sleep(1L)
+            assertEquals(Thread.State.BLOCKED, other.state)
+            meanwhile()
+        }
+        other.join(10_000L)
+        assertFalse(other.isAlive)
+    }
+
+    @Test
+    fun `resumed sign-out does nothing if a new sign-in begins before it holds the gate`() {
+        for (isKeyringSignIn in listOf(true, false)) {
+            val gate = VaultKeyringLifecycleGate()
+            val store = createKeyringStore(prefs = FakeSharedPreferences())
+            var userState: UserStateJson? = SINGLE_USER_STATE_2
+            every { authDiskSource.userState } answers { userState }
+            every { authDiskSource.userState = any() } answers { userState = firstArg() }
+            every { authDiskSource.hasKeyringAccountProvenance(any()) } returns false
+            coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(any()) } returns false
+            every { vaultKeyringFlowManager.wipeForTier1(any()) } returns true
+            val manager = createKeyringManager(store = store, gate = gate)
+            assertTrue(store.recordSignOut(USER_ID_1, isEnded = true))
+            var epoch = 0L
+
+            gate.holdBack(action = manager::resumePendingSignOuts) {
+                userState = MULTI_USER_STATE
+                if (isKeyringSignIn) {
+                    every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+                    store.commitSignIn(USER_ID_1)
+                }
+                epoch = gate.currentSessionEpoch(USER_ID_1)
+            }
+
+            assertEquals(MULTI_USER_STATE, userState)
+            assertEquals(epoch, gate.currentSessionEpoch(USER_ID_1))
+            assertTrue(store.pendingSignOuts().isEmpty())
+            assertFalse(store.isEnded(USER_ID_1))
+        }
+        verify(exactly = 0) {
+            authDiskSource.clearData(any())
+            vaultKeyringFlowManager.wipeForTier1(any())
+            toastManager.show(message = any())
+        }
+    }
+
+    @Test
+    fun `resumed sign-out waits for an ordinary sign-in under way`() {
+        val store = createKeyringStore(prefs = FakeSharedPreferences())
+        assertTrue(store.recordSignOut(USER_ID_1))
+        store.beginOrdinaryLogin(USER_ID_1)
+        every { authDiskSource.userState } returns SINGLE_USER_STATE_2
+        coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1) } returns true
+        every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns true
+
+        val manager = createKeyringManager(store = store)
+        verify(exactly = 0) { authDiskSource.clearData(any()) }
+        assertTrue(store.isSignOutPending(USER_ID_1))
+
+        store.endOrdinaryLogin(USER_ID_1)
+        manager.resumePendingSignOuts()
+        verify(exactly = 1) { authDiskSource.clearData(USER_ID_1) }
+        assertFalse(store.isSignOutPending(USER_ID_1))
+    }
+
+    @Test
+    fun `end of an earlier session changes nothing`() {
+        val store = createKeyringStore(prefs = FakeSharedPreferences())
+        every { authDiskSource.userState } returns MULTI_USER_STATE
+        every { authDiskSource.hasKeyringAccountProvenance(USER_ID_1) } returns true
+
+        createKeyringManager(store = store, isEndedAccountErased = true)
+            .endKeyringAccount(userId = USER_ID_1) { false }
+
+        assertNull(store.accessPause(USER_ID_1))
+        assertFalse(store.isSignOutPending(USER_ID_1))
+        verify(exactly = 0) { authDiskSource.clearData(any()) }
+    }
+
+    @Test
+    fun `next start schedules the deletion of an ended account again, and only that`() {
+        every { authDiskSource.userState } returns SINGLE_USER_STATE_2
+        coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(any()) } returns false
+        every { vaultKeyringFlowManager.wipeForTier1(any()) } returns true
+        every { toastManager.show(message = any()) } just runs
+        val scheduled = mutableListOf<Boolean>()
+        val store = createKeyringStore(prefs = FakeSharedPreferences())
+
+        store.recordSignOut(USER_ID_1)
+        createKeyringManager(store = store, scheduleDeletion = { scheduled += it })
+        assertEquals(emptyList<Boolean>(), scheduled)
+
+        store.recordSignOut(USER_ID_1, isEnded = true)
+        val manager = createKeyringManager(store = store, scheduleDeletion = { scheduled += it })
+        assertEquals(listOf(false), scheduled)
+
+        // The job itself calls this, and must not replace itself.
+        manager.resumePendingSignOuts()
+        assertEquals(listOf(false), scheduled)
+    }
+
+    @Test
+    fun `app as Android builds it deletes an ended account even if nothing can be scheduled`() {
+        val store = createKeyringStore(prefs = FakeSharedPreferences())
+        assertTrue(store.recordSignOut(USER_ID_1, isEnded = true))
+        every { authDiskSource.userState } returns SINGLE_USER_STATE_2
+        every { authDiskSource.deleteEndedAccountOnDisk(USER_ID_1) } returns true
+        coEvery { vaultKeyringFlowManager.wipeRemainingAccountData(USER_ID_1) } returns true
+        every { vaultKeyringFlowManager.wipeForTier1(USER_ID_1) } returns true
+        val events = mutableListOf(mockk<OrganizationEventJson>())
+        var isEventStuck = true
+        val eventDiskSource = mockk<EventDiskSource> {
+            coEvery { deleteOrganizationEvents(USER_ID_1) } answers {
+                if (!isEventStuck) events.clear()
+            }
+            coEvery { getOrganizationEvents(USER_ID_1) } answers { events.toList() }
+        }
+        var isKeyStuck = false
+        val biometricsEncryptionManager = mockk<BiometricsEncryptionManager> {
+            every { clearBiometrics(USER_ID_1) } answers {
+                if (isKeyStuck) throw KeyStoreException("stuck")
+            }
+        }
+
+        val manager = AuthManagerModule.provideUserLogoutManager(
+            // Has no WorkManager, so scheduling throws.
+            context = mockk { every { applicationContext } throws IllegalStateException() },
+            eventDiskSource = eventDiskSource,
+            biometricsEncryptionManager = biometricsEncryptionManager,
+            authDiskSource = authDiskSource,
+            generatorDiskSource = generatorDiskSource,
+            passwordHistoryDiskSource = passwordHistoryDiskSource,
+            pushDiskSource = pushDiskSource,
+            settingsDiskSource = settingsDiskSource,
+            toastManager = toastManager,
+            vaultDiskSource = vaultDiskSource,
+            vaultSdkSource = vaultSdkSource,
+            dispatcherManager = FakeDispatcherManager(),
+            credentialExchangeRegistryManager = credentialExchangeRegistryManager,
+            userNotificationPolicyManager = userNotificationPolicyManager,
+            vaultKeyringFlowManager = vaultKeyringFlowManager,
+            vaultKeyringAccountStore = store,
+            vaultUserKeyStore = mockk { every { hasCachedRecordForAccount(any()) } returns false },
+            vaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+        )
+        assertFalse(manager.isEndedAccountErased)
+        assertTrue(store.isSignOutPending(USER_ID_1))
+
+        isEventStuck = false
+        isKeyStuck = true
+        manager.resumePendingSignOuts()
+        assertTrue(store.isSignOutPending(USER_ID_1))
+
+        isKeyStuck = false
+        manager.resumePendingSignOuts()
+        assertFalse(store.isSignOutPending(USER_ID_1))
+        verify(exactly = 2) { authDiskSource.deleteEndedAccountOnDisk(USER_ID_1) }
+    }
+
+    @Test
     fun `address of an ended account is not offered any more unless another account has it`() {
         fun end(userState: UserStateJson, rememberedEmail: String?) {
             every { authDiskSource.userState } returns userState
@@ -833,7 +1044,7 @@ class UserLogoutManagerTest {
                 store = createKeyringStore(prefs = FakeSharedPreferences()),
                 isEndedAccountErased = true,
             )
-                .endKeyringAccount(userId = USER_ID_1)
+                .endKeyringAccount(userId = USER_ID_1) { true }
         }
         val account = requireNotNull(MULTI_USER_STATE.accounts[USER_ID_1])
         val sameAddress = MULTI_USER_STATE.copy(
@@ -879,7 +1090,7 @@ class UserLogoutManagerTest {
     private fun createKeyringManager(
         store: VaultKeyringAccountStore,
         isEndedAccountErased: Boolean = false,
-        scheduleDeletion: () -> Unit = {},
+        scheduleDeletion: (isNew: Boolean) -> Unit = {},
         deleteEndedAccountData: suspend (String) -> Boolean = { true },
         gate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
         authDiskSource: AuthDiskSource = this.authDiskSource,

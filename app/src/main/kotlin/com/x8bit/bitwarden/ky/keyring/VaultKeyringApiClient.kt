@@ -39,7 +39,6 @@ import java.util.concurrent.TimeUnit
 class VaultKeyringApiClient(
     private val httpClient: OkHttpClient = defaultHttpClient(),
     private val json: Json = defaultJson(),
-    private val deviceStatusLimitMs: Long = 30_000L,
 ) {
     @Serializable
     private data class DeviceStatusRequest(
@@ -194,7 +193,11 @@ class VaultKeyringApiClient(
      * Asks whether the sign-in with this refresh token still has access, without using the token
      * up. Returns `null` without an answer.
      */
-    fun deviceStatus(origin: String, refreshToken: String): DeviceStatus? {
+    fun deviceStatus(
+        origin: String,
+        refreshToken: String,
+        limitMs: Long = DEVICE_STATUS_LIMIT_MS,
+    ): DeviceStatus? {
         val body = json
             .encodeToString(DeviceStatusRequest.serializer(), DeviceStatusRequest(refreshToken))
             .toRequestBody(JSON_MEDIA_TYPE)
@@ -206,7 +209,7 @@ class VaultKeyringApiClient(
         return try {
             httpClient
                 .newCall(req)
-                .apply { timeout().timeout(deviceStatusLimitMs, TimeUnit.MILLISECONDS) }
+                .apply { timeout().timeout(limitMs, TimeUnit.MILLISECONDS) }
                 .execute()
                 .use { it.toDeviceStatus() }
         } catch (_: IOException) {
@@ -598,6 +601,7 @@ class VaultKeyringApiClient(
 
     companion object {
         private const val ANDROID_DEVICE_TYPE = "0"
+        internal const val DEVICE_STATUS_LIMIT_MS: Long = 30_000L
         private const val HTTP_BAD_REQUEST = 400
         private const val HTTP_UNAUTHORIZED = 401
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

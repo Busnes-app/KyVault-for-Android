@@ -65,7 +65,7 @@ internal class UserLogoutManagerImpl(
     private val vaultUserKeyStore: VaultUserKeyStore? = null,
     private val lifecycleGate: VaultKeyringLifecycleGate,
     override val isEndedAccountErased: Boolean = IS_ENDED_ACCOUNT_ERASED,
-    private val scheduleDeletion: () -> Unit = {},
+    private val scheduleDeletion: (isNew: Boolean) -> Unit = {},
     private val deleteEndedAccountData: suspend (userId: String) -> Boolean = { true },
 ) : UserLogoutManager {
     private val unconfinedScope = CoroutineScope(dispatcherManager.unconfined)
@@ -77,16 +77,29 @@ internal class UserLogoutManagerImpl(
     override val logoutEventFlow: SharedFlow<LogoutEvent> = mutableLogoutEventFlow.asSharedFlow()
 
     init {
+        // The app may have stopped between the record of an end and the job that finishes it.
+        val hasEndedAccount = vaultKeyringAccountStore
+            ?.run { pendingSignOuts().any { isEnded(it) } } == true
+        if (hasEndedAccount) scheduleDeletionSafely(isNew = false)
         // Finish sign-outs that failed or were interrupted before the last restart.
         resumePendingSignOuts()
     }
 
     override fun resumePendingSignOuts() {
-        vaultKeyringAccountStore?.pendingSignOuts()?.forEach { userId ->
-            // An account that is signed in without keyring evidence is a new, ordinary one.
-            if (!hasKeyringEvidence(userId = userId)) return@forEach
-            logout(userId = userId, reason = LogoutReason.Click(source = "PendingSignOut"))
-        }
+        vaultKeyringAccountStore?.pendingSignOuts()?.forEach { signOut(it, isResumed = true) }
+    }
+
+    /**
+     * Whether a recorded sign-out of [userId] may delete now. Call this inside the gate: a new
+     * sign-in may have begun since the record was read, and owns the data then.
+     */
+    private fun mayResumeSignOut(userId: String): Boolean {
+        val store = vaultKeyringAccountStore ?: return false
+        if (!store.isSignOutPending(userId) || store.isOrdinaryLoginInProgress(userId)) return false
+        if (hasKeyringEvidence(userId = userId)) return true
+        // Signed in without keyring evidence: a new, ordinary account.
+        store.dropSignOut(userId)
+        return false
     }
 
     override fun logout(userId: String, reason: LogoutReason) {
@@ -100,19 +113,30 @@ internal class UserLogoutManagerImpl(
         if (isSecurityStamp) {
             showToast(message = BitwardenString.login_expired)
         }
-        val isKeyring = hasKeyringEvidence(userId = userId)
-        val isDeletion = reason is LogoutReason.Click ||
-            reason is LogoutReason.AccountDelete ||
-            reason is LogoutReason.AccountEnded
-        if (isKeyring && !isDeletion) {
+        val isDeletion = reason is LogoutReason.Click || reason is LogoutReason.AccountDelete
+        if (!isDeletion && hasKeyringEvidence(userId = userId)) {
             pauseKeyringAccount(userId = userId, reason = reason)
             return
         }
+        signOut(userId = userId, isSecurityStamp = isSecurityStamp)
+    }
 
-        lifecycleGate.requestAccountInvalidation(userId)
+    /**
+     * Signs [userId] out and deletes its data. [isResumed] means that this only finishes what is
+     * recorded already, and does nothing if a new sign-in has taken over.
+     */
+    @Suppress("LongMethod")
+    private fun signOut(
+        userId: String,
+        isSecurityStamp: Boolean = false,
+        isResumed: Boolean = false,
+    ) {
+        val isKeyring = isResumed || hasKeyringEvidence(userId = userId)
+        if (!isResumed) lifecycleGate.requestAccountInvalidation(userId)
         var ableToSwitchToNewAccount = false
         var deletionEpoch = 0L
         val hasStarted = lifecycleGate.withGate {
+            if (isResumed && !mayResumeSignOut(userId = userId)) return@withGate false
             lifecycleGate.bumpAccountInvalidatedInsideGate(userId)
             // Nothing is deleted before the sign-out is on disk, or a restart could not finish it.
             if (isKeyring && vaultKeyringAccountStore?.isSignOutPending(userId) == false &&
@@ -148,6 +172,7 @@ internal class UserLogoutManagerImpl(
             true
         }
         if (!hasStarted) {
+            if (isResumed) return
             Timber.w("Keyring sign-out could not be recorded")
             mainScope.launch { toastManager.show(message = SIGN_OUT_NOT_STARTED_MESSAGE) }
             return
@@ -188,16 +213,36 @@ internal class UserLogoutManagerImpl(
         mutableLogoutEventFlow.tryEmit(LogoutEvent(loggedOutUserId = userId))
     }
 
-    override fun endKeyringAccount(userId: String) {
-        lifecycleGate.withGate {
+    override fun endKeyringAccount(userId: String, isSameSession: () -> Boolean) {
+        val isRecorded = lifecycleGate.withGate {
             val store = vaultKeyringAccountStore
-            if (isEndedAccountErased && store?.recordSignOut(userId, isEnded = true) == true) {
-                // Finishes the deletion if Android stops the app before that.
-                scheduleDeletion()
-                logout(userId = userId, reason = LogoutReason.AccountEnded)
+            if (!isSameSession()) {
+                false
+            } else if (isEndedAccountErased &&
+                store?.recordSignOut(userId, isEnded = true) == true
+            ) {
+                true
             } else {
                 pauseKeyringAccount(userId = userId, reason = LogoutReason.AccountEnded)
+                false
             }
+        }
+        if (!isRecorded) return
+        // Outside the gate: this waits for the disk, the Keystore and other locks.
+        scheduleDeletionSafely(isNew = true)
+        signOut(userId = userId, isResumed = true)
+    }
+
+    /**
+     * Has Android finish the deletion if it stops the app before that. The deletion itself never
+     * depends on it, and the next start of the app schedules it again.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun scheduleDeletionSafely(isNew: Boolean) {
+        try {
+            scheduleDeletion(isNew)
+        } catch (e: Exception) {
+            Timber.w(e, "The deletion of an ended account could not be scheduled")
         }
     }
 

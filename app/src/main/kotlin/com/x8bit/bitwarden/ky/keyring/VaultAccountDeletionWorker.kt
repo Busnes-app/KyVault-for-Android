@@ -66,11 +66,16 @@ private suspend fun VaultKeyringAccountStore.awaitNoPendingSignOuts(): Boolean =
         true
     } ?: false
 
-/** Runs [VaultAccountDeletionWorker] soon, also after a restart of the phone. */
-internal fun scheduleAccountDeletion(context: Context) {
+/**
+ * Runs [VaultAccountDeletionWorker] soon, also after a restart of the phone. With [isNew], a job
+ * that waits to try again for an earlier account is replaced, so this one doesn't wait with it.
+ * The job only waits for the deletions, which don't run in it, so replacing it interrupts none, and
+ * the new job covers every account. Otherwise a job that exists already is kept.
+ */
+internal fun scheduleAccountDeletion(context: Context, isNew: Boolean) {
     WorkManager.getInstance(context).enqueueUniqueWork(
         WORK_NAME,
-        ExistingWorkPolicy.APPEND_OR_REPLACE,
+        if (isNew) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
         OneTimeWorkRequestBuilder<VaultAccountDeletionWorker>().build(),
     )
 }

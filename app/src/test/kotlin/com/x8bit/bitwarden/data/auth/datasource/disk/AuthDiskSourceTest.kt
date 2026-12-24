@@ -1562,12 +1562,29 @@ class AuthDiskSourceTest {
             putBoolean("bwPreferencesStorage:screenCaptureAllowed_$other", true)
             putString("bwPreferencesStorage:appId", "app")
         }
-        val otherKeys = fakeSharedPreferences.all.keys.filterNot { it.contains(ended, true) }
+        // What an earlier version left in the older encrypted file, or a later one may add.
+        val encryptedFiles =
+            listOf(fakeKeystoreEncryptedPreferences, fakeEncryptedSharedPreferences)
+        for (file in encryptedFiles) {
+            file.edit {
+                putString("bwSecureStorage:profileAccountKeys_$ended", "keys")
+                putString("anotherKey_$ended", "value")
+                putString("anotherKey_$other", "value")
+                // Another ID that only begins like this one.
+                putString("anotherKey_${ended}0", "value")
+            }
+        }
+        val files = encryptedFiles + fakeSharedPreferences
+        fun keysOfOthers() = files.map { file ->
+            file.all.keys.filterNot { it.contains(ended, true) && !it.endsWith("${ended}0") }
+        }
+        val otherKeys = keysOfOthers()
 
         assertFalse(authDiskSource.deleteEndedAccountOnDisk(userId = " "))
         assertTrue(authDiskSource.deleteEndedAccountOnDisk(userId = ended))
 
-        assertEquals(otherKeys.toSet(), fakeSharedPreferences.all.keys)
+        assertEquals(otherKeys, keysOfOthers())
+        assertEquals(otherKeys.map { it.toSet() }, files.map { it.all.keys.toSet() })
         assertNull(authDiskSource.getDeviceKey(ended))
         assertNull(authDiskSource.getPendingAuthRequest(ended))
         assertEquals("deviceKey", authDiskSource.getDeviceKey(other))

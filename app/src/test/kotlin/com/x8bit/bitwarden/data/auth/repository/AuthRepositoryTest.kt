@@ -286,11 +286,14 @@ class AuthRepositoryTest {
     private val authRequestManager: AuthRequestManager = mockk()
     private val keyConnectorManager: KeyConnectorManager = mockk()
     private val trustedDeviceManager: TrustedDeviceManager = mockk()
+    private val endedUserIds = mutableListOf<String>()
     private val userLogoutManager: UserLogoutManager = mockk {
         every { logout(any(), any()) } just runs
         every { softLogout(any(), any()) } just runs
         every { pauseKeyringAccount(any(), any()) } just runs
-        every { endKeyringAccount(any()) } just runs
+        every { endKeyringAccount(any(), any()) } answers {
+            if (secondArg<() -> Boolean>().invoke()) endedUserIds += firstArg<String>()
+        }
         every { isEndedAccountErased } returns false
     }
 
@@ -960,7 +963,7 @@ class AuthRepositoryTest {
             }
             verify(exactly = 0) {
                 userLogoutManager.pauseKeyringAccount(any(), any())
-                userLogoutManager.endKeyringAccount(any())
+                userLogoutManager.endKeyringAccount(any(), any())
             }
 
             // From here on only the provenance flag marks this account, as after a lost record.
@@ -994,7 +997,7 @@ class AuthRepositoryTest {
                 )
             }
             verify(exactly = 0) {
-                userLogoutManager.endKeyringAccount(any())
+                userLogoutManager.endKeyringAccount(any(), any())
                 userLogoutManager.logout(any(), any())
                 userLogoutManager.softLogout(any(), any())
             }
@@ -1307,6 +1310,7 @@ class AuthRepositoryTest {
 
     private fun createEndedAccountRepository(
         gate: VaultKeyringLifecycleGate = VaultKeyringLifecycleGate(),
+        isKeyring: Boolean = true,
         requestDeviceStatus: ((String) -> VaultKeyringApiClient.DeviceStatus?)?,
     ): AuthRepositoryImpl {
         fakeAuthDiskSource.userState = MULTI_USER_STATE
@@ -1343,7 +1347,7 @@ class AuthRepositoryTest {
             onboardingManager = onboardingManager,
             authStateManager = authStateManager,
             vaultKeyringAccountStore = mockk {
-                every { hasKeyringWrap(any()) } returns true
+                every { hasKeyringWrap(any()) } returns isKeyring
                 every { currentTime() } returns null
                 every { prepareAccess(any(), any()) } returns null
                 every { confirmAccess(any(), any()) } just runs
@@ -1395,10 +1399,7 @@ class AuthRepositoryTest {
         for ((refreshName, refresh) in refreshAnswers) {
             for ((statusName, status) in statusAnswers) {
                 answerRefresh(statusCode = refresh.first, body = refresh.second)
-                every { userLogoutManager.endKeyringAccount(any()) } answers {
-                    assertEquals(USER_ID_1, firstArg<String>())
-                    deleted += refreshName to statusName
-                }
+                endedUserIds.clear()
                 val httpClient = OkHttpClient.Builder()
                     .addInterceptor { chain ->
                         Response.Builder()
@@ -1415,6 +1416,7 @@ class AuthRepositoryTest {
                     client.deviceStatus(origin = "https://vault.example.com", refreshToken = token)
                 }
                     .refreshAccessTokenSynchronously(USER_ID_1)
+                if (endedUserIds == listOf(USER_ID_1)) deleted += refreshName to statusName
             }
         }
 
@@ -1447,15 +1449,15 @@ class AuthRepositoryTest {
 
         every { userLogoutManager.isEndedAccountErased } returns true
         assertTrue(refresh(null).isFailure)
-        verify(exactly = 0) { userLogoutManager.endKeyringAccount(any()) }
+        verify(exactly = 0) { userLogoutManager.endKeyringAccount(any(), any()) }
         assertTrue(refresh(ENDED_STATUS).isFailure)
-        verify(exactly = 1) { userLogoutManager.endKeyringAccount(USER_ID_1) }
+        assertEquals(listOf(USER_ID_1), endedUserIds)
         assertEquals(listOf(REFRESH_TOKEN, REFRESH_TOKEN), asked)
 
         // Without a second endpoint nothing is ever deleted.
         createEndedAccountRepository(gate = gate, requestDeviceStatus = null)
             .refreshAccessTokenSynchronously(USER_ID_1)
-        verify(exactly = 1) { userLogoutManager.endKeyringAccount(any()) }
+        verify(exactly = 1) { userLogoutManager.endKeyringAccount(any(), any()) }
     }
 
     @Test
@@ -1484,7 +1486,56 @@ class AuthRepositoryTest {
             }
                 .refreshAccessTokenSynchronously(USER_ID_1)
         }
-        verify(exactly = 0) { userLogoutManager.endKeyringAccount(any()) }
+        assertEquals(emptyList<String>(), endedUserIds)
+        verify(exactly = changes.size) { userLogoutManager.endKeyringAccount(any(), any()) }
+    }
+
+    @Test
+    fun `ordinary account never asks the second endpoint and is never deleted`() {
+        every { userLogoutManager.isEndedAccountErased } returns true
+        answerRefresh(400, """{"error":"invalid_grant","ky_error":"device_revoked"}""")
+        val errorAnswer = RefreshTokenResponseJson.Error(
+            error = "invalid_grant",
+            kyError = "device_revoked",
+        )
+        var isAsked = false
+        repeat(2) {
+            createEndedAccountRepository(isKeyring = false) {
+                isAsked = true
+                ENDED_STATUS
+            }
+                .refreshAccessTokenSynchronously(USER_ID_1)
+            // Then with the answer as the network layer reads it.
+            every { identityService.refreshTokenSynchronously(any(), REFRESH_TOKEN) } returns
+                errorAnswer.asSuccess()
+        }
+
+        assertFalse(isAsked)
+        verify(exactly = 0) { userLogoutManager.endKeyringAccount(any(), any()) }
+    }
+
+    @Test
+    fun `other refreshes of the account do not wait for the second endpoint`() {
+        every { userLogoutManager.isEndedAccountErased } returns true
+        answerRefresh(400, """{"error":"invalid_grant","ky_error":"device_revoked"}""")
+        lateinit var repository: AuthRepositoryImpl
+        var isFirst = true
+        var isOtherDone = false
+        repository = createEndedAccountRepository {
+            if (isFirst) {
+                isFirst = false
+                val other = Thread { repository.refreshAccessTokenSynchronously(USER_ID_1) }
+                    .apply { isDaemon = true }
+                other.start()
+                other.join(10_000L)
+                isOtherDone = !other.isAlive
+            }
+            null
+        }
+
+        repository.refreshAccessTokenSynchronously(USER_ID_1)
+
+        assertTrue(isOtherDone)
     }
 
     @Test
@@ -1599,7 +1650,7 @@ class AuthRepositoryTest {
                 verify(exactly = 0) {
                     userLogoutManager.logout(userId = any(), reason = any())
                     userLogoutManager.pauseKeyringAccount(userId = any(), reason = any())
-                    userLogoutManager.endKeyringAccount(userId = any())
+                    userLogoutManager.endKeyringAccount(any(), any())
                     vaultRepository.lockVault(userId = any(), isUserInitiated = any())
                     userLogoutManager.softLogout(userId = any(), reason = any())
                 }

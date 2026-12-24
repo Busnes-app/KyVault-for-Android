@@ -15,6 +15,8 @@ import com.x8bit.bitwarden.data.vault.datasource.disk.dao.DomainsDao
 import com.x8bit.bitwarden.data.vault.datasource.disk.dao.FoldersDao
 import com.x8bit.bitwarden.data.vault.datasource.disk.dao.SendsDao
 import com.x8bit.bitwarden.data.vault.datasource.disk.database.VaultDatabase
+import com.x8bit.bitwarden.ky.keyring.SignedInVaultDiskSource
+import com.x8bit.bitwarden.ky.keyring.SignedInWriter
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -73,13 +75,17 @@ class VaultDiskModule {
         sendsDao: SendsDao,
         json: Json,
         dispatcherManager: DispatcherManager,
-    ): VaultDiskSource = VaultDiskSourceImpl(
-        ciphersDao = ciphersDao,
-        collectionsDao = collectionsDao,
-        domainsDao = domainsDao,
-        foldersDao = foldersDao,
-        sendsDao = sendsDao,
-        json = json,
-        dispatcherManager = dispatcherManager,
+        signedInWriter: SignedInWriter,
+    ): VaultDiskSource = SignedInVaultDiskSource(
+        source = VaultDiskSourceImpl(
+            ciphersDao = ciphersDao,
+            collectionsDao = collectionsDao,
+            domainsDao = domainsDao,
+            foldersDao = foldersDao,
+            sendsDao = sendsDao,
+            json = json,
+            dispatcherManager = dispatcherManager,
+        ),
+        writer = signedInWriter,
     )
 }

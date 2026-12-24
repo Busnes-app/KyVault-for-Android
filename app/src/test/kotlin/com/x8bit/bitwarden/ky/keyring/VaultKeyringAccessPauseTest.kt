@@ -4,6 +4,7 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.util.FakeAuthDiskSource
 import com.x8bit.bitwarden.ky.keyring.VaultAccessClock.Companion.LIMIT_MS
 import com.x8bit.bitwarden.ky.keyring.VaultAccessClock.PhoneTime
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore.AccessPause
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore.EndedNotice
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -225,6 +226,49 @@ class VaultKeyringAccessPauseTest {
     }
 
     @Test
+    fun `finished deletion leaves nothing with the account ID once the user was told`() {
+        val store = createSignedInStore()
+        assertTrue(store.recordSignOut(USER_A, isEnded = true))
+        assertTrue(store.clearAccount(USER_A))
+        // Written again after the account record was gone.
+        store.commitSignIn(USER_A)
+        store.recordSuspension(USER_A)
+        store.recordRefusal(USER_A)
+        store.acceptNow(USER_A)
+        assertTrue(store.recordSignOut(USER_A, isEnded = true))
+
+        prefs.isDiskFull = true
+        store.finishSignOut(USER_A)
+        // Nothing or everything: the next start repeats the deletion.
+        assertEquals(listOf(USER_A), restart().pendingSignOuts())
+
+        prefs = prefs.restarted()
+        val restarted = createStore()
+        restarted.finishSignOut(USER_A)
+        assertFalse(restarted.isSignOutPending(USER_A))
+        assertEquals(EndedNotice.DELETED, restarted.takeEndedNotice())
+        assertTrue(prefs.all.keys.none { it.contains(USER_A) }, prefs.all.keys.toString())
+        assertTrue(accessDir().listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `finished sign-out of an earlier sign-in keeps the later one`() {
+        val store = createSignedInStore()
+        assertTrue(store.recordSignOut(USER_A))
+        val record = prefs.all.entries.single { it.value.toString().endsWith("/$USER_A") }
+        store.completeSignIn(USER_A)
+        prefs.edit().putString(record.key, record.value.toString()).commit()
+
+        store.finishSignOut(USER_A)
+
+        assertNull(store.accessPause(USER_A))
+        assertNull(restart().accessPause(USER_A))
+        // The later sign-in still has its name, so the earlier record can't fit it.
+        prefs.edit().putString(record.key, record.value.toString()).commit()
+        assertFalse(store.isSignOutPending(USER_A))
+    }
+
+    @Test
     fun `each ended account has its own notice`() {
         val store = VaultKeyringAccountStore(
             prefs = RestartablePreferences(),
@@ -391,6 +435,13 @@ class VaultKeyringAccessPauseTest {
         isKeyWiped = true
         assertFalse(flowManager.wipeRemainingAccountData(USER_A))
         isVaultWiped = true
+        // A directory with something in it can't be deleted.
+        store.completeSignIn(USER_A)
+        val accessFile = accessDir().listFiles().orEmpty().single()
+        assertTrue(accessFile.delete())
+        val obstacle = File(accessFile, "obstacle").apply { mkdirs() }
+        assertFalse(flowManager.wipeRemainingAccountData(USER_A))
+        assertTrue(obstacle.delete())
         assertTrue(flowManager.wipeRemainingAccountData(USER_A))
 
         assertFalse(store.isKeyringAccount(USER_A))

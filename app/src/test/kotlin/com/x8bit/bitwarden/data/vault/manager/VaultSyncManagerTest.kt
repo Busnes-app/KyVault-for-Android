@@ -66,6 +66,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkCollectionLi
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkFolderList
 import com.x8bit.bitwarden.data.vault.repository.util.toEncryptedSdkSendList
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import io.mockk.awaits
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -178,6 +179,7 @@ class VaultSyncManagerTest {
         databaseSchemeManager = databaseSchemeManager,
         pushManager = pushManager,
         dispatcherManager = FakeDispatcherManager(),
+        lifecycleGate = VaultKeyringLifecycleGate(),
     )
 
     @BeforeEach
@@ -1036,6 +1038,50 @@ class VaultSyncManagerTest {
             }
             assertEquals(MOCK_USER_STATE, fakeAuthDiskSource.userState)
         }
+
+    @Test
+    fun `sync answer for an account that was deleted meanwhile stores nothing`() = runTest {
+        val userId = "mockId-1"
+        val response = createMockSyncResponse(number = 1)
+        val otherState = MOCK_USER_STATE.copy(
+            activeUserId = "other",
+            accounts = mapOf(
+                "other" to MOCK_ACCOUNT.copy(profile = MOCK_PROFILE.copy(stamp = "otherStamp")),
+            ),
+        )
+        // The account goes while the server answers, then while its organizations are unlocked.
+        for (isGoneBeforeAnswer in listOf(true, false)) {
+            fakeAuthDiskSource.userState = MOCK_USER_STATE.copy(
+                accounts = mapOf(
+                    userId to MOCK_ACCOUNT.copy(
+                        profile = MOCK_PROFILE.copy(stamp = "mockSecurityStamp-1"),
+                    ),
+                ),
+            )
+            coEvery { syncService.sync() } coAnswers {
+                if (isGoneBeforeAnswer) fakeAuthDiskSource.userState = otherState
+                response.asSuccess()
+            }
+            coEvery { vaultSdkSource.initializeOrganizationCrypto(any(), any()) } coAnswers {
+                fakeAuthDiskSource.userState = otherState
+                InitializeCryptoResult.Success.asSuccess()
+            }
+
+            val result = vaultSyncManager.syncForResult(forced = true)
+
+            assertTrue(result is SyncVaultDataResult.Error)
+            fakeAuthDiskSource.assertUserState(userState = otherState)
+            fakeAuthDiskSource.assertAccountCryptographicState(userId, null)
+            fakeAuthDiskSource.assertOrganizations(userId, null)
+            fakeAuthDiskSource.assertOrganizationKeys(userId, null)
+            fakeAuthDiskSource.assertPolicies(userId, null)
+        }
+        verify(exactly = 0) {
+            settingsDiskSource.storeLastSyncTime(any(), any())
+            userLogoutManager.logout(any(), any())
+        }
+        coVerify(exactly = 0) { vaultDiskSource.replaceVaultData(any(), any()) }
+    }
 
     @Test
     fun `sync keeps the local data of a keyring account that the answer leaves out`() = runTest {

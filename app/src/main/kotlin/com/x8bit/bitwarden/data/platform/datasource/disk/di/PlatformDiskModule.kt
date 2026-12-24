@@ -24,6 +24,8 @@ import com.x8bit.bitwarden.data.platform.datasource.disk.PushDiskSourceImpl
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSourceImpl
 import com.x8bit.bitwarden.data.platform.datasource.disk.dao.OrganizationEventDao
+import com.x8bit.bitwarden.ky.keyring.SignedInEventDiskSource
+import com.x8bit.bitwarden.ky.keyring.SignedInWriter
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.data.platform.datasource.disk.database.PlatformDatabase
 import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.DiskSourceMigrationLogger
@@ -90,11 +92,15 @@ object PlatformDiskModule {
         organizationEventDao: OrganizationEventDao,
         dispatcherManager: DispatcherManager,
         json: Json,
+        signedInWriter: SignedInWriter,
     ): EventDiskSource =
-        EventDiskSourceImpl(
-            organizationEventDao = organizationEventDao,
-            dispatcherManager = dispatcherManager,
-            json = json,
+        SignedInEventDiskSource(
+            source = EventDiskSourceImpl(
+                organizationEventDao = organizationEventDao,
+                dispatcherManager = dispatcherManager,
+                json = json,
+            ),
+            writer = signedInWriter,
         )
 
     @Provides

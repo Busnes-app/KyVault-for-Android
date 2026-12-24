@@ -287,12 +287,17 @@ class AuthDiskSourceImpl(
         if (userId.isBlank()) return false
         storeDeviceKey(userId = userId, deviceKey = null)
         storePendingAuthRequest(userId = userId, pendingAuthRequest = null)
-        // All features keep their settings in this file, with the user ID in the key.
-        fun leftKeys() = sharedPreferences.all.keys.filter {
-            it.contains(other = "_$userId", ignoreCase = true)
+        // All features keep their settings in these files, with the user ID in the key.
+        val files =
+            listOf(sharedPreferences, keystoreEncryptedPreferences, encryptedSharedPreferences)
+        val suffix = "_$userId"
+        fun SharedPreferences.keysOfUser() = all.keys.filter {
+            it.endsWith(suffix, ignoreCase = true) || it.contains("${suffix}_", ignoreCase = true)
         }
-        sharedPreferences.edit().apply { leftKeys().forEach { remove(it) } }.commit()
-        return verifySignedOutOnDisk(userId = userId) && leftKeys().isEmpty()
+        files.forEach { file ->
+            file.edit().apply { file.keysOfUser().forEach { remove(it) } }.commit()
+        }
+        return verifySignedOutOnDisk(userId = userId) && files.all { it.keysOfUser().isEmpty() }
     }
 
     override fun getAuthenticatorSyncUnlockKey(userId: String): String? =

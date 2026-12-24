@@ -253,6 +253,7 @@ object VaultManagerModule {
         databaseSchemeManager: DatabaseSchemeManager,
         pushManager: PushManager,
         dispatcherManager: DispatcherManager,
+        lifecycleGate: VaultKeyringLifecycleGate,
     ): VaultSyncManager = VaultSyncManagerImpl(
         fillAssistManager = fillAssistManager,
         syncService = syncService,
@@ -267,6 +268,7 @@ object VaultManagerModule {
         databaseSchemeManager = databaseSchemeManager,
         pushManager = pushManager,
         dispatcherManager = dispatcherManager,
+        lifecycleGate = lifecycleGate,
     )
 
     @Provides

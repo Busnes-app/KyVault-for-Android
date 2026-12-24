@@ -40,6 +40,7 @@ import com.x8bit.bitwarden.data.autofill.manager.browser.BrowserThirdPartyAutofi
 import com.x8bit.bitwarden.data.platform.datasource.disk.EventDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.PushDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
+import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
 import com.x8bit.bitwarden.data.platform.manager.CredentialExchangeRegistryManager
 import com.x8bit.bitwarden.data.platform.manager.FeatureFlagManager
 import com.x8bit.bitwarden.data.platform.manager.FirstTimeActionManager
@@ -169,6 +170,7 @@ object AuthManagerModule {
     fun provideUserLogoutManager(
         @ApplicationContext context: Context,
         eventDiskSource: EventDiskSource,
+        biometricsEncryptionManager: BiometricsEncryptionManager,
         authDiskSource: AuthDiskSource,
         generatorDiskSource: GeneratorDiskSource,
         passwordHistoryDiskSource: PasswordHistoryDiskSource,
@@ -201,10 +203,15 @@ object AuthManagerModule {
             vaultKeyringAccountStore = vaultKeyringAccountStore,
             vaultUserKeyStore = vaultUserKeyStore,
             lifecycleGate = vaultKeyringLifecycleGate,
-            scheduleDeletion = { scheduleAccountDeletion(context = context) },
+            scheduleDeletion = { isNew ->
+                scheduleAccountDeletion(context = context, isNew = isNew)
+            },
             deleteEndedAccountData = { userId ->
                 eventDiskSource.deleteOrganizationEvents(userId = userId)
-                authDiskSource.deleteEndedAccountOnDisk(userId = userId)
+                // Throws if the Keystore can't delete the key, which counts as not finished.
+                biometricsEncryptionManager.clearBiometrics(userId = userId)
+                authDiskSource.deleteEndedAccountOnDisk(userId = userId) &&
+                    eventDiskSource.getOrganizationEvents(userId = userId).isEmpty()
             },
         )
 

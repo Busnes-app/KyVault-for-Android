@@ -1315,7 +1315,8 @@ class VaultKeyringFlowManager(
 
     /**
      * Retries everything a sign-out of [vaultUserUuid] has to delete. Returns `true` only once
-     * its cached key, account record, vault database and password history are verified gone.
+     * its cached key, account record, time of the last success, vault database and password
+     * history are verified gone.
      */
     suspend fun wipeRemainingAccountData(vaultUserUuid: String): Boolean {
         val isKeyWiped = userKeyStore.wipeAndVerifyForAccount(vaultUserUuid)
@@ -1323,8 +1324,9 @@ class VaultKeyringFlowManager(
         if (isRecordWiped) {
             authDiskSource?.storeKeyringAccountProvenance(userId = vaultUserUuid, isKeyring = false)
         }
+        val isAccessTimeWiped = accountStore.deleteAccessTime(vaultUserUuid)
         val isVaultWiped = purgeLocalVaultData?.invoke(vaultUserUuid) ?: true
-        return isKeyWiped && isRecordWiped && isVaultWiped
+        return isKeyWiped && isRecordWiped && isAccessTimeWiped && isVaultWiped
     }
 
     /**

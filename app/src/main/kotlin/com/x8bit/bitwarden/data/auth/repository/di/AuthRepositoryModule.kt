@@ -44,6 +44,9 @@ import dagger.hilt.components.SingletonComponent
 import java.time.Clock
 import javax.inject.Singleton
 
+/** Short, because the network layer waits for the answer, with the requests of every account. */
+private const val CONFIRMATION_LIMIT_MS: Long = 10_000L
+
 /**
  * Provides repositories in the auth package.
  */
@@ -124,6 +127,11 @@ object AuthRepositoryModule {
         vaultKeyringFlowManager = vaultKeyringFlowManager,
         vaultUserKeyStore = vaultUserKeyStore,
         lifecycleGate = vaultKeyringLifecycleGate,
-        requestDeviceStatus = vaultKeyringApiClient::hostedDeviceStatus,
+        requestDeviceStatus = { refreshToken ->
+            vaultKeyringApiClient.hostedDeviceStatus(
+                refreshToken = refreshToken,
+                limitMs = CONFIRMATION_LIMIT_MS,
+            )
+        },
     )
 }
