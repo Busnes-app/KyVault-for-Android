@@ -28,10 +28,13 @@ import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepositoryImpl
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ky.branding.toAppEnvironmentOrDefault
+import com.x8bit.bitwarden.ui.auth.feature.landing.LandingState
 import com.x8bit.bitwarden.ui.auth.feature.landing.LandingViewModel
+import com.x8bit.bitwarden.ui.auth.feature.startregistration.StartRegistrationState
 import com.x8bit.bitwarden.ui.platform.model.SnackbarRelay
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -46,6 +49,37 @@ import javax.xml.parsers.DocumentBuilderFactory
  * `ky`), default string coverage, and GPL-3.0 open-source attribution compliance.
  */
 class KrotriBrandingTest {
+
+    @Test
+    fun `krotri builds offer only Krotri's server`() {
+        val landing = LandingState(
+            emailInput = "",
+            isContinueButtonEnabled = false,
+            isRememberEmailEnabled = false,
+            selectedEnvironmentType = Environment.Type.US,
+            selectedEnvironmentLabel = KyBrandConfig.defaultRegionLabel(),
+            isSelectedEnvironmentFedRamp = false,
+            dialog = null,
+            accountSummaries = persistentListOf(),
+            isFedRampEnabled = false,
+            disableCreateAccount = false,
+        )
+        val registration = StartRegistrationState(
+            emailInput = "",
+            nameInput = "",
+            isReceiveMarketingEmailsToggled = false,
+            isContinueButtonEnabled = false,
+            selectedEnvironmentType = Environment.Type.US,
+            dialog = null,
+        )
+        for (options in listOf(landing.environmentTypeOptions, registration.environmentTypeOptions)) {
+            if (KyBrandConfig.isKrotriBrand) {
+                assertEquals(listOf(Environment.Type.US), options)
+            } else {
+                assertTrue(Environment.Type.SELF_HOSTED in options)
+            }
+        }
+    }
 
     @Test
     fun `only an account on the hosted server is deleted on the Krotri account page`() {

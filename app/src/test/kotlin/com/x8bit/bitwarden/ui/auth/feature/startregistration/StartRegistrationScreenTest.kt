@@ -221,12 +221,19 @@ class StartRegistrationScreenTest : BitwardenComposeTest() {
     @Test
     fun `when environment selected in dialog should send EnvironmentTypeSelect action`() {
         val isKrotri = KyBrandConfig.isKrotriBrand
-        val selectedType = if (isKrotri) Environment.Type.SELF_HOSTED else Environment.Type.EU
-        val selectedLabel = if (isKrotri) "Self-hosted" else Environment.Prod.Eu.label
+        val selectedType = if (isKrotri) Environment.Type.US else Environment.Type.EU
+        val selectedLabel =
+            if (isKrotri) KyBrandConfig.defaultRegionLabel() else Environment.Prod.Eu.label
+        // A Krotri build offers a choice only while another server is still set.
+        if (isKrotri) {
+            mutableStateFlow.update { it.copy(selectedEnvironmentLabel = "vault.example.com") }
+        }
 
         // Clicking to open dialog
         composeTestRule
-            .onNodeWithText(KyBrandConfig.defaultRegionLabel())
+            .onNodeWithText(
+                if (isKrotri) "vault.example.com" else KyBrandConfig.defaultRegionLabel(),
+            )
             .performScrollTo()
             .performClick()
 

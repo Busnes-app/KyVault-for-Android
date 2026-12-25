@@ -42,6 +42,7 @@ import io.mockk.verify
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -403,14 +404,30 @@ class LandingScreenTest : BitwardenComposeTest() {
     }
 
     @Test
+    fun `without another server the selector opens nothing`() {
+        assumeTrue(KyBrandConfig.isKrotriBrand)
+        composeTestRule
+            .onNodeWithText(KyBrandConfig.defaultRegionLabel())
+            .performClick()
+        composeTestRule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test
     fun `selecting environment should send EnvironmentOptionSelect action`() {
         val isKrotri = KyBrandConfig.isKrotriBrand
-        val selectedType = if (isKrotri) Environment.Type.SELF_HOSTED else Environment.Type.EU
-        val selectedLabel = if (isKrotri) "Self-hosted" else Environment.Prod.Eu.label
+        val selectedType = if (isKrotri) Environment.Type.US else Environment.Type.EU
+        val selectedLabel =
+            if (isKrotri) KyBrandConfig.defaultRegionLabel() else Environment.Prod.Eu.label
+        // A Krotri build offers a choice only while another server is still set.
+        if (isKrotri) {
+            mutableStateFlow.update { it.copy(selectedEnvironmentLabel = "vault.example.com") }
+        }
 
         // Clicking to open dialog
         composeTestRule
-            .onNodeWithText(KyBrandConfig.defaultRegionLabel())
+            .onNodeWithText(
+                if (isKrotri) "vault.example.com" else KyBrandConfig.defaultRegionLabel(),
+            )
             .performClick()
 
         // Clicking item on dialog
