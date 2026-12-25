@@ -272,6 +272,16 @@ tasks.matching { it.name.startsWith("testKrotri") && it.name.endsWith("UnitTest"
         "processKrotriPlayReleaseMainManifest",
         "processKrotriGithubReleaseMainManifest",
         "processKrotriFdroidReleaseMainManifest",
+        "processKyFdroidReleaseMainManifest",
+    )
+}
+
+tasks.matching { it.name.startsWith("testKyFdroid") && it.name.endsWith("UnitTest") }.configureEach {
+    dependsOn(
+        "processKrotriPlayReleaseMainManifest",
+        "processKrotriGithubReleaseMainManifest",
+        "processKrotriFdroidReleaseMainManifest",
+        "processKyFdroidReleaseMainManifest",
     )
 }
 

@@ -164,12 +164,15 @@ class AuthDiskSourceImpl(
 
         // Migrate to the Keystore Encrypted SharedPreferences.
         migrateToKeystoreEncryption()
+
+        // Remove any previously stored authenticator sync keys now that sync is disabled.
+        clearAuthenticatorSyncKeys()
     }
 
     override var authenticatorSyncSymmetricKey: ByteArray?
         set(value) {
-            val asString = value?.let { value.toString(Charsets.ISO_8859_1) }
-            putEncryptedString(AUTHENTICATOR_SYNC_SYMMETRIC_KEY, asString)
+            if (value != null) return
+            putEncryptedString(AUTHENTICATOR_SYNC_SYMMETRIC_KEY, null)
         }
         get() = getEncryptedString(AUTHENTICATOR_SYNC_SYMMETRIC_KEY)
             ?.toByteArray(Charsets.ISO_8859_1)
@@ -335,9 +338,10 @@ class AuthDiskSourceImpl(
         userId: String,
         authenticatorSyncUnlockKey: String?,
     ) {
+        if (authenticatorSyncUnlockKey != null) return
         putEncryptedString(
             key = AUTHENTICATOR_SYNC_UNLOCK_KEY.appendIdentifier(userId),
-            value = authenticatorSyncUnlockKey,
+            value = null,
         )
     }
 
@@ -1060,6 +1064,44 @@ class AuthDiskSourceImpl(
         isMigrated = migrateKeyByPrefix(keyPrefix = ACCOUNT_TOKENS_KEY) || isMigrated
         if (isMigrated) {
             Timber.d("AuthDiskSource has been migrated to keystore encrypted shared preferences")
+        }
+    }
+
+    private fun clearAuthenticatorSyncKeys() {
+        val accountIds = userState?.accounts.orEmpty().keys.flatMap { userId ->
+            listOf(userId, VaultKeyringUuid.canonicalize(userId))
+        }.toSet()
+
+        val keystoreKeys = buildSet {
+            add(AUTHENTICATOR_SYNC_SYMMETRIC_KEY)
+            keystoreEncryptedPreferences
+                .keyNames()
+                .filterTo(this) {
+                    it == AUTHENTICATOR_SYNC_SYMMETRIC_KEY ||
+                        it.startsWith("${AUTHENTICATOR_SYNC_UNLOCK_KEY}_")
+                }
+            accountIds.forEach { id ->
+                add(AUTHENTICATOR_SYNC_UNLOCK_KEY.appendIdentifier(id))
+            }
+        }
+        val presentKeystoreKeys = keystoreKeys.filter { keystoreEncryptedPreferences.contains(it) }
+        if (presentKeystoreKeys.isNotEmpty()) {
+            keystoreEncryptedPreferences.edit().apply {
+                presentKeystoreKeys.forEach { remove(it) }
+            }.commit()
+        }
+
+        val legacyKeys = buildSet {
+            add("bwSecureStorage:$AUTHENTICATOR_SYNC_SYMMETRIC_KEY")
+            accountIds.forEach { id ->
+                add("bwSecureStorage:${AUTHENTICATOR_SYNC_UNLOCK_KEY.appendIdentifier(id)}")
+            }
+        }
+        val presentLegacyKeys = legacyKeys.filter { encryptedSharedPreferences.contains(it) }
+        if (presentLegacyKeys.isNotEmpty()) {
+            encryptedSharedPreferences.edit().apply {
+                presentLegacyKeys.forEach { remove(it) }
+            }.commit()
         }
     }
 }
