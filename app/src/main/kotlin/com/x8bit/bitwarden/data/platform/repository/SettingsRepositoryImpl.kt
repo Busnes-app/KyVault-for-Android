@@ -143,40 +143,8 @@ class SettingsRepositoryImpl(
             ?: MutableStateFlow(value = null)
 
     override var isAuthenticatorSyncEnabled: Boolean
-        // Authenticator sync is enabled if there is an authenticator sync unlock key for
-        // the current active user:
-        get() = activeUserId
-            ?.let { authDiskSource.getAuthenticatorSyncUnlockKey(userId = it) != null }
-            ?: false
-        set(value) {
-            val userId = activeUserId ?: return
-            // When turning off authenticator sync, set authenticator sync unlock key to
-            // null for the current active user:
-            if (!value) {
-                authDiskSource.storeAuthenticatorSyncUnlockKey(
-                    userId = userId,
-                    authenticatorSyncUnlockKey = null,
-                )
-                return
-            }
-            // When turning on authenticator sync, get a user encryption key from the vault SDK
-            // and store it as a authenticator sync unlock key. Also, generate a
-            // symmetric sync key if needed:
-            generateSymmetricSyncKeyIfNecessary()
-            unconfinedScope.launch {
-                vaultSdkSource
-                    .getUserEncryptionKey(userId = userId)
-                    .getOrNull()
-                    ?.let {
-                        lifecycleGate.writeIfOnPhone(authDiskSource, userId) {
-                            authDiskSource.storeAuthenticatorSyncUnlockKey(
-                                userId = userId,
-                                authenticatorSyncUnlockKey = it,
-                            )
-                        }
-                    }
-            }
-        }
+        get() = false
+        set(_) = Unit
 
     override var isIconLoadingDisabled: Boolean
         get() = settingsDiskSource.isIconLoadingDisabled ?: false
@@ -823,6 +791,7 @@ class SettingsRepositoryImpl(
      * If there isn't already one generated, generate a symmetric sync key that would be used
      * for communicating via IPC.
      */
+    @Suppress("UnusedPrivateMember", "unused")
     private fun generateSymmetricSyncKeyIfNecessary() {
         // If there is already an authenticator sync symmetric key, do nothing:
         if (authDiskSource.authenticatorSyncSymmetricKey != null) {

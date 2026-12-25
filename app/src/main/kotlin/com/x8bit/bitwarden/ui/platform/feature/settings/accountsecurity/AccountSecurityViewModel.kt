@@ -1,11 +1,9 @@
 package com.x8bit.bitwarden.ui.platform.feature.settings.accountsecurity
 
-import android.os.Build
 import android.os.Parcelable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.bitwarden.core.data.manager.model.FlagKey
-import com.bitwarden.core.util.isBuildVersionAtLeast
 import com.bitwarden.data.repository.util.baseWebVaultUrlOrDefault
 import com.bitwarden.policies.PolicyType
 import com.bitwarden.ui.platform.base.BaseViewModel
@@ -71,7 +69,7 @@ class AccountSecurityViewModel @Inject constructor(
             isUnlockWithPinEnabled = settingsRepository.isUnlockWithPinEnabled,
             isManageDevicesEnabled = featureFlagManager.getFeatureFlag(FlagKey.ManageDevices) &&
                 !userState.activeAccount.hasKeyringWrap,
-            shouldShowEnableAuthenticatorSync = isBuildVersionAtLeast(Build.VERSION_CODES.S),
+            shouldShowEnableAuthenticatorSync = false,
             userId = userId,
             vaultTimeout = settingsRepository.vaultTimeout,
             vaultTimeoutAction = settingsRepository.vaultTimeoutAction,
@@ -210,7 +208,9 @@ class AccountSecurityViewModel @Inject constructor(
         action: AccountSecurityAction.AuthenticatorSyncToggle,
     ) {
         settingsRepository.isAuthenticatorSyncEnabled = action.enabled
-        mutableStateFlow.update { it.copy(isAuthenticatorSyncChecked = action.enabled) }
+        mutableStateFlow.update {
+            it.copy(isAuthenticatorSyncChecked = settingsRepository.isAuthenticatorSyncEnabled)
+        }
     }
 
     private fun handleBackClick() = sendEvent(AccountSecurityEvent.NavigateBack)

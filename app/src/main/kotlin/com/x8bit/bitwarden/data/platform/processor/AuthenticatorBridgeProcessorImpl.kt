@@ -1,7 +1,6 @@
 package com.x8bit.bitwarden.data.platform.processor
 
 import android.content.Context
-import android.os.Build
 import android.os.IInterface
 import android.os.RemoteCallbackList
 import android.os.RemoteException
@@ -17,7 +16,6 @@ import com.bitwarden.authenticatorbridge.util.encrypt
 import com.bitwarden.authenticatorbridge.util.toFingerprint
 import com.bitwarden.authenticatorbridge.util.toSymmetricEncryptionKeyData
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
-import com.bitwarden.core.util.isBuildVersionAtLeast
 import com.bitwarden.ui.platform.util.getTotpDataOrNull
 import com.x8bit.bitwarden.data.auth.manager.AddTotpItemFromAuthenticatorManager
 import com.x8bit.bitwarden.data.platform.repository.AuthenticatorBridgeRepository
@@ -40,21 +38,12 @@ class AuthenticatorBridgeProcessorImpl(
     private val callbacks by lazy { RemoteCallbackList<IAuthenticatorBridgeServiceCallback>() }
     private val scope by lazy { CoroutineScope(dispatcherManager.default) }
 
-    override val binder: IAuthenticatorBridgeService.Stub?
-        get() {
-            return if (!isBuildVersionAtLeast(Build.VERSION_CODES.S)) {
-                // If version is below Android 12, return a null binder which will no-op all
-                // service calls
-                null
-            } else {
-                // Otherwise, return real binder implementation:
-                defaultBinder
-            }
-        }
+    override val binder: IAuthenticatorBridgeService.Stub? = null
 
     /**
-     * Default implementation of the bridge service binder.
+     * Default implementation of the bridge service binder (retained for upstream merge ease).
      */
+    @Suppress("UnusedPrivateProperty", "unused")
     private val defaultBinder = object : IAuthenticatorBridgeService.Stub() {
 
         override fun getVersionNumber(): String = AUTHENTICATOR_BRIDGE_SDK_VERSION
