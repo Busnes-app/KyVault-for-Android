@@ -342,14 +342,11 @@ data class StartRegistrationState(
     val selectedEnvironmentLabel: String = Environment.Prod.Us.label,
 ) : Parcelable {
     /**
-     * The selectable environments.
+     * The selectable environments. Krotri builds offer Krotri's own server only.
      */
     val environmentTypeOptions: ImmutableList<Environment.Type>
         get() = if (KyBrandConfig.isKrotriBrand) {
-            persistentListOf(
-                Environment.Type.US,
-                Environment.Type.SELF_HOSTED,
-            )
+            persistentListOf(Environment.Type.US)
         } else {
             Environment.Type
                 .entries

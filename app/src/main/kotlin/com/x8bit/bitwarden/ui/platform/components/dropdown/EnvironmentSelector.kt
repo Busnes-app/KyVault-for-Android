@@ -42,7 +42,8 @@ import kotlinx.collections.immutable.ImmutableList
  *
  * @param labelText The text displayed near the selector button.
  * @param dialogTitle The title displayed in the selection dialog.
- * @param options The options displayed in the selection dialog.
+ * @param options The options displayed in the selection dialog. Without one other than
+ * [selectedOption] there is nothing to select, and the selector is plain text.
  * @param selectedOption The currently selected environment option.
  * @param onOptionSelected A callback that gets invoked when an environment option is selected
  * and passes the selected option as an argument.
@@ -67,10 +68,19 @@ fun EnvironmentSelector(
     selectedOptionDisplayLabel: String? = null,
 ) {
     var shouldShowDialog by rememberSaveable { mutableStateOf(false) }
+    // A Krotri build can still hold an older server of the same type under another label.
+    fun isSelected(option: Environment.Type): Boolean = option == selectedOption &&
+        (!KyBrandConfig.isKrotriBrand ||
+            option != Environment.Type.US ||
+            selectedOptionDisplayLabel == null ||
+            selectedOptionDisplayLabel == KyBrandConfig.defaultRegionLabel())
+
+    val hasOtherOption = options.any { !isSelected(it) }
     Row(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .clickable(
+                enabled = hasOtherOption,
                 indication = ripple(color = BitwardenTheme.colorScheme.background.pressed),
                 interactionSource = interactionSource,
                 onClick = { shouldShowDialog = !shouldShowDialog },
@@ -98,11 +108,13 @@ fun EnvironmentSelector(
                 color = BitwardenTheme.colorScheme.text.interaction,
                 modifier = Modifier.padding(end = 8.dp),
             )
-            Icon(
-                painter = rememberVectorPainter(id = BitwardenDrawable.ic_chevron_down_small),
-                contentDescription = stringResource(id = BitwardenString.region),
-                tint = BitwardenTheme.colorScheme.icon.secondary,
-            )
+            if (hasOtherOption) {
+                Icon(
+                    painter = rememberVectorPainter(id = BitwardenDrawable.ic_chevron_down_small),
+                    contentDescription = stringResource(id = BitwardenString.region),
+                    tint = BitwardenTheme.colorScheme.icon.secondary,
+                )
+            }
         }
         Spacer(modifier = Modifier.weight(weight = 1f))
         if (isHelpEnabled) {
@@ -128,23 +140,13 @@ fun EnvironmentSelector(
             onDismissRequest = { shouldShowDialog = false },
         ) {
             options.forEach {
-                val isSelected = if (
-                    KyBrandConfig.isKrotriBrand &&
-                    it == Environment.Type.US &&
-                    selectedOptionDisplayLabel != null
-                ) {
-                    it == selectedOption &&
-                        selectedOptionDisplayLabel == KyBrandConfig.defaultRegionLabel()
-                } else {
-                    it == selectedOption
-                }
                 BitwardenSelectionRow(
                     text = it.displayLabel,
                     onClick = {
                         onOptionSelected(it)
                         shouldShowDialog = false
                     },
-                    isSelected = isSelected,
+                    isSelected = isSelected(it),
                 )
             }
         }

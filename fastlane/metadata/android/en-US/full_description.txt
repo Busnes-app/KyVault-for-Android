@@ -1,4 +1,4 @@
-Krotri Vault is the GPL-3.0-only open-source Android password and passkey manager for Krotri Vault and self-hosted KyVault servers.
+Krotri Vault is the GPL-3.0-only open-source Android password and passkey manager for Krotri accounts.
 
 Features:
 - End-to-end encrypted logins, passkeys, cards, identities, and secure notes

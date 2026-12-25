@@ -13,6 +13,7 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 - "Delete your Krotri account" in Account security opens the account page in the browser for accounts on the hosted server. That page deletes the account and everything in all Krotri apps.
 
 - Krotri accounts: deleting an item for good and deleting an attachment ask for a second confirmation that this app can't give yet. The app now says so and points to the browser.
+- Krotri Vault signs in to Krotri's own server only and no longer offers "Self-hosted". Ky Vault keeps the choice.
 - Krotri accounts: the first screen shows only the Krotri sign-in, and Sends are off. An existing Send can still be deleted.
 - Krotri keyring accounts keep their key, sign-in and vault on the device when the server refuses a refresh or cannot be reached. A refusal, a restart of the phone or 24 hours since the server last accepted the sign-in only pauses access. A refusal ends with a new sign-in; the other two end as soon as the server answers. So connect to the internet once after restarting the phone.
 - A Krotri keyring sign-out that cannot delete everything now says so and is finished at the next start. One that cannot be saved deletes nothing and says so.
