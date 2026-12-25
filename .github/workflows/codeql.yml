@@ -77,7 +77,7 @@ jobs:
         uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
-          queries: security-and-quality
+          queries: security-extended
           build-mode: ${{ matrix.build-mode }}
       # The app code that ci.yml compiles, without its tests. Cached classes would leave nothing to look at.
       - name: Build for CodeQL
