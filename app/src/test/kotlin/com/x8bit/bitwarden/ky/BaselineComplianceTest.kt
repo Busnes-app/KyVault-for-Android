@@ -59,6 +59,21 @@ class BaselineComplianceTest {
     }
 
     @Test
+    fun `the manifest that declares the sign-in callback asks for the permission it needs`() {
+        // Window.setHideOverlayWindows() throws without it, and only on a real device.
+        val callback = "app/src/main/kotlin/com/x8bit/bitwarden/ky/keyring/" +
+            "VaultKeyringCallbackActivity.kt"
+        assertTrue(locateRepoFile(callback).readText().contains("setHideOverlayWindows(true)"))
+        val manifest = locateRepoFile("app/src/krotri/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("VaultKeyringCallbackActivity"))
+        assertTrue(
+            manifest.contains(
+                """<uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />""",
+            ),
+        )
+    }
+
+    @Test
     fun `build config reflects brand and non-commercial SDK`() {
         assertTrue(
             BuildConfig.SDK_VERSION.endsWith("-ky"),

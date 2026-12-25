@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Required by Window.setHideOverlayWindows() in VaultKeyringCallbackActivity, which throws
+         SecurityException without it. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+
     <application>
         <!-- Verified HTTPS App Link receiver for Krotri Vault keyring handoff
              (2026-12-10-vault-keyring-unlock-design.md §7.1-§7.2). Never a custom scheme.
