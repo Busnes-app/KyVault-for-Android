@@ -2722,7 +2722,10 @@ class VaultAddEditViewModel @AssistedInject constructor(
 
     @Suppress("MaxLineLength")
     private suspend fun VaultAddEditState.ViewState.Content.createCipherForAddAndCloneItemStates(): CreateCipherResult {
-        return common.selectedOwner?.collections
+        // A personal item belongs to no organization, so it is created on its own route.
+        return common.selectedOwner
+            ?.takeIf { it.id != null }
+            ?.collections
             ?.filter { it.isSelected }
             ?.map { it.id }
             ?.let {

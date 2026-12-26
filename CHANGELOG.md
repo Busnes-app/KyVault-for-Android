@@ -21,6 +21,7 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 - A cached key that the Android Keystore cannot read for a moment is kept, and signing in again replaces one it can no longer use.
 
 ### Fixed
+- Krotri accounts: a new personal item can be saved.
 - Krotri accounts: the app no longer closes when the browser hands the sign-in back to it.
 - If the Android Keystore can't be read for a moment, the app tries again instead of showing the account as signed out. If it takes longer, the account is back once you return to the app.
 - Krotri accounts: the app asks the server once an hour, also in the background, whether the account still has access.
