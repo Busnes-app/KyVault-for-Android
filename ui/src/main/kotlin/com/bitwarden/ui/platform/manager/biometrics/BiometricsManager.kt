@@ -32,6 +32,9 @@ interface BiometricsManager {
 
     /**
      * Display a prompt for setting up or verifying biometrics.
+     *
+     * @param isDeviceCredentialAllowed Also accepts the PIN, pattern or password of the device for
+     * this prompt. The key of [cipher] has to allow that too. See [isUserVerificationSupported].
      */
     fun promptBiometrics(
         onSuccess: (cipher: Cipher) -> Unit,
@@ -39,6 +42,7 @@ interface BiometricsManager {
         onLockOut: () -> Unit,
         onError: () -> Unit,
         cipher: Cipher,
+        isDeviceCredentialAllowed: Boolean = false,
     )
 
     /**

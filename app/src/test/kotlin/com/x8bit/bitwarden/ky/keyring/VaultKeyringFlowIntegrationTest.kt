@@ -129,6 +129,7 @@ class VaultKeyringFlowIntegrationTest {
                 "&state=${enc(req.state)}" +
                 "&code_challenge=${enc(req.codeChallenge)}" +
                 "&code_challenge_method=S256" +
+                "&prompt=login&max_age=0" +
                 "&keyring_pk=${enc(req.keyringPk)}"
             sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
         }
@@ -206,6 +207,7 @@ class VaultKeyringFlowIntegrationTest {
                 "&state=${enc(req.state)}" +
                 "&code_challenge=${enc(req.codeChallenge)}" +
                 "&code_challenge_method=S256" +
+                "&prompt=login&max_age=0" +
                 "&keyring_pk=${enc(req.keyringPk)}"
             sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
         }
@@ -483,6 +485,7 @@ class VaultKeyringFlowIntegrationTest {
                 "&state=${enc(req.state)}" +
                 "&code_challenge=${enc(req.codeChallenge)}" +
                 "&code_challenge_method=S256" +
+                "&prompt=login&max_age=0" +
                 "&keyring_pk=${enc(req.keyringPk)}"
             sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
         }
@@ -571,6 +574,7 @@ class VaultKeyringFlowIntegrationTest {
                 "&state=${enc(req.state)}" +
                 "&code_challenge=${enc(req.codeChallenge)}" +
                 "&code_challenge_method=S256" +
+                "&prompt=login&max_age=0" +
                 "&keyring_pk=${enc(req.keyringPk)}"
             sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
         }
@@ -807,6 +811,7 @@ class VaultKeyringFlowIntegrationTest {
                 "&state=${enc(req.state)}" +
                 "&code_challenge=${enc(req.codeChallenge)}" +
                 "&code_challenge_method=S256" +
+                "&prompt=login&max_age=0" +
                 "&keyring_pk=${enc(req.keyringPk)}"
             sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
         }
@@ -923,6 +928,7 @@ class VaultKeyringFlowIntegrationTest {
                 "&state=${enc(req.state)}" +
                 "&code_challenge=${enc(req.codeChallenge)}" +
                 "&code_challenge_method=S256" +
+                "&prompt=login&max_age=0" +
                 "&keyring_pk=${enc(req.keyringPk)}"
             sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
         }
@@ -1020,6 +1026,7 @@ class VaultKeyringFlowIntegrationTest {
                 "&state=${enc(req.state)}" +
                 "&code_challenge=${enc(req.codeChallenge)}" +
                 "&code_challenge_method=S256" +
+                "&prompt=login&max_age=0" +
                 "&keyring_pk=${enc(req.keyringPk)}"
             sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")
         }

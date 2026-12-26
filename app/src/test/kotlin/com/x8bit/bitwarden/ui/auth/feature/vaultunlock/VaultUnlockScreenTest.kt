@@ -632,6 +632,76 @@ class VaultUnlockScreenTest : BitwardenComposeTest() {
             viewModel.trySendAction(VaultUnlockAction.BiometricsNoLongerSupported)
         }
     }
+
+    @Test
+    fun `keyring account keeps its unlock on a phone without a fingerprint`() {
+        every { biometricsManager.isBiometricsSupported } returns false
+        mutableStateFlow.update {
+            it.copy(isKeyringAccount = true, hasMasterPassword = false)
+        }
+        composeTestRule
+            .onNodeWithText("Unlock with fingerprint or device PIN")
+            .performScrollTo()
+            .performClick()
+        verify(exactly = 1) {
+            viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockClick)
+        }
+        verify(exactly = 0) {
+            viewModel.trySendAction(VaultUnlockAction.BiometricsNoLongerSupported)
+        }
+    }
+
+    @Test
+    fun `keyring account without a cached key is told to sign in`() {
+        mutableStateFlow.update {
+            it.copy(
+                isKeyringAccount = true,
+                isBiometricsValid = false,
+                showBiometricInvalidatedMessage = true,
+            )
+        }
+        composeTestRule
+            .onNodeWithText(
+                "Unlock with fingerprint or device PIN is off for this account. Sign in with " +
+                    "Krotri to open your vault.",
+            )
+            .assertIsDisplayed()
+        composeTestRule
+            .onNodeWithText("Unlock with fingerprint or device PIN")
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun `keyring prompt that does not succeed leaves the vault locked`() {
+        val success = slot<(cipher: Cipher) -> Unit>()
+        val cancel = slot<() -> Unit>()
+        val lockOut = slot<() -> Unit>()
+        val error = slot<() -> Unit>()
+        every {
+            biometricsManager.promptBiometrics(
+                onSuccess = capture(success),
+                onCancel = capture(cancel),
+                onLockOut = capture(lockOut),
+                onError = capture(error),
+                cipher = CIPHER,
+                isDeviceCredentialAllowed = true,
+            )
+        } just runs
+        mutableEventFlow.tryEmit(
+            VaultUnlockEvent.PromptForBiometrics(CIPHER, isDeviceCredentialAllowed = true),
+        )
+        clearMocks(viewModel, answers = false)
+
+        cancel.captured()
+        lockOut.captured()
+        error.captured()
+        verify(exactly = 0) { viewModel.trySendAction(any()) }
+
+        success.captured(CIPHER)
+        verify(exactly = 1) {
+            viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockSuccess(CIPHER))
+        }
+    }
 }
 
 private const val DEFAULT_ENVIRONMENT_URL: String = "vault.bitwarden.com"

@@ -61,6 +61,7 @@ class VaultKeyringCallbackActivityTest {
                 "&redirect_uri=${encodeUrl(redirectUri)}" +
                 "&code_challenge=${encodeUrl(cc)}" +
                 "&code_challenge_method=S256" +
+                "&prompt=login&max_age=0" +
                 "&keyring_pk=${encodeUrl(pk)}" +
                 "&state=${encodeUrl(state)}"
             val resp = """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}"""

@@ -28,14 +28,6 @@ internal class BiometricsManagerImpl(
 ) : BiometricsManager {
     private val fragmentActivity: FragmentActivity get() = activity as FragmentActivity
 
-    /**
-     * The authenticators allowed when prompting for biometrics.
-     */
-    private val biometricsAuthenticators: Int
-        get() = biometricsSupportManager.getBiometricsAuthenticators(
-            isDeviceCredentialAllowed = config.isDeviceCredentialAllowedForBiometrics,
-        )
-
     override val isBiometricsSupported: Boolean
         get() = biometricsSupportManager.isBiometricsSupported(
             isDeviceCredentialAllowed = config.isDeviceCredentialAllowedForBiometrics,
@@ -53,6 +45,7 @@ internal class BiometricsManagerImpl(
         onLockOut: () -> Unit,
         onError: () -> Unit,
         cipher: Cipher,
+        isDeviceCredentialAllowed: Boolean,
     ) {
         configureAndDisplayPrompt(
             onSuccess = { it?.let(block = onSuccess) ?: onError() },
@@ -60,6 +53,8 @@ internal class BiometricsManagerImpl(
             onLockOut = onLockOut,
             onError = onError,
             cipher = cipher,
+            isDeviceCredentialAllowed = isDeviceCredentialAllowed ||
+                config.isDeviceCredentialAllowedForBiometrics,
         )
     }
 
@@ -79,6 +74,7 @@ internal class BiometricsManagerImpl(
                 onLockOut = onLockOut,
                 onError = onError,
                 cipher = null,
+                isDeviceCredentialAllowed = true,
             )
         }
     }
@@ -89,6 +85,7 @@ internal class BiometricsManagerImpl(
         onLockOut: () -> Unit,
         onError: () -> Unit,
         cipher: Cipher?,
+        isDeviceCredentialAllowed: Boolean,
     ) {
         val biometricPrompt = BiometricPrompt(
             fragmentActivity,
@@ -134,10 +131,22 @@ internal class BiometricsManagerImpl(
         cipher
             ?.let {
                 promptInfoBuilder
-                    .setDescription(getString(resId = config.biometricsPromptDescriptionRes))
-                    .setAllowedAuthenticators(biometricsAuthenticators)
+                    .setDescription(
+                        getString(
+                            resId = if (isDeviceCredentialAllowed) {
+                                BitwardenString.user_verification_direction
+                            } else {
+                                config.biometricsPromptDescriptionRes
+                            },
+                        ),
+                    )
+                    .setAllowedAuthenticators(
+                        biometricsSupportManager.getBiometricsAuthenticators(
+                            isDeviceCredentialAllowed = isDeviceCredentialAllowed,
+                        ),
+                    )
                     .apply {
-                        if (!config.isDeviceCredentialAllowedForBiometrics) {
+                        if (!isDeviceCredentialAllowed) {
                             // Negative text is not allowed for device credential authentication.
                             setNegativeButtonText(getString(resId = BitwardenString.cancel))
                         }

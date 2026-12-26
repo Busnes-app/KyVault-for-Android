@@ -186,13 +186,13 @@ class VaultKeyringFlowManager(
 
     /**
      * Step 1 (§7.2): Reserves a new flow epoch under [lock] BEFORE executing network I/O, generates
-     * ephemeral X-Wing + dual PKCE credentials, calls `POST /identity/connect/native/start`,
+     * ephemeral X-Wing + dual PKCE credentials, calls `POST /identity/connect/native/start` (always
+     * for a fresh sign-in: `prompt=login` and `max_age=0`),
      * validates the returned `authorize_url` against the pinned issuer and parameters, and stores
      * the pending flow only if the reserved epoch was not cancelled or superseded meanwhile.
      */
     @Suppress("LongMethod")
     fun startNativeFlow(
-        fresh: Boolean = false,
         allowLoopbackHttp: Boolean = false,
         flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot? = null,
     ): String {
@@ -230,7 +230,7 @@ class VaultKeyringFlowManager(
                     codeChallenge = creds.idpCodeChallenge,
                     vaultCodeChallenge = creds.vaultCodeChallenge,
                     state = creds.state,
-                    fresh = fresh,
+                    fresh = true,
                 ),
             )
             if (startResp.redirectUri != expectedRedirectUri) {
@@ -269,7 +269,6 @@ class VaultKeyringFlowManager(
                     vaultCodeVerifier = creds.vaultCodeVerifier,
                     vaultCodeChallenge = creds.vaultCodeChallenge,
                     expiresAtMonotonicMs = elapsedRealtimeMs() + seedTtlMs,
-                    fresh = fresh,
                 )
                 pendingFlow = newFlow
                 pendingFlowSnapshot = capturedSnapshot

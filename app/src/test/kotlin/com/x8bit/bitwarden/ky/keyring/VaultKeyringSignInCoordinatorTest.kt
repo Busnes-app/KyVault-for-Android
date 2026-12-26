@@ -147,6 +147,7 @@ class VaultKeyringSignInCoordinatorTest {
         server.createContext("/identity/connect/native/start") { ex ->
             val body = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             nativeStartHook?.invoke()
+            assertTrue(body.contains("\"fresh\":true"))
             lastKeyringPk = extractJsonString(body, "keyring_pk")
             lastState = extractJsonString(body, "state")
             val cc = extractJsonString(body, "code_challenge")
@@ -156,6 +157,7 @@ class VaultKeyringSignInCoordinatorTest {
                 "&redirect_uri=${encodeUrl(redirectUri)}" +
                 "&code_challenge=${encodeUrl(cc)}" +
                 "&code_challenge_method=S256" +
+                "&prompt=login&max_age=0" +
                 "&keyring_pk=${encodeUrl(lastKeyringPk)}" +
                 "&state=${encodeUrl(lastState)}"
             sendJson(ex, 200, """{"authorize_url":"$authUrl","redirect_uri":"$redirectUri"}""")

@@ -149,8 +149,14 @@ fun VaultUnlockScreen(
                     onError = {
                         // no-op
                     },
-                    onLockOut = onBiometricsLockOut,
+                    onLockOut = if (event.isDeviceCredentialAllowed) {
+                        // The vault stays locked; the device or a new sign-in can still open it.
+                        { }
+                    } else {
+                        onBiometricsLockOut
+                    },
                     cipher = event.cipher,
+                    isDeviceCredentialAllowed = event.isDeviceCredentialAllowed,
                 )
             }
 
@@ -382,9 +388,15 @@ fun VaultUnlockScreen(
                 )
             }
             Spacer(modifier = Modifier.height(24.dp))
-            if (state.showBiometricLogin && biometricsManager.isBiometricsSupported) {
+            if (state.showBiometricLogin &&
+                (state.isKeyringAccount || biometricsManager.isBiometricsSupported)
+            ) {
                 BitwardenOutlinedButton(
-                    label = stringResource(id = BitwardenString.use_biometrics_to_unlock),
+                    label = if (state.isKeyringAccount) {
+                        "Unlock with fingerprint or device PIN"
+                    } else {
+                        stringResource(id = BitwardenString.use_biometrics_to_unlock)
+                    },
                     onClick = { viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockClick) },
                     modifier = Modifier
                         .standardHorizontalMargin()
@@ -393,7 +405,12 @@ fun VaultUnlockScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             } else if (state.showBiometricInvalidatedMessage) {
                 Text(
-                    text = stringResource(BitwardenString.account_biometric_invalidated),
+                    text = if (state.isKeyringAccount) {
+                        "Unlock with fingerprint or device PIN is off for this account. Sign in " +
+                            "with Krotri to open your vault."
+                    } else {
+                        stringResource(BitwardenString.account_biometric_invalidated)
+                    },
                     textAlign = TextAlign.Start,
                     style = BitwardenTheme.typography.bodyMedium,
                     color = BitwardenTheme.colorScheme.status.error,

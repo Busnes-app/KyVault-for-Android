@@ -159,6 +159,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
             hasMasterPassword = activeAccount.hasMasterPassword,
             isFromLockFlow = vaultLockManager.isFromLockFlow,
             isKrotriUnlockAvailable = isHostedKeyring,
+            isKeyringAccount = isKeyringAccount,
             hasKeyringAnomaly = hasKeyringAnomaly,
             accessPause = accessPause,
         )
@@ -392,6 +393,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
                     sendEvent(
                         event = VaultUnlockEvent.PromptForBiometrics(
                             cipher = prepared.cipher,
+                            isDeviceCredentialAllowed = true,
                         ),
                     )
                 }
@@ -943,10 +945,13 @@ class VaultUnlockViewModel @AssistedInject constructor(
                 } else {
                     it.isBiometricsValid
                 },
+                showBiometricInvalidatedMessage = it.showBiometricInvalidatedMessage &&
+                    it.userId == userState.activeUserId,
                 vaultUnlockType = userState.activeAccount.vaultUnlockType,
                 input = "",
                 hasMasterPassword = userState.activeAccount.hasMasterPassword,
                 isKrotriUnlockAvailable = isHostedKeyring,
+                isKeyringAccount = isKeyring,
                 hasKeyringAnomaly = hasAnomaly,
                 accessPause = accessPause,
                 keystoreAuthorizationFailureCount = if (it.userId != userState.activeUserId) {
@@ -983,7 +988,7 @@ class VaultUnlockViewModel @AssistedInject constructor(
 
     private fun promptForBiometricsIfAvailable() {
         if (vaultKeyringAccountStore.isKeyringAccount(state.userId)) {
-            if (!state.showBiometricLogin || state.isFromLockFlow) return
+            if (!state.showBiometricLogin) return
             val kind = vaultKeyringAccountStore.getAccountKind(state.userId) ?: return
             when (
                 val prepared = vaultUserKeyStore.prepareUnlock(
@@ -992,21 +997,34 @@ class VaultUnlockViewModel @AssistedInject constructor(
                 )
             ) {
                 is VaultUserKeyStore.PrepareResult.Ready -> {
+                    // Asked for first, so a key that can't be used any more goes at once.
+                    if (state.isFromLockFlow) return
                     pendingKeyringPrompt = PendingKeyringPrompt(
                         userId = state.userId,
                         issuer = kind.issuer,
                         accountGeneration = activeAccountGeneration,
                         cacheRevision = vaultUserKeyStore.changesFlow.value,
                     )
-                    sendEvent(VaultUnlockEvent.PromptForBiometrics(cipher = prepared.cipher))
+                    sendEvent(
+                        VaultUnlockEvent.PromptForBiometrics(
+                            cipher = prepared.cipher,
+                            isDeviceCredentialAllowed = true,
+                        ),
+                    )
+                }
+
+                VaultUserKeyStore.PrepareResult.Unavailable -> {
+                    pendingKeyringPrompt = null
                 }
 
                 VaultUserKeyStore.PrepareResult.DifferentAccount,
                 VaultUserKeyStore.PrepareResult.NoDeviceLock,
                 VaultUserKeyStore.PrepareResult.Invalidated,
-                VaultUserKeyStore.PrepareResult.Unavailable,
                     -> {
                     pendingKeyringPrompt = null
+                    mutableStateFlow.update {
+                        it.copy(isBiometricsValid = false, showBiometricInvalidatedMessage = true)
+                    }
                 }
             }
             return
@@ -1074,6 +1092,7 @@ data class VaultUnlockState(
     val isFromLockFlow: Boolean,
     val keystoreAuthorizationFailureCount: Int = 0,
     val isKrotriUnlockAvailable: Boolean = false,
+    val isKeyringAccount: Boolean = false,
     val hasKeyringAnomaly: Boolean = false,
     val accessPause: VaultKeyringAccountStore.AccessPause? = null,
     val keyringDialog: KeyringSignInDialog? = null,
@@ -1110,10 +1129,11 @@ data class VaultUnlockState(
             createCredentialRequest != null
 
     /**
-     * If the user requires biometrics to be able to unlock the account.
+     * If the user requires biometrics to be able to unlock the account. A keyring account never
+     * does, because a new sign-in opens it too.
      */
     val requiresBiometricsLogin: Boolean
-        get() = when (vaultUnlockType) {
+        get() = !isKeyringAccount && when (vaultUnlockType) {
             VaultUnlockType.MASTER_PASSWORD -> !hasMasterPassword && isBiometricEnabled
             VaultUnlockType.PIN -> false
         }
@@ -1153,7 +1173,10 @@ sealed class VaultUnlockEvent {
     /**
      * Prompts the user for biometrics unlock.
      */
-    data class PromptForBiometrics(val cipher: Cipher) : VaultUnlockEvent(), DeferredBackgroundEvent
+    data class PromptForBiometrics(
+        val cipher: Cipher,
+        val isDeviceCredentialAllowed: Boolean = false,
+    ) : VaultUnlockEvent(), DeferredBackgroundEvent
 
     /**
      * Completes the get credentials request with an error response.

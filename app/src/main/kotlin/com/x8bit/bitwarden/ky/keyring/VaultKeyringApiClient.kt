@@ -51,7 +51,7 @@ class VaultKeyringApiClient(
         @SerialName("code_challenge") val codeChallenge: String,
         @SerialName("vault_code_challenge") val vaultCodeChallenge: String,
         @SerialName("state") val state: String,
-        @SerialName("fresh") val fresh: Boolean = false,
+        @SerialName("fresh") val fresh: Boolean,
     )
 
     @Serializable

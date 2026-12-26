@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
@@ -1683,7 +1684,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             )
 
             viewModel.eventFlow.test {
-                assertEquals(VaultUnlockEvent.PromptForBiometrics(CIPHER), awaitItem())
+                assertEquals(VaultUnlockEvent.PromptForBiometrics(CIPHER, true), awaitItem())
             }
             // Legacy cipher path must NEVER be invoked for a keyring account.
             verify(exactly = 0) {
@@ -2227,6 +2228,82 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         )
     }
 
+    @Suppress("MaxLineLength")
+    @Test
+    fun `keyring account asks for the fingerprint or the device PIN on opening and on click`() =
+        runTest {
+            val viewModel = createKeyringViewModel(store = createKeyringStore())
+            assertTrue(viewModel.stateFlow.value.isKeyringAccount)
+            viewModel.eventFlow.test {
+                val event = VaultUnlockEvent.PromptForBiometrics(
+                    cipher = CIPHER,
+                    isDeviceCredentialAllowed = true,
+                )
+                // Once for the screen and once for the first user state.
+                assertEquals(event, awaitItem())
+                assertEquals(event, awaitItem())
+                viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockClick)
+                assertEquals(event, awaitItem())
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `keyring account without a usable cached key is offered the sign-in and stays signed in`() =
+        runTest {
+            every { defaultPreflightClient.isHostedBrand } returns true
+            every { defaultPreflightClient.isHostedKrotriEnvironment(any()) } returns true
+            listOf(
+                VaultUserKeyStore.PrepareResult.NoDeviceLock,
+                VaultUserKeyStore.PrepareResult.Invalidated,
+                VaultUserKeyStore.PrepareResult.DifferentAccount,
+            ).forEach { result ->
+                // On opening, also when the screen comes from a lock.
+                listOf(false, true).forEach { isFromLockFlow ->
+                    every { vaultLockManager.isFromLockFlow } returns isFromLockFlow
+                    val viewModel = createKeyringViewModel(
+                        store = createKeyringStore(),
+                        prepareResult = result,
+                    )
+                    viewModel.eventFlow.test { expectNoEvents() }
+                    assertKeyringSignInOnly(viewModel.stateFlow.value)
+                }
+
+                every { vaultLockManager.isFromLockFlow } returns false
+                // On click, when the lock screen went away while the screen was open.
+                var current: VaultUserKeyStore.PrepareResult =
+                    VaultUserKeyStore.PrepareResult.Ready(CIPHER)
+                val viewModel = createKeyringViewModel(
+                    store = createKeyringStore(),
+                    prepare = { current },
+                )
+                viewModel.eventFlow.test {
+                    skipItems(2)
+                    current = result
+                    viewModel.trySendAction(VaultUnlockAction.BiometricsUnlockClick)
+                    expectNoEvents()
+                }
+                assertKeyringSignInOnly(viewModel.stateFlow.value)
+            }
+            verify(exactly = 0) { authRepository.logout(userId = any(), reason = any()) }
+        }
+
+    @Test
+    fun `keyring account does not prompt by itself after a lock`() = runTest {
+        every { vaultLockManager.isFromLockFlow } returns true
+        val viewModel = createKeyringViewModel(store = createKeyringStore())
+        viewModel.eventFlow.test { expectNoEvents() }
+        assertTrue(viewModel.stateFlow.value.showBiometricLogin)
+    }
+
+    private fun assertKeyringSignInOnly(state: VaultUnlockState) {
+        assertFalse(state.showBiometricLogin)
+        assertTrue(state.showBiometricInvalidatedMessage)
+        assertTrue(state.isKrotriUnlockAvailable)
+        assertFalse(state.requiresBiometricsLogin)
+        assertNull(state.dialog)
+    }
+
     private fun createKeyringStore(
         boot: () -> Int = { 1 },
         isSignedIn: Boolean = true,
@@ -2257,6 +2334,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
         store: VaultKeyringAccountStore,
         prepareResult: VaultUserKeyStore.PrepareResult =
             VaultUserKeyStore.PrepareResult.Ready(CIPHER),
+        prepare: () -> VaultUserKeyStore.PrepareResult = { prepareResult },
     ): VaultUnlockViewModel {
         mutableUserStateFlow.value = UserState(
             activeUserId = USER_ID,
@@ -2281,7 +2359,7 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             vaultUserKeyStore = mockk {
                 every { changesFlow } returns MutableStateFlow(0L)
                 every { hasCachedKeyFor(any(), any()) } returns true
-                every { prepareUnlock(any(), any()) } returns prepareResult
+                every { prepareUnlock(any(), any()) } answers { prepare() }
             },
             vaultKeyringAccountStore = store,
             vaultKeyringSignInCoordinator = defaultKeyringCoordinator,
