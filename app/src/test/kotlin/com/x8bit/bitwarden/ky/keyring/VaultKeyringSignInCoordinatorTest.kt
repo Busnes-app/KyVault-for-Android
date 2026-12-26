@@ -49,6 +49,7 @@ import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.repository.util.toSdkParams
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator.DeviceUnlockPreparation
 import com.bitwarden.core.InitUserCryptoMethod
 import com.bitwarden.core.data.manager.toast.ToastManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,6 +96,8 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+
+private const val OTHER_ACCOUNT_ID = "44444444-4444-4444-8444-444444444444"
 
 /**
  * End-to-end integration tests for [VaultKeyringSignInCoordinator] against a local HTTP server
@@ -2379,6 +2382,201 @@ class VaultKeyringSignInCoordinatorTest {
             h.accountStore.accessPause(testUserUuid),
         )
         assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
+    }
+
+    @Test
+    fun `not now is remembered for the account until it logs out`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val h = createHarness()
+        signInToCacheOffer(h)
+        h.coordinator.declineBiometricCacheSave()
+
+        assertEquals(
+            VaultKeyringSignInCoordinator.SignInState.Idle,
+            h.coordinator.stateFlow.value,
+        )
+        assertFalse(h.userKeyStore.hasCachedRecord())
+        assertTrue(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
+        assertFalse(h.accountStore.isDeviceUnlockDeclined(OTHER_ACCOUNT_ID))
+
+        // The next sign-in opens the vault without an offer and keeps the answer.
+        h.coordinator.startSignIn(allowLoopbackHttp = true)
+        h.flowManager
+            .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+            .await()
+        val end = withTimeout(5_000L) {
+            h.coordinator.stateFlow.first {
+                it !is VaultKeyringSignInCoordinator.SignInState.InProgress
+            }
+        }
+        assertEquals(VaultKeyringSignInCoordinator.SignInState.Idle, end)
+        coVerify(exactly = 2) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
+        assertTrue(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
+
+        assertTrue(h.accountStore.recordSignOut(testUserUuid))
+        assertTrue(h.accountStore.clearAccount(testUserUuid))
+        h.accountStore.finishSignOut(testUserUuid)
+        assertFalse(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
+    }
+
+    @Test
+    fun `an offer ends when another account is opened`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val h = createHarness()
+        val offer = signInToCacheOffer(h)
+
+        openOtherAccount(h)
+
+        withTimeout(5_000L) {
+            h.coordinator.stateFlow.first {
+                it is VaultKeyringSignInCoordinator.SignInState.Idle
+            }
+        }
+        assertFalse(h.coordinator.commitBiometricCacheSave(offer.cipher))
+        assertFalse(h.userKeyStore.hasCachedRecord())
+        assertFalse(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
+    }
+
+    @Test
+    fun `an error belongs to the account it was reported for`() {
+        fun error(accountId: String?) = VaultKeyringSignInCoordinator.SignInState.Error(
+            code = VaultKeyringErrorCode.UNAVAILABLE,
+            message = "message",
+            accountId = accountId,
+        )
+        assertTrue(error(testUserUuid).isFor(testUserUuid.uppercase()))
+        assertFalse(error(testUserUuid).isFor(OTHER_ACCOUNT_ID))
+        assertTrue(error(accountId = null).isFor(OTHER_ACCOUNT_ID))
+        assertTrue(error(testUserUuid).isFor(activeUserId = null))
+    }
+
+    @Test
+    fun `a failed sign-in reports the account that was open`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val h = createHarness()
+        signInToCacheOffer(h)
+        h.coordinator.declineBiometricCacheSave()
+        coEvery {
+            h.vaultRepository.unlockVaultWithKeyringKey(any(), any())
+        } returns VaultUnlockResult.GenericError(error = null)
+
+        h.coordinator.startSignIn(allowLoopbackHttp = true)
+        h.flowManager
+            .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+            .await()
+        val error = withTimeout(5_000L) {
+            h.coordinator.stateFlow.first { it is VaultKeyringSignInCoordinator.SignInState.Error }
+        } as VaultKeyringSignInCoordinator.SignInState.Error
+        assertEquals(testUserUuid, error.accountId)
+        assertFalse(error.isFor(OTHER_ACCOUNT_ID))
+    }
+
+    @Test
+    fun `device unlock can be switched on and off for the open account`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val backend = FakeKeyStoreBackend()
+        val h = createHarness(keyStoreBackend = backend)
+        signInToCacheOffer(h)
+        h.coordinator.declineBiometricCacheSave()
+        every { h.vaultRepository.isVaultUnlocked(testUserUuid) } returns true
+        val isEnabled = h.coordinator.isDeviceUnlockEnabledFlow(testUserUuid)
+        assertFalse(isEnabled.first())
+
+        val prepared = h.coordinator.prepareDeviceUnlock(testUserUuid) as DeviceUnlockPreparation.Ready
+        assertFalse(isEnabled.first())
+        assertTrue(h.coordinator.enableDeviceUnlock(prepared, prepared.cipher))
+
+        assertTrue(isEnabled.first())
+        assertFalse(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
+        assertFalse(h.coordinator.isDeviceUnlockEnabledFlow(OTHER_ACCOUNT_ID).first())
+        val unlock = h.userKeyStore.prepareUnlock(testUserUuid, issuerOrigin)
+            as VaultUserKeyStore.PrepareResult.Ready
+        val decrypted = h.userKeyStore.finishUnlock(
+            authenticatedCipher = unlock.cipher,
+            scope = requireNotNull(h.accountStore.getRecordScope(testUserUuid)),
+        ) as VaultUserKeyStore.DecryptResult.Success
+        assertArrayEquals(ByteArray(64) { 0x01 }, decrypted.userKey)
+
+        // Another account's switch leaves this one alone.
+        assertTrue(h.coordinator.disableDeviceUnlock(OTHER_ACCOUNT_ID))
+        assertTrue(isEnabled.first())
+
+        assertTrue(h.coordinator.disableDeviceUnlock(testUserUuid))
+        assertFalse(isEnabled.first())
+        assertFalse(h.userKeyStore.hasCachedRecord())
+        assertFalse(backend.hasKey(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS))
+        assertFalse(backend.hasKey(VaultUserKeyStore.ALT_KEYSTORE_ALIAS))
+        assertTrue(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
+    }
+
+    @Test
+    fun `a cancelled prompt stores no key and keeps the earlier one`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val h = createHarness()
+        val offer = signInToCacheOffer(h)
+        assertTrue(h.coordinator.commitBiometricCacheSave(offer.cipher))
+        every { h.vaultRepository.isVaultUnlocked(testUserUuid) } returns true
+
+        assertTrue(
+            h.coordinator.prepareDeviceUnlock(testUserUuid) is DeviceUnlockPreparation.Ready,
+        )
+        h.coordinator.cancelDeviceUnlock()
+
+        assertTrue(
+            h.userKeyStore.prepareUnlock(testUserUuid, issuerOrigin)
+                is VaultUserKeyStore.PrepareResult.Ready,
+        )
+    }
+
+    @Test
+    fun `device unlock stores nothing once the account was locked, left or signed out`() =
+        runBlocking {
+            serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+
+            suspend fun runPromptRace(duringPrompt: (Harness) -> Unit) {
+                val backend = FakeKeyStoreBackend()
+                val h = createHarness(keyStoreBackend = backend)
+                signInToCacheOffer(h)
+                h.coordinator.declineBiometricCacheSave()
+                every { h.vaultRepository.isVaultUnlocked(testUserUuid) } returns true
+                val prepared = h.coordinator.prepareDeviceUnlock(testUserUuid)
+                    as DeviceUnlockPreparation.Ready
+
+                duringPrompt(h)
+
+                assertFalse(h.coordinator.enableDeviceUnlock(prepared, prepared.cipher))
+                assertFalse(h.userKeyStore.hasCachedRecord())
+                assertFalse(backend.hasKey(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS))
+                assertFalse(backend.hasKey(VaultUserKeyStore.ALT_KEYSTORE_ALIAS))
+            }
+
+            // Locked now.
+            runPromptRace { h ->
+                every { h.vaultRepository.isVaultUnlocked(testUserUuid) } returns false
+            }
+            // Locked and opened again: the prompt belongs to the earlier unlock.
+            runPromptRace { h ->
+                h.lifecycleGate.withGate {
+                    h.lifecycleGate.bumpVaultLockedInsideGate(testUserUuid)
+                }
+            }
+            // Another account is open.
+            runPromptRace(::openOtherAccount)
+            // Signed out.
+            runPromptRace { h -> h.authDiskSource.storeAccountTokens(testUserUuid, null) }
+        }
+
+    private fun openOtherAccount(h: Harness) {
+        val userState = requireNotNull(h.authDiskSource.userState)
+        val account = userState.accounts.getValue(testUserUuid)
+        h.authDiskSource.userState = UserStateJson(
+            activeUserId = OTHER_ACCOUNT_ID,
+            accounts = userState.accounts + (
+                OTHER_ACCOUNT_ID to account.copy(
+                    profile = account.profile.copy(userId = OTHER_ACCOUNT_ID),
+                )
+                ),
+        )
     }
 
     private suspend fun signInToCacheOffer(

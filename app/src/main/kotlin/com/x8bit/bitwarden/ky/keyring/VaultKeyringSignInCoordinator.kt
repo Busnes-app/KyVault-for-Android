@@ -31,10 +31,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,11 +91,21 @@ class VaultKeyringSignInCoordinator(
             val sessionId: Long,
         ) : SignInState()
 
-        /** Sign-in or unlock failed with typed [code] and user-facing [message]. */
+        /**
+         * Sign-in or unlock failed with typed [code] and user-facing [message]. [accountId] is
+         * the account that was open for this sign-in, if there was one.
+         */
         data class Error(
             val code: VaultKeyringErrorCode,
             val message: String,
-        ) : SignInState()
+            val accountId: String? = null,
+        ) : SignInState() {
+            /** Whether this may be shown while [activeUserId] is open; never to another account. */
+            fun isFor(activeUserId: String?): Boolean =
+                accountId == null ||
+                    activeUserId == null ||
+                    VaultKeyringUuid.equalsCanonical(accountId, activeUserId)
+        }
     }
 
     /**
@@ -107,6 +119,21 @@ class VaultKeyringSignInCoordinator(
         /** Native start failed; [stateFlow] is updated with [SignInState.Error]. */
         data class Failed(val code: VaultKeyringErrorCode, val message: String) :
             StartSignInResult()
+    }
+
+    /** Result of [prepareDeviceUnlock]. */
+    sealed class DeviceUnlockPreparation {
+        /** The device prompt has to authenticate [cipher] before [enableDeviceUnlock]. */
+        class Ready internal constructor(
+            val cipher: Cipher,
+            internal val unlockSnapshot: VaultKeyringLifecycleGate.UnlockSnapshot,
+        ) : DeviceUnlockPreparation()
+
+        /** The device has no screen lock, so nothing can protect the key. */
+        data object NoScreenLock : DeviceUnlockPreparation()
+
+        /** The Android Keystore can't be used now, or the account isn't open. */
+        data object Unavailable : DeviceUnlockPreparation()
     }
 
     private data class PendingBiometricSave(
@@ -127,6 +154,9 @@ class VaultKeyringSignInCoordinator(
     private val stateLock = Any()
     private val sessionCounter = AtomicLong(0L)
     private val activeUiFlowId = AtomicLong(0L)
+
+    @Volatile
+    private var lastFlowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot? = null
     private var pendingBiometricSave: PendingBiometricSave? = null
     private var activeExchangeJob: Job? = null
     private var lastExchangeJob: Job? = null
@@ -153,8 +183,19 @@ class VaultKeyringSignInCoordinator(
                         _stateFlow.value = SignInState.Error(
                             code = event.code,
                             message = userFacingMessageFor(event.code),
+                            accountId = lastFlowSnapshot?.initialActiveUserId,
                         )
                     }
+                }
+            }
+            .launchIn(scope)
+
+        // An offer belongs to one account and ends when another one is opened.
+        authDiskSource
+            .userStateFlow
+            .onEach { userState ->
+                clearPendingBiometricSaveIf {
+                    !VaultKeyringUuid.equalsCanonical(it, userState?.activeUserId)
                 }
             }
             .launchIn(scope)
@@ -163,7 +204,7 @@ class VaultKeyringSignInCoordinator(
             .vaultStateEventFlow
             .onEach { vaultEvent ->
                 if (vaultEvent is VaultStateEvent.Locked) {
-                    clearPendingBiometricSaveIfUserMatches(vaultEvent.userId)
+                    clearPendingBiometricSaveIf { it == vaultEvent.userId }
                 }
             }
             .launchIn(scope)
@@ -204,6 +245,7 @@ class VaultKeyringSignInCoordinator(
                 syncActiveUser = true,
             )
         }
+        lastFlowSnapshot = flowSnapshot
         clearPendingBiometricSaveLocked(cancelStore = true)
         _stateFlow.value = SignInState.InProgress
         return withContext(dispatcherManager.io) {
@@ -220,14 +262,19 @@ class VaultKeyringSignInCoordinator(
                 currentCoroutineContext().ensureActive()
                 val msg = userFacingMessageFor(e.code)
                 if (activeUiFlowId.get() == uiFlowId) {
-                    _stateFlow.value = SignInState.Error(e.code, msg)
+                    _stateFlow.value =
+                        SignInState.Error(e.code, msg, flowSnapshot.initialActiveUserId)
                 }
                 StartSignInResult.Failed(e.code, msg)
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 val msg = userFacingMessageFor(VaultKeyringErrorCode.UNAVAILABLE)
                 if (activeUiFlowId.get() == uiFlowId) {
-                    _stateFlow.value = SignInState.Error(VaultKeyringErrorCode.UNAVAILABLE, msg)
+                    _stateFlow.value = SignInState.Error(
+                        code = VaultKeyringErrorCode.UNAVAILABLE,
+                        message = msg,
+                        accountId = flowSnapshot.initialActiveUserId,
+                    )
                 }
                 StartSignInResult.Failed(VaultKeyringErrorCode.UNAVAILABLE, msg)
             }
@@ -375,6 +422,120 @@ class VaultKeyringSignInCoordinator(
         }
     }
 
+    /**
+     * The person answered "Not now": as [skipBiometricCacheSave], and later sign-ins to this
+     * account don't ask again.
+     */
+    fun declineBiometricCacheSave() {
+        val offer = _stateFlow.value as? SignInState.OfferBiometricCacheSave
+        skipBiometricCacheSave()
+        offer?.let { accountStore.setDeviceUnlockDeclined(it.userId, isDeclined = true) }
+    }
+
+    /** Whether [userId] can be opened with the fingerprint or screen lock, now and on changes. */
+    fun isDeviceUnlockEnabledFlow(userId: String): Flow<Boolean> =
+        userKeyStore.changesFlow.map { isDeviceUnlockEnabled(userId = userId) }
+
+    private fun isDeviceUnlockEnabled(userId: String): Boolean =
+        accountStore.getAccountKind(userId)?.let {
+            userKeyStore.hasCachedKeyFor(vaultUserUuid = userId, issuer = it.issuer)
+        } == true
+
+    /**
+     * Prepares to switch device unlock on for [userId], which has to be open. Nothing is stored
+     * until [enableDeviceUnlock]; [cancelDeviceUnlock] ends it.
+     */
+    suspend fun prepareDeviceUnlock(
+        userId: String,
+    ): DeviceUnlockPreparation = withContext(dispatcherManager.io) {
+        val unlockSnapshot = lifecycleGate.captureUnlockSnapshot(userId)
+        if (!canStoreKeyOfOpenAccount(unlockSnapshot)) {
+            return@withContext DeviceUnlockPreparation.Unavailable
+        }
+        when (val prepared = userKeyStore.prepareSave()) {
+            is VaultUserKeyStore.PrepareResult.Ready -> DeviceUnlockPreparation.Ready(
+                cipher = prepared.cipher,
+                unlockSnapshot = unlockSnapshot,
+            )
+
+            VaultUserKeyStore.PrepareResult.NoDeviceLock -> DeviceUnlockPreparation.NoScreenLock
+
+            VaultUserKeyStore.PrepareResult.DifferentAccount,
+            VaultUserKeyStore.PrepareResult.Invalidated,
+            VaultUserKeyStore.PrepareResult.Unavailable,
+                -> DeviceUnlockPreparation.Unavailable
+        }
+    }
+
+    /** Ends a [prepareDeviceUnlock] whose prompt did not succeed. */
+    fun cancelDeviceUnlock() = userKeyStore.cancelSave()
+
+    /**
+     * Stores the key of the open account with the [authenticatedCipher] of [prepared]. Returns
+     * `false`, with nothing stored, if the account was locked, left or signed out since then.
+     */
+    @Suppress("ReturnCount")
+    suspend fun enableDeviceUnlock(
+        prepared: DeviceUnlockPreparation.Ready,
+        authenticatedCipher: Cipher,
+    ): Boolean = withContext(dispatcherManager.io) {
+        val unlockSnapshot = prepared.unlockSnapshot
+        val userId = unlockSnapshot.canonicalUserId
+        val recordScope = accountStore.getRecordScope(userId)
+        val rawKey = vaultSdkSource
+            .getUserEncryptionKey(userId = userId)
+            .mapCatching(VaultKeyringProtocol::decodeSdkDecryptedUserKey)
+            .getOrNull()
+        try {
+            if (rawKey == null ||
+                recordScope == null ||
+                !canStoreKeyOfOpenAccount(unlockSnapshot)
+            ) {
+                userKeyStore.cancelSave()
+                return@withContext false
+            }
+            val staged = userKeyStore.stageSaveOutsideGate(
+                authenticatedCipher = authenticatedCipher,
+                userKey = rawKey,
+                scope = recordScope,
+            ) ?: return@withContext false
+            val published = lifecycleGate.withGate {
+                canStoreKeyOfOpenAccount(unlockSnapshot) &&
+                    userKeyStore.publishStagedSaveInsideGate(staged)
+            }
+            if (!published) {
+                userKeyStore.abortStagedSaveOutsideGate(staged)
+                return@withContext false
+            }
+            userKeyStore.finishPublishedSaveOutsideGate(staged).also { isStored ->
+                if (isStored) accountStore.setDeviceUnlockDeclined(userId, isDeclined = false)
+            }
+        } finally {
+            rawKey?.fill(0)
+        }
+    }
+
+    /**
+     * Deletes the stored key of [userId] and its Keystore key; later sign-ins don't offer it
+     * again. Returns `false` if something of it is still there.
+     */
+    suspend fun disableDeviceUnlock(userId: String): Boolean =
+        withContext(dispatcherManager.io) {
+            accountStore.setDeviceUnlockDeclined(userId, isDeclined = true)
+            userKeyStore.wipeAndVerifyForAccount(userId)
+        }
+
+    private fun canStoreKeyOfOpenAccount(
+        unlockSnapshot: VaultKeyringLifecycleGate.UnlockSnapshot,
+    ): Boolean {
+        val userId = unlockSnapshot.canonicalUserId
+        return lifecycleGate.isUnlockCurrent(unlockSnapshot) &&
+            VaultKeyringUuid.equalsCanonical(authDiskSource.userState?.activeUserId, userId) &&
+            vaultRepository.isVaultUnlocked(userId = userId) &&
+            accountStore.hasValidKindRecord(userId) &&
+            !authDiskSource.getAccountTokens(userId = userId)?.accessToken.isNullOrBlank()
+    }
+
     internal var onInsideAccountCommitForTest: (() -> Unit)? = null
 
     internal suspend fun awaitActiveExchangeForTest() {
@@ -416,7 +577,7 @@ class VaultKeyringSignInCoordinator(
             checkActiveUserUnchanged = true,
         )
         if (initialStatus != VaultKeyringLifecycleGate.FlowStatus.CURRENT) {
-            handleFlowEnded(uiFlowId, initialStatus)
+            handleFlowEnded(uiFlowId, flowSnapshot, initialStatus)
             return
         }
         _stateFlow.value = SignInState.InProgress
@@ -438,7 +599,7 @@ class VaultKeyringSignInCoordinator(
                 checkActiveUserUnchanged = true,
             )
             if (afterExchangeStatus != VaultKeyringLifecycleGate.FlowStatus.CURRENT) {
-                handleFlowEnded(uiFlowId, afterExchangeStatus)
+                handleFlowEnded(uiFlowId, flowSnapshot, afterExchangeStatus)
                 return
             }
             val jwtData = VaultKeyringJsonGuard.parseJwtAccountClaimsOrNull(tokenResp.accessToken)
@@ -482,15 +643,7 @@ class VaultKeyringSignInCoordinator(
 
             when (outcome) {
                 is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Failed -> {
-                    val status = lifecycleGate.flowStatus(flowSnapshot)
-                    if (status == VaultKeyringLifecycleGate.FlowStatus.CANCELLED) {
-                        clearInProgressToIdleIfCurrent(uiFlowId)
-                    } else if (activeUiFlowId.get() == uiFlowId) {
-                        _stateFlow.value = SignInState.Error(
-                            code = outcome.code,
-                            message = userFacingMessageFor(outcome.code),
-                        )
-                    }
+                    showErrorOrEnd(uiFlowId, flowSnapshot, outcome.code)
                 }
 
                 is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Unlocked -> {
@@ -506,52 +659,64 @@ class VaultKeyringSignInCoordinator(
         } catch (e: CancellationException) {
             val status = lifecycleGate.flowStatus(flowSnapshot)
             if (status == VaultKeyringLifecycleGate.FlowStatus.INTERRUPTED) {
-                setInterruptedErrorIfCurrent(uiFlowId)
+                setInterruptedErrorIfCurrent(uiFlowId, flowSnapshot)
             } else {
                 clearInProgressToIdleIfCurrent(uiFlowId)
             }
             throw e
         } catch (e: VaultKeyringException) {
             currentCoroutineContext().ensureActive()
-            val status = lifecycleGate.flowStatus(flowSnapshot)
-            if (status != VaultKeyringLifecycleGate.FlowStatus.CURRENT) {
-                handleFlowEnded(uiFlowId, status)
-            } else if (activeUiFlowId.get() == uiFlowId) {
-                _stateFlow.value = SignInState.Error(
-                    code = e.code,
-                    message = userFacingMessageFor(e.code),
-                )
-            }
+            showErrorOrEnd(uiFlowId, flowSnapshot, e.code)
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
-            val status = lifecycleGate.flowStatus(flowSnapshot)
-            if (status != VaultKeyringLifecycleGate.FlowStatus.CURRENT) {
-                handleFlowEnded(uiFlowId, status)
-            } else if (activeUiFlowId.get() == uiFlowId) {
-                _stateFlow.value = SignInState.Error(
-                    code = VaultKeyringErrorCode.UNAVAILABLE,
-                    message = userFacingMessageFor(VaultKeyringErrorCode.UNAVAILABLE),
-                )
-            }
+            showErrorOrEnd(uiFlowId, flowSnapshot, VaultKeyringErrorCode.UNAVAILABLE)
+        }
+    }
+
+    /** Shows [code] for the account that is open, but only while this sign-in is current. */
+    private fun showErrorOrEnd(
+        uiFlowId: Long,
+        flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
+        code: VaultKeyringErrorCode,
+    ) {
+        // Read before the status: a switch after this point can't change whose error it is.
+        val activeUserId = authDiskSource.userState?.activeUserId
+        val status = lifecycleGate.flowStatus(flowSnapshot)
+        if (status != VaultKeyringLifecycleGate.FlowStatus.CURRENT) {
+            handleFlowEnded(uiFlowId, flowSnapshot, status)
+        } else if (activeUiFlowId.get() == uiFlowId) {
+            _stateFlow.value = SignInState.Error(
+                code = code,
+                message = userFacingMessageFor(code),
+                accountId = activeUserId,
+            )
         }
     }
 
     private fun handleFlowEnded(
         uiFlowId: Long,
+        flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         status: VaultKeyringLifecycleGate.FlowStatus,
     ) {
         when (status) {
             VaultKeyringLifecycleGate.FlowStatus.CANCELLED -> clearInProgressToIdleIfCurrent(uiFlowId)
-            VaultKeyringLifecycleGate.FlowStatus.INTERRUPTED -> setInterruptedErrorIfCurrent(uiFlowId)
+            VaultKeyringLifecycleGate.FlowStatus.INTERRUPTED -> {
+                setInterruptedErrorIfCurrent(uiFlowId, flowSnapshot)
+            }
+
             VaultKeyringLifecycleGate.FlowStatus.CURRENT -> Unit
         }
     }
 
-    private fun setInterruptedErrorIfCurrent(uiFlowId: Long) {
+    private fun setInterruptedErrorIfCurrent(
+        uiFlowId: Long,
+        flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
+    ) {
         if (activeUiFlowId.get() == uiFlowId && _stateFlow.value is SignInState.InProgress) {
             _stateFlow.value = SignInState.Error(
                 code = VaultKeyringErrorCode.SEED_MISSING,
                 message = userFacingMessageFor(VaultKeyringErrorCode.SEED_MISSING),
+                accountId = flowSnapshot.committedUserId ?: flowSnapshot.initialActiveUserId,
             )
         }
     }
@@ -581,6 +746,7 @@ class VaultKeyringSignInCoordinator(
             ) {
                 handleFlowEnded(
                     uiFlowId = uiFlowId,
+                    flowSnapshot = flowSnapshot,
                     status = if (preUnlockStatus == VaultKeyringLifecycleGate.FlowStatus.CANCELLED) {
                         VaultKeyringLifecycleGate.FlowStatus.CANCELLED
                     } else {
@@ -645,17 +811,15 @@ class VaultKeyringSignInCoordinator(
                 ) {
                     handleFlowEnded(
                         uiFlowId = uiFlowId,
+                        flowSnapshot = flowSnapshot,
                         status = if (postUnlockStatus == VaultKeyringLifecycleGate.FlowStatus.CANCELLED) {
                             VaultKeyringLifecycleGate.FlowStatus.CANCELLED
                         } else {
                             VaultKeyringLifecycleGate.FlowStatus.INTERRUPTED
                         },
                     )
-                } else if (activeUiFlowId.get() == uiFlowId) {
-                    _stateFlow.value = SignInState.Error(
-                        code = VaultKeyringErrorCode.DECRYPT_FAILED,
-                        message = userFacingMessageFor(VaultKeyringErrorCode.DECRYPT_FAILED),
-                    )
+                } else {
+                    showErrorOrEnd(uiFlowId, flowSnapshot, VaultKeyringErrorCode.DECRYPT_FAILED)
                 }
                 return
             }
@@ -668,6 +832,7 @@ class VaultKeyringSignInCoordinator(
             ) {
                 handleFlowEnded(
                     uiFlowId = uiFlowId,
+                    flowSnapshot = flowSnapshot,
                     status = if (postSyncStatus == VaultKeyringLifecycleGate.FlowStatus.CANCELLED) {
                         VaultKeyringLifecycleGate.FlowStatus.CANCELLED
                     } else {
@@ -686,12 +851,19 @@ class VaultKeyringSignInCoordinator(
                 expectedIssuer = outcome.metadata.issuer,
             ) is VaultUserKeyStore.PrepareResult.Ready
             val recordScope = accountStore.getRecordScope(userId)
-            if (!alreadyCached && recordScope != null) {
+            if (!alreadyCached &&
+                recordScope != null &&
+                !accountStore.isDeviceUnlockDeclined(userId)
+            ) {
                 when (val prepared = userKeyStore.prepareSave()) {
                     is VaultUserKeyStore.PrepareResult.Ready -> {
                         val sessionId = sessionCounter.incrementAndGet()
                         val offered = lifecycleGate.withGate {
-                            val eligible = lifecycleGate.isFlowCurrent(flowSnapshot) &&
+                            val eligible = lifecycleGate.isFlowCurrent(
+                                snapshot = flowSnapshot,
+                                currentActiveUserId = authDiskSource.userState?.activeUserId,
+                                checkActiveUserUnchanged = true,
+                            ) &&
                                 lifecycleGate.isSessionCurrent(sessionSnapshot) &&
                                 accountStore.hasValidKindRecord(userId) &&
                                 authDiskSource.userState?.accounts?.keys?.any {
@@ -719,17 +891,18 @@ class VaultKeyringSignInCoordinator(
                                         sessionSnapshot = sessionSnapshot,
                                         timeoutJob = timeoutJob,
                                     )
+                                    // Together, so whatever ends the offer finds both.
+                                    _stateFlow.value = SignInState.OfferBiometricCacheSave(
+                                        userId = userId,
+                                        cipher = prepared.cipher,
+                                        sessionId = sessionId,
+                                    )
                                 }
                                 true
                             }
                         }
                         if (offered) {
                             transferredToBiometricOffer = true
-                            _stateFlow.value = SignInState.OfferBiometricCacheSave(
-                                userId = userId,
-                                cipher = prepared.cipher,
-                                sessionId = sessionId,
-                            )
                         } else {
                             clearInProgressToIdleIfCurrent(uiFlowId)
                         }
@@ -976,10 +1149,10 @@ class VaultKeyringSignInCoordinator(
         }
     }
 
-    private fun clearPendingBiometricSaveIfUserMatches(userId: String) {
+    private fun clearPendingBiometricSaveIf(isMatch: (vaultUserUuid: String) -> Boolean) {
         val removed = synchronized(stateLock) {
             val current = pendingBiometricSave
-            if (current != null && current.verifiedKey.vaultUserUuid == userId) {
+            if (current != null && isMatch(current.verifiedKey.vaultUserUuid)) {
                 pendingBiometricSave = null
                 current
             } else {

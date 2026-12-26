@@ -401,6 +401,7 @@ class LandingViewModel @Inject constructor(
         mutableStateFlow.update {
             it.copy(dialog = null, keyringDialog = KeyringSignInDialog.InProgress)
         }
+        val openUserId = authRepository.activeUserId
         viewModelScope.launch {
             when (val result = vaultKeyringSignInCoordinator.startSignIn()) {
                 is VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl -> {
@@ -413,14 +414,10 @@ class LandingViewModel @Inject constructor(
                 }
 
                 is VaultKeyringSignInCoordinator.StartSignInResult.Failed -> {
-                    mutableStateFlow.update {
-                        it.copy(
-                            keyringDialog = null,
-                            dialog = LandingState.DialogState.Error(
-                                message = result.message.asText(),
-                            ),
-                        )
-                    }
+                    showKrotriSignInError(
+                        message = result.message,
+                        isForActiveAccount = openUserId == authRepository.activeUserId,
+                    )
                 }
             }
         }
@@ -449,15 +446,24 @@ class LandingViewModel @Inject constructor(
             }
 
             is VaultKeyringSignInCoordinator.SignInState.Error -> {
-                mutableStateFlow.update {
-                    it.copy(
-                        keyringDialog = null,
-                        dialog = LandingState.DialogState.Error(
-                            message = signInState.message.asText(),
-                        ),
-                    )
-                }
+                showKrotriSignInError(
+                    message = signInState.message,
+                    isForActiveAccount = signInState.isFor(authRepository.activeUserId),
+                )
             }
+        }
+    }
+
+    private fun showKrotriSignInError(message: String, isForActiveAccount: Boolean) {
+        mutableStateFlow.update {
+            it.copy(
+                keyringDialog = null,
+                dialog = if (isForActiveAccount) {
+                    LandingState.DialogState.Error(message = message.asText())
+                } else {
+                    it.dialog
+                },
+            )
         }
     }
 

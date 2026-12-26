@@ -658,6 +658,23 @@ class VaultKeyringAccountStore(
         }
     }
 
+    /**
+     * Returns `true` when the person said no to device unlock for [vaultUserUuid] on this phone.
+     * Kept until it is switched on in Account security or the account is logged out.
+     */
+    fun isDeviceUnlockDeclined(vaultUserUuid: String): Boolean =
+        prefs.getBoolean(accessKey(DEVICE_UNLOCK_DECLINED_PREFIX, vaultUserUuid), false)
+
+    /** Records the answer read by [isDeviceUnlockDeclined]. */
+    fun setDeviceUnlockDeclined(vaultUserUuid: String, isDeclined: Boolean) {
+        val declinedKey = accessKey(DEVICE_UNLOCK_DECLINED_PREFIX, vaultUserUuid)
+        synchronized(stateLock) {
+            prefs.edit()
+                .apply { if (isDeclined) putBoolean(declinedKey, true) else remove(declinedKey) }
+                .commit()
+        }
+    }
+
     private fun accessKey(prefix: String, vaultUserUuid: String): String =
         prefix + VaultKeyringUuid.canonicalize(vaultUserUuid)
 
@@ -1122,6 +1139,7 @@ class VaultKeyringAccountStore(
         editor.remove(accessKey(REFUSED_PREFIX, vaultUserUuid))
         editor.remove(accessKey(SUSPENDED_PREFIX, vaultUserUuid))
         editor.remove(accessKey(SIGN_IN_PREFIX, vaultUserUuid))
+        editor.remove(accessKey(DEVICE_UNLOCK_DECLINED_PREFIX, vaultUserUuid))
         accessClock?.close(VaultKeyringUuid.canonicalize(vaultUserUuid))
     }
 
@@ -1144,6 +1162,7 @@ class VaultKeyringAccountStore(
         private const val ENDED_PREFIX = "vault_ended_"
         private const val SIGN_IN_PREFIX = "vault_sign_in_id_"
         private const val SIGN_OUT_PREFIX = "vault_sign_out_pending_"
+        private const val DEVICE_UNLOCK_DECLINED_PREFIX = "vault_device_unlock_declined_"
 
         private const val FIELD_KIND = "kind"
         private const val LEGACY_FIELD_HAS_WRAP = "has_wrap"
