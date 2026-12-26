@@ -2417,6 +2417,10 @@ class VaultKeyringSignInCoordinatorTest {
         assertTrue(h.accountStore.clearAccount(testUserUuid))
         h.accountStore.finishSignOut(testUserUuid)
         assertFalse(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
+
+        // An answer that arrives after the log out isn't kept for the next sign-in.
+        h.coordinator.disableDeviceUnlock(testUserUuid)
+        assertFalse(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
     }
 
     @Test

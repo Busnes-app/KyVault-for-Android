@@ -665,10 +665,14 @@ class VaultKeyringAccountStore(
     fun isDeviceUnlockDeclined(vaultUserUuid: String): Boolean =
         prefs.getBoolean(accessKey(DEVICE_UNLOCK_DECLINED_PREFIX, vaultUserUuid), false)
 
-    /** Records the answer read by [isDeviceUnlockDeclined]. */
+    /**
+     * Records the answer read by [isDeviceUnlockDeclined]. A "no" that comes after the account was
+     * logged out is dropped, so it can't wait for its next sign-in.
+     */
     fun setDeviceUnlockDeclined(vaultUserUuid: String, isDeclined: Boolean) {
         val declinedKey = accessKey(DEVICE_UNLOCK_DECLINED_PREFIX, vaultUserUuid)
         synchronized(stateLock) {
+            if (isDeclined && !hasValidKindRecord(vaultUserUuid)) return
             prefs.edit()
                 .apply { if (isDeclined) putBoolean(declinedKey, true) else remove(declinedKey) }
                 .commit()
