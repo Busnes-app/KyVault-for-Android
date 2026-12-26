@@ -46,7 +46,6 @@ data class PendingVaultNativeFlow(
     val vaultCodeVerifier: String,
     val vaultCodeChallenge: String,
     val expiresAtMonotonicMs: Long,
-    val fresh: Boolean = false,
 ) {
     fun wipe() {
         seed.fill(0)
@@ -221,9 +220,12 @@ object VaultKeyringProtocol {
         if (single("state") != expectedState) {
             throw VaultKeyringException(VaultKeyringErrorCode.INVALID_AUTHORIZE_URL, "Authorize URL state mismatch.")
         }
-        val prompts = params["prompt"].orEmpty()
-        if (prompts.any { p -> p.split(' ').any { it.equals("none", ignoreCase = true) } }) {
-            throw VaultKeyringException(VaultKeyringErrorCode.INVALID_AUTHORIZE_URL, "Authorize URL must not use prompt=none.")
+        val prompts = single("prompt").split(' ')
+        if ("login" !in prompts || prompts.any { it.equals("none", ignoreCase = true) }) {
+            throw VaultKeyringException(VaultKeyringErrorCode.INVALID_AUTHORIZE_URL, "Authorize URL must use prompt=login.")
+        }
+        if (single("max_age") != "0") {
+            throw VaultKeyringException(VaultKeyringErrorCode.INVALID_AUTHORIZE_URL, "Authorize URL must use max_age=0.")
         }
         return rawUrl
     }

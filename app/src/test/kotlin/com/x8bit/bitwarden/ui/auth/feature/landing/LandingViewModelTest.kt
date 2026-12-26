@@ -736,7 +736,7 @@ class LandingViewModelTest : BaseViewModelTest() {
                 KeyringSignInDialog.AppLinksDisabled,
                 viewModel.stateFlow.value.keyringDialog,
             )
-            coVerify(exactly = 0) { vaultKeyringSignInCoordinator.startSignIn(any(), any()) }
+            coVerify(exactly = 0) { vaultKeyringSignInCoordinator.startSignIn(any()) }
 
             viewModel.eventFlow.test {
                 viewModel.trySendAction(LandingAction.OpenAppLinksSettingsClick)
@@ -751,7 +751,7 @@ class LandingViewModelTest : BaseViewModelTest() {
                 KeyringSignInDialog.DomainUnverified("vault.krotri.app"),
                 viewModel.stateFlow.value.keyringDialog,
             )
-            coVerify(exactly = 0) { vaultKeyringSignInCoordinator.startSignIn(any(), any()) }
+            coVerify(exactly = 0) { vaultKeyringSignInCoordinator.startSignIn(any()) }
         }
 
     @Test
@@ -763,7 +763,7 @@ class LandingViewModelTest : BaseViewModelTest() {
             appLinkStatus = VaultAppLinksPreflight.AppLinkStatus.Verified,
             browserSelection = VaultBrowserSelection.Direct(chrome),
         )
-        coEvery { vaultKeyringSignInCoordinator.startSignIn(any(), any()) } returns
+        coEvery { vaultKeyringSignInCoordinator.startSignIn(any()) } returns
             VaultKeyringSignInCoordinator.StartSignInResult.AuthorizeUrl(
                 "https://id.krotri.app/oauth/authorize?state=abc",
             )

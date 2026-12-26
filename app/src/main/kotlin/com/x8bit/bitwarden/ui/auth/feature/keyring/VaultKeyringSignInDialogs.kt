@@ -212,8 +212,8 @@ fun launchBrowserInstallUrl(
 }
 
 /**
- * Top-level host observing [VaultKeyringSignInCoordinator.stateFlow] for optional biometric
- * cache enrollment after the vault has been unlocked in memory.
+ * Top-level host observing [VaultKeyringSignInCoordinator.stateFlow] for the optional unlock with
+ * fingerprint or device PIN after the vault has been unlocked in memory.
  */
 @Composable
 fun VaultKeyringBiometricCachePromptHost(
@@ -223,17 +223,17 @@ fun VaultKeyringBiometricCachePromptHost(
     val signInState by coordinator.stateFlow.collectAsStateWithLifecycle()
     val offer = signInState as? VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
         ?: return
-    if (!biometricsManager.isBiometricsSupported) {
+    if (!biometricsManager.isUserVerificationSupported) {
         coordinator.skipBiometricCacheSave()
         return
     }
     // Keep context accessible for any future platform checks.
     LocalContext.current
     BitwardenTwoButtonDialog(
-        title = "Enable biometric unlock?",
-        message = "Save your vault key in Android Keystore so you can unlock with biometrics or " +
-            "device credentials next time. If you skip, your vault stays unlocked now and will " +
-            "require Krotri sign-in again after locking.",
+        title = "Unlock with fingerprint or device PIN?",
+        message = "Next time you can open your vault with your fingerprint or the PIN, pattern " +
+            "or password of this device. If you choose \"Not now\", your vault stays open now " +
+            "and asks you to sign in with Krotri again after it locks.",
         confirmButtonText = "Enable",
         dismissButtonText = "Not now",
         onConfirmClick = {
@@ -245,6 +245,7 @@ fun VaultKeyringBiometricCachePromptHost(
                 onError = { coordinator.skipBiometricCacheSave() },
                 onLockOut = { coordinator.skipBiometricCacheSave() },
                 cipher = offer.cipher,
+                isDeviceCredentialAllowed = true,
             )
         },
         onDismissClick = { coordinator.skipBiometricCacheSave() },

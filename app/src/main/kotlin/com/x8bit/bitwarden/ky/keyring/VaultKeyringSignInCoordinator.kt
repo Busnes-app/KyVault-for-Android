@@ -193,7 +193,6 @@ class VaultKeyringSignInCoordinator(
      */
     @Suppress("TooGenericExceptionCaught")
     suspend fun startSignIn(
-        fresh: Boolean = false,
         allowLoopbackHttp: Boolean = false,
     ): StartSignInResult {
         val uiFlowId = activeUiFlowId.incrementAndGet()
@@ -210,7 +209,6 @@ class VaultKeyringSignInCoordinator(
         return withContext(dispatcherManager.io) {
             try {
                 val authorizeUrl = flowManager.startNativeFlow(
-                    fresh = fresh,
                     allowLoopbackHttp = allowLoopbackHttp,
                     flowSnapshot = flowSnapshot,
                 )
@@ -260,7 +258,7 @@ class VaultKeyringSignInCoordinator(
                 accountStore.clearAccount(userId)
             }
         }
-        return startSignIn(fresh = true, allowLoopbackHttp = allowLoopbackHttp)
+        return startSignIn(allowLoopbackHttp = allowLoopbackHttp)
     }
 
     /**

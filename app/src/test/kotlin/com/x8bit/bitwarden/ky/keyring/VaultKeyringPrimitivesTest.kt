@@ -17,6 +17,36 @@ import java.security.GeneralSecurityException
 class VaultKeyringPrimitivesTest {
 
     @Test
+    fun `authorize URL is accepted only for a fresh sign-in`() {
+        fun check(query: String) = VaultKeyringProtocol.assertNativeAuthorizeUrl(
+            rawUrl = "https://id.example/oauth/authorize?client_id=kyvault" +
+                "&redirect_uri=https%3A%2F%2Fvault.example%2Fauth%2Fandroid%2Fcallback" +
+                "&state=state&code_challenge=challenge&code_challenge_method=S256" +
+                "&keyring_pk=pk$query",
+            expectedIssuerOrigin = "https://id.example",
+            expectedRedirectUri = "https://vault.example/auth/android/callback",
+            expectedKeyringPk = "pk",
+            expectedCodeChallenge = "challenge",
+            expectedState = "state",
+        )
+
+        check("&prompt=login&max_age=0")
+        listOf(
+            "",
+            "&prompt=login",
+            "&max_age=0",
+            "&prompt=login&max_age=60",
+            "&prompt=consent&max_age=0",
+            "&prompt=login%20none&max_age=0",
+            "&prompt=login&prompt=none&max_age=0",
+            "&prompt=login&max_age=0&max_age=60",
+        ).forEach { query ->
+            val error = assertThrows(VaultKeyringException::class.java) { check(query) }
+            assertEquals(VaultKeyringErrorCode.INVALID_AUTHORIZE_URL, error.code, query)
+        }
+    }
+
+    @Test
     fun `A4 only an HTTP 400 invalid_grant is a refusal or an end and every other answer an outage`() {
         val refused = listOf(
             """{"error":"invalid_grant"}""",
