@@ -144,6 +144,28 @@ fun AccountSecurityScreen(
                 )
             }
 
+            is AccountSecurityEvent.ShowDeviceUnlockPrompt -> {
+                val onPromptFailed = {
+                    viewModel.trySendAction(
+                        AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = true),
+                    )
+                }
+                biometricsManager.promptBiometrics(
+                    onSuccess = {
+                        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptSuccess(it))
+                    },
+                    onCancel = {
+                        viewModel.trySendAction(
+                            AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = false),
+                        )
+                    },
+                    onLockOut = onPromptFailed,
+                    onError = onPromptFailed,
+                    cipher = event.cipher,
+                    isDeviceCredentialAllowed = true,
+                )
+            }
+
             AccountSecurityEvent.NavigateToSetupUnlockScreen -> onNavigateToSetupUnlockScreen()
         }
     }
@@ -233,8 +255,8 @@ fun AccountSecurityScreen(
                 biometricSupportStatus != BiometricSupportStatus.NOT_SUPPORTED ||
                     !state.removeUnlockWithPinPolicyEnabled ||
                     state.isUnlockWithPinEnabled
-            if (!state.hasKeyringWrap && hasStandardUnlockOptions) {
-                if (!state.isManageDevicesEnabled) {
+            if (state.hasKeyringWrap || hasStandardUnlockOptions) {
+                if (!state.hasKeyringWrap && !state.isManageDevicesEnabled) {
                     Spacer(Modifier.height(16.dp))
                 }
                 BitwardenListHeaderText(
@@ -246,7 +268,22 @@ fun AccountSecurityScreen(
                 )
                 Spacer(modifier = Modifier.height(height = 8.dp))
             }
-            if (!state.hasKeyringWrap) {
+            if (state.hasKeyringWrap) {
+                BitwardenSwitch(
+                    label = "Unlock with fingerprint or device PIN",
+                    supportingText = "Opens your vault with your fingerprint or the PIN, pattern " +
+                        "or password of this device. Only one account on this device can use this.",
+                    isChecked = state.isDeviceUnlockEnabled,
+                    onCheckedChange = {
+                        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(it))
+                    },
+                    cardStyle = CardStyle.Full,
+                    modifier = Modifier
+                        .testTag("DeviceUnlockSwitch")
+                        .fillMaxWidth()
+                        .standardHorizontalMargin(),
+                )
+            } else {
                 BitwardenUnlockWithBiometricsSwitch(
                     biometricSupportStatus = biometricSupportStatus,
                     isChecked = state.isUnlockWithBiometricsEnabled || showBiometricsPrompt,

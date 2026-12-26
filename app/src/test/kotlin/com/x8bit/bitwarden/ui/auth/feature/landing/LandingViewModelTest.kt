@@ -49,6 +49,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -848,6 +849,19 @@ class LandingViewModelTest : BaseViewModelTest() {
             ),
             viewModel.stateFlow.value.dialog,
         )
+    }
+
+    @Test
+    fun `coordinator error of another account is not shown`() = runTest {
+        every { authRepository.activeUserId } returns "accountB"
+        val viewModel = createViewModel()
+        mutableKrotriSignInStateFlow.value = VaultKeyringSignInCoordinator.SignInState.Error(
+            code = VaultKeyringErrorCode.UNAVAILABLE,
+            message = "message",
+            accountId = "accountA",
+        )
+        assertNull(viewModel.stateFlow.value.dialog)
+        assertNull(viewModel.stateFlow.value.keyringDialog)
     }
 
     //region Helper methods
