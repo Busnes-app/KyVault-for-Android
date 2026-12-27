@@ -225,7 +225,7 @@ fun VaultKeyringBiometricCachePromptHost(
     val offer = signInState as? VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
         ?: return
     if (!biometricsManager.isUserVerificationSupported) {
-        coordinator.skipBiometricCacheSave()
+        coordinator.skipBiometricCacheSave(offer)
         return
     }
     val context = LocalContext.current
@@ -233,7 +233,7 @@ fun VaultKeyringBiometricCachePromptHost(
         Toast.makeText(context, DEVICE_UNLOCK_IS_OFF, Toast.LENGTH_LONG).show()
     }
     val onPromptEnded = {
-        coordinator.skipBiometricCacheSave()
+        coordinator.skipBiometricCacheSave(offer)
         onNotEnabled()
     }
     BitwardenTwoButtonDialog(
@@ -246,8 +246,8 @@ fun VaultKeyringBiometricCachePromptHost(
         dismissButtonText = "Not now",
         onConfirmClick = {
             biometricsManager.promptBiometrics(
-                onSuccess = { authenticatedCipher ->
-                    if (!coordinator.commitBiometricCacheSave(authenticatedCipher)) onNotEnabled()
+                onSuccess = {
+                    if (!coordinator.commitBiometricCacheSave(offer)) onNotEnabled()
                 },
                 onCancel = onPromptEnded,
                 onError = onPromptEnded,
@@ -256,8 +256,8 @@ fun VaultKeyringBiometricCachePromptHost(
                 isDeviceCredentialAllowed = true,
             )
         },
-        onDismissClick = { coordinator.declineBiometricCacheSave() },
-        onDismissRequest = { coordinator.skipBiometricCacheSave() },
+        onDismissClick = { coordinator.declineBiometricCacheSave(offer) },
+        onDismissRequest = { coordinator.skipBiometricCacheSave(offer) },
     )
 }
 

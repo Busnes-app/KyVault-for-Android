@@ -26,8 +26,8 @@ class VaultKeyringBiometricCachePromptHostTest : BitwardenComposeTest() {
     )
     private val coordinator = mockk<VaultKeyringSignInCoordinator> {
         every { stateFlow } returns state
-        every { skipBiometricCacheSave() } just runs
-        every { declineBiometricCacheSave() } just runs
+        every { skipBiometricCacheSave(any()) } just runs
+        every { declineBiometricCacheSave(any()) } just runs
         every { commitBiometricCacheSave(any()) } returns true
     }
     private val success = slot<(cipher: Cipher) -> Unit>()
@@ -64,7 +64,8 @@ class VaultKeyringBiometricCachePromptHostTest : BitwardenComposeTest() {
     fun `not now caches nothing and is remembered`() {
         offer()
         composeTestRule.onNodeWithText("Not now").performClick()
-        verify(exactly = 1) { coordinator.declineBiometricCacheSave() }
+        val shown = state.value as VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+        verify(exactly = 1) { coordinator.declineBiometricCacheSave(shown) }
         assertNull(ShadowToast.getLatestToast())
         verify(exactly = 0) { coordinator.commitBiometricCacheSave(any()) }
     }
@@ -73,12 +74,13 @@ class VaultKeyringBiometricCachePromptHostTest : BitwardenComposeTest() {
     fun `a prompt that does not succeed caches nothing and says so`() {
         offer()
         composeTestRule.onNodeWithText("Enable").performClick()
-        verify(exactly = 0) { coordinator.skipBiometricCacheSave() }
+        verify(exactly = 0) { coordinator.skipBiometricCacheSave(any()) }
+        val shown = state.value as VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
         cancel.captured()
         lockOut.captured()
         error.captured()
-        verify(exactly = 3) { coordinator.skipBiometricCacheSave() }
-        verify(exactly = 0) { coordinator.declineBiometricCacheSave() }
+        verify(exactly = 3) { coordinator.skipBiometricCacheSave(shown) }
+        verify(exactly = 0) { coordinator.declineBiometricCacheSave(any()) }
         assertEquals(3, ShadowToast.shownToastCount())
         assertEquals(DEVICE_UNLOCK_IS_OFF, ShadowToast.getTextOfLatestToast())
         verify(exactly = 0) { coordinator.commitBiometricCacheSave(any()) }
@@ -88,8 +90,9 @@ class VaultKeyringBiometricCachePromptHostTest : BitwardenComposeTest() {
     fun `the device PIN is enough to save the key`() {
         offer()
         composeTestRule.onNodeWithText("Enable").performClick()
+        val shown = state.value as VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
         success.captured(cipher)
-        verify(exactly = 1) { coordinator.commitBiometricCacheSave(cipher) }
+        verify(exactly = 1) { coordinator.commitBiometricCacheSave(shown) }
         assertNull(ShadowToast.getLatestToast())
     }
 
@@ -107,7 +110,7 @@ class VaultKeyringBiometricCachePromptHostTest : BitwardenComposeTest() {
         every { biometricsManager.isUserVerificationSupported } returns false
         offer()
         composeTestRule.onNodeWithText("Enable").assertDoesNotExist()
-        verify { coordinator.skipBiometricCacheSave() }
+        verify { coordinator.skipBiometricCacheSave(any()) }
         verify(exactly = 0) { coordinator.commitBiometricCacheSave(any()) }
     }
 

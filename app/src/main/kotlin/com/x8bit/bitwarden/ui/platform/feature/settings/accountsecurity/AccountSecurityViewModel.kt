@@ -398,14 +398,12 @@ class AccountSecurityViewModel @Inject constructor(
     private fun handleDeviceUnlockPromptSuccess(
         action: AccountSecurityAction.DeviceUnlockPromptSuccess,
     ) {
-        val prepared = preparedDeviceUnlock ?: return
-        preparedDeviceUnlock = null
+        val prepared = takePreparedDeviceUnlock(action.cipher) ?: return
         deviceUnlockJob = viewModelScope.launch {
             sendAction(
                 AccountSecurityAction.Internal.DeviceUnlockResultReceive(
                     isSuccess = vaultKeyringSignInCoordinator.enableDeviceUnlock(
                         prepared = prepared,
-                        authenticatedCipher = action.cipher,
                     ),
                     failureMessage = DEVICE_UNLOCK_NOT_SAVED,
                 ),
@@ -416,11 +414,16 @@ class AccountSecurityViewModel @Inject constructor(
     private fun handleDeviceUnlockPromptEnd(
         action: AccountSecurityAction.DeviceUnlockPromptEnd,
     ) {
-        if (preparedDeviceUnlock == null) return
-        preparedDeviceUnlock = null
-        vaultKeyringSignInCoordinator.cancelDeviceUnlock()
+        val prepared = takePreparedDeviceUnlock(action.cipher) ?: return
+        vaultKeyringSignInCoordinator.cancelDeviceUnlock(prepared)
         if (action.isFailure) showDeviceUnlockError(DEVICE_UNLOCK_NOT_SAVED)
     }
+
+    // A late answer of an earlier prompt changes nothing about the current one.
+    private fun takePreparedDeviceUnlock(cipher: Cipher): DeviceUnlockPreparation.Ready? =
+        preparedDeviceUnlock
+            ?.takeIf { it.cipher === cipher }
+            ?.also { preparedDeviceUnlock = null }
 
     private fun showDeviceUnlockError(message: String) {
         mutableStateFlow.update {
@@ -921,14 +924,17 @@ sealed class AccountSecurityAction {
     data class DeviceUnlockToggle(val isEnabled: Boolean) : AccountSecurityAction()
 
     /**
-     * The prompt of the device accepted the user and authenticated the [cipher].
+     * The prompt for [cipher] accepted the user and authenticated it.
      */
     data class DeviceUnlockPromptSuccess(val cipher: Cipher) : AccountSecurityAction()
 
     /**
-     * The prompt of the device ended without a success; [isFailure] unless the user cancelled it.
+     * The prompt for [cipher] ended without a success; [isFailure] unless the user cancelled it.
      */
-    data class DeviceUnlockPromptEnd(val isFailure: Boolean) : AccountSecurityAction()
+    data class DeviceUnlockPromptEnd(
+        val cipher: Cipher,
+        val isFailure: Boolean,
+    ) : AccountSecurityAction()
 
     /**
      * The user clicked to enable biometrics.

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -250,14 +251,116 @@ class VaultUserKeyStoreTest {
         )
         assertNotNull(stagedEnc.cipher)
 
+        // A late cancel of the earlier save leaves the newer one alone.
+        store.cancelSave(firstEnc.cipher)
+        assertTrue(VaultUserKeyStore.ALT_KEYSTORE_ALIAS in backend.keys.keys)
+
         // User cancels BiometricPrompt before commitSave().
-        store.cancelSave()
+        store.cancelSave(stagedEnc.cipher)
         assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
 
         // Existing biometric unlock must still work cleanly.
         val decReady = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
         val result = store.finishUnlock(decReady.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
         assertArrayEquals(firstKey, result.userKey)
+    }
+
+    @Test
+    fun `an earlier save never replaces or removes a newer one`() {
+        val oldKey = ByteArray(64) { 0x11 }
+        val newKey = ByteArray(64) { 0x22 }
+        fun VaultUserKeyStore.prepare() =
+            (prepareSave() as VaultUserKeyStore.PrepareResult.Ready).cipher
+        fun VaultUserKeyStore.saveAndCheck(cipher: Cipher) {
+            assertTrue(commitSave(cipher, newKey, scope))
+            val ready = prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+            val result = finishUnlock(ready.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
+            assertArrayEquals(newKey, result.userKey)
+            wipe()
+        }
+        val store = VaultUserKeyStore(
+            recordDir = tempDir,
+            isDeviceSecure = { true },
+            keyStoreBackend = FakeKeyStoreBackend(),
+        )
+
+        // The earlier prompt succeeds late.
+        val late = store.prepare()
+        val afterLate = store.prepare()
+        assertFalse(store.commitSave(late, oldKey, scope))
+        store.saveAndCheck(afterLate)
+
+        // The earlier save was being written.
+        val written = requireNotNull(store.stageSaveOutsideGate(store.prepare(), oldKey, scope))
+        val afterWritten = store.prepare()
+        assertFalse(store.publishStagedSaveInsideGate(written))
+        store.abortStagedSaveOutsideGate(written)
+        assertFalse(written.tmpFile.exists())
+        store.saveAndCheck(afterWritten)
+
+        // The earlier save was stored, but not finished.
+        val stored = requireNotNull(store.stageSaveOutsideGate(store.prepare(), oldKey, scope))
+        assertTrue(store.publishStagedSaveInsideGate(stored))
+        val afterStored = store.prepare()
+        assertTrue(store.finishPublishedSaveOutsideGate(stored))
+        store.saveAndCheck(afterStored)
+
+        // Everything was deleted while it was being written.
+        val deleted = requireNotNull(store.stageSaveOutsideGate(store.prepare(), oldKey, scope))
+        store.wipe()
+        assertFalse(store.publishStagedSaveInsideGate(deleted))
+        assertFalse(store.hasCachedRecord())
+    }
+
+    @Test
+    fun `a save has wiped its key even if the file can't be written`() {
+        // A file where the directory should be: writing fails after the encryption.
+        val blocked = File(tempDir, "blocked").apply { writeText("") }
+        val store = VaultUserKeyStore(
+            recordDir = blocked,
+            isDeviceSecure = { true },
+            keyStoreBackend = FakeKeyStoreBackend(),
+        )
+        val key = ByteArray(64) { 0x11 }
+        val cipher = (store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready).cipher
+        assertNull(store.stageSaveOutsideGate(cipher, key, scope))
+        assertArrayEquals(ByteArray(64), key)
+    }
+
+    @Test
+    fun `preparing an unlock keeps the key of a save that is being written`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val newKey = ByteArray(64) { 0x22 }
+        fun prepare() = (store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready).cipher
+        fun unlock() = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(prepare(), ByteArray(64) { 0x11 }, scope))
+
+        val staged = requireNotNull(store.stageSaveOutsideGate(prepare(), newKey.copyOf(), scope))
+        unlock()
+        assertTrue(store.publishStagedSaveInsideGate(staged))
+        // From here on the superseded key can't be deleted at the first try.
+        backend.isDeleteIgnored = true
+        assertTrue(store.finishPublishedSaveOutsideGate(staged))
+        val result = store.finishUnlock(unlock().cipher, scope)
+        assertArrayEquals(newKey, (result as VaultUserKeyStore.DecryptResult.Success).userKey)
+
+        // Once a save has ended, the next unlock deletes what it left behind.
+        fun assertLeftoverIsDeleted(end: () -> Unit) {
+            backend.isDeleteIgnored = true
+            end()
+            assertEquals(2, backend.keys.size)
+            backend.isDeleteIgnored = false
+            unlock()
+            assertEquals(1, backend.keys.size)
+        }
+        assertLeftoverIsDeleted {}
+        assertLeftoverIsDeleted { store.cancelSave(prepare()) }
+        assertLeftoverIsDeleted {
+            store.abortStagedSaveOutsideGate(
+                requireNotNull(store.stageSaveOutsideGate(prepare(), newKey.copyOf(), scope)),
+            )
+        }
     }
 
     @Test

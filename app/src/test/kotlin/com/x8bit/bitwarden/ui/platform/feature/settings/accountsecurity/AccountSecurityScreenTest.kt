@@ -1872,10 +1872,20 @@ class AccountSecurityScreenTest : BitwardenComposeTest() {
             viewModel.trySendAction(
                 AccountSecurityAction.DeviceUnlockPromptSuccess(DEVICE_UNLOCK_CIPHER),
             )
-            viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = false))
+            viewModel.trySendAction(
+                AccountSecurityAction.DeviceUnlockPromptEnd(
+                    cipher = DEVICE_UNLOCK_CIPHER,
+                    isFailure = false,
+                ),
+            )
         }
         verify(exactly = 2) {
-            viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = true))
+            viewModel.trySendAction(
+                AccountSecurityAction.DeviceUnlockPromptEnd(
+                    cipher = DEVICE_UNLOCK_CIPHER,
+                    isFailure = true,
+                ),
+            )
         }
     }
 }

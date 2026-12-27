@@ -127,6 +127,9 @@ class VaultUserKeyStore(
 
     private val lock = Any()
     private var pendingSaveAlias: String? = null
+
+    // Names the newest prepared save until it has ended, also while it is being written.
+    private var latestSaveCipher: Cipher? = null
     private val _changesFlow = MutableStateFlow(0L)
 
     /** Monotonic revision emitted whenever the cached key record is saved or wiped. */
@@ -375,6 +378,7 @@ class VaultUserKeyStore(
             val key = keyStoreBackend.generateKey(targetAlias)
             val cipher = keyStoreBackend.createEncryptCipher(key)
             pendingSaveAlias = targetAlias
+            latestSaveCipher = cipher
             PrepareResult.Ready(cipher)
         } catch (_: KeyPermanentlyInvalidatedException) {
             cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
@@ -391,10 +395,13 @@ class VaultUserKeyStore(
     /**
      * Cancels an in-progress [prepareSave] (for example when the user dismisses `BiometricPrompt`),
      * deleting only the staging Keystore alias and leaving any existing cached unlock untouched.
+     * Only the save prepared with [preparedCipher] ends; a newer one stays.
      */
-    fun cancelSave() = synchronized(lock) {
+    fun cancelSave(preparedCipher: Cipher) = synchronized(lock) {
         val staged = pendingSaveAlias ?: return@synchronized
+        if (preparedCipher !== latestSaveCipher) return@synchronized
         pendingSaveAlias = null
+        latestSaveCipher = null
         val pointer = readPointerLocked()
         if (staged != pointer.alias || !hasActiveRecordLocked(pointer)) {
             runCatching { keyStoreBackend.deleteKey(staged) }
@@ -408,13 +415,14 @@ class VaultUserKeyStore(
         val previousPointerBytes: ByteArray?,
         val stagedBytes: ByteArray,
         val tmpFile: File,
+        val preparedCipher: Cipher,
     )
 
     /**
      * Phase 1 of biometric cache commit, designed to run OUTSIDE `VaultKeyringLifecycleGate`:
-     * encrypts [userKey] with the authenticated Keystore [authenticatedCipher], encodes the
+     * encrypts [userKey] with the authenticated Keystore [authenticatedCipher], wipes it, encodes the
      * bundle, and writes+fsyncs a unique staging file without holding the lifecycle gate or
-     * [lock].
+     * [lock]. Returns `null` if the save was cancelled or a newer one was prepared since.
      */
     internal fun stageSaveOutsideGate(
         authenticatedCipher: Cipher,
@@ -429,10 +437,10 @@ class VaultUserKeyStore(
             return null
         }
         val (targetAlias, hasExisting, previousPointerBytes) = synchronized(lock) {
+            val target = pendingSaveAlias ?: return null
+            if (authenticatedCipher !== latestSaveCipher) return null
             val pointer = readPointerLocked()
-            val active = pointer.alias
             val existing = hasActiveRecordLocked(pointer)
-            val target = pendingSaveAlias ?: active
             pendingSaveAlias = null
             val prevBytes = if (aliasPointerFile.isFile) {
                 runCatching { aliasPointerFile.readBytes() }.getOrNull()
@@ -445,7 +453,12 @@ class VaultUserKeyStore(
         return try {
             val aad = scope.canonicalAad()
             authenticatedCipher.updateAAD(aad)
-            val ctAndTag = authenticatedCipher.doFinal(userKey)
+            val ctAndTag = try {
+                authenticatedCipher.doFinal(userKey)
+            } finally {
+                // Before the file is written, which may take a while.
+                userKey.fill(0)
+            }
             val iv = authenticatedCipher.iv
             val record = VaultUserKeyRecordFormat.encode(iv, ctAndTag)
             val stagedBytes = encodeBundle(targetAlias, scope, record)
@@ -462,14 +475,23 @@ class VaultUserKeyStore(
                 previousPointerBytes = previousPointerBytes,
                 stagedBytes = stagedBytes,
                 tmpFile = tmp,
+                preparedCipher = authenticatedCipher,
             )
         } catch (_: GeneralSecurityException) {
             runCatching { tmp.delete() }
-            synchronized(lock) { cleanupStagingLocked(targetAlias, preserveActive = hasExisting) }
+            synchronized(lock) {
+                if (authenticatedCipher === latestSaveCipher) {
+                    cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
+                }
+            }
             null
         } catch (_: IOException) {
             runCatching { tmp.delete() }
-            synchronized(lock) { cleanupStagingLocked(targetAlias, preserveActive = hasExisting) }
+            synchronized(lock) {
+                if (authenticatedCipher === latestSaveCipher) {
+                    cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
+                }
+            }
             null
         }
     }
@@ -482,6 +504,11 @@ class VaultUserKeyStore(
         if (!isDeviceSecure()) {
             runCatching { staged.tmpFile.delete() }
             wipeLocked()
+            return@synchronized false
+        }
+        // A wipe or a newer save has replaced the key these bytes were encrypted with.
+        if (staged.preparedCipher !== latestSaveCipher) {
+            runCatching { staged.tmpFile.delete() }
             return@synchronized false
         }
         return@synchronized try {
@@ -522,6 +549,7 @@ class VaultUserKeyStore(
             }
         } catch (_: IOException) {
             synchronized(lock) {
+                if (staged.preparedCipher !== latestSaveCipher) return false
                 val currentBytes = if (aliasPointerFile.isFile) {
                     runCatching { aliasPointerFile.readBytes() }.getOrNull()
                 } else {
@@ -538,8 +566,11 @@ class VaultUserKeyStore(
             return false
         }
         synchronized(lock) {
-            val oldAlias = otherAlias(staged.targetAlias)
-            runCatching { keyStoreBackend.deleteKey(oldAlias) }
+            // A newer save has its key under the other alias by now.
+            if (staged.preparedCipher === latestSaveCipher) {
+                latestSaveCipher = null
+                runCatching { keyStoreBackend.deleteKey(otherAlias(staged.targetAlias)) }
+            }
             runCatching { primaryRecordFile.delete() }
             runCatching { altRecordFile.delete() }
             _changesFlow.update { it + 1L }
@@ -554,6 +585,8 @@ class VaultUserKeyStore(
     internal fun abortStagedSaveOutsideGate(staged: StagedSave) {
         runCatching { staged.tmpFile.delete() }
         synchronized(lock) {
+            if (staged.preparedCipher !== latestSaveCipher) return
+            latestSaveCipher = null
             val pointer = readPointerLocked()
             if (staged.targetAlias != pointer.alias || !hasActiveRecordLocked(pointer)) {
                 runCatching { keyStoreBackend.deleteKey(staged.targetAlias) }
@@ -577,7 +610,7 @@ class VaultUserKeyStore(
     ): Boolean {
         val staged = stageSaveOutsideGate(
             authenticatedCipher = authenticatedCipher,
-            userKey = userKey,
+            userKey = userKey.copyOf(),
             scope = scope,
         ) ?: return false
         if (!publishStagedSaveInsideGate(staged)) {
@@ -622,7 +655,7 @@ class VaultUserKeyStore(
         }
         val activeAlias = pointer.alias
         // If no save is in progress, clean up any orphaned staging key/file from a prior process death.
-        if (pendingSaveAlias == null) {
+        if (latestSaveCipher == null) {
             val staleAlias = otherAlias(activeAlias)
             runCatching { keyStoreBackend.deleteKey(staleAlias) }
             runCatching { recordFileFor(staleAlias).delete() }
@@ -776,6 +809,7 @@ class VaultUserKeyStore(
 
     private fun cleanupStagingLocked(targetAlias: String, preserveActive: Boolean) {
         pendingSaveAlias = null
+        latestSaveCipher = null
         if (preserveActive && targetAlias != activeAliasLocked()) {
             runCatching { keyStoreBackend.deleteKey(targetAlias) }
             runCatching { recordFileFor(targetAlias).delete() }
@@ -787,6 +821,7 @@ class VaultUserKeyStore(
 
     private fun wipeLocked() {
         pendingSaveAlias = null
+        latestSaveCipher = null
         runCatching { primaryRecordFile.delete() }
         runCatching { File(recordDir, "${primaryRecordFile.name}.tmp").delete() }
         runCatching { altRecordFile.delete() }

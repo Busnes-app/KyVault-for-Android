@@ -147,16 +147,21 @@ fun AccountSecurityScreen(
             is AccountSecurityEvent.ShowDeviceUnlockPrompt -> {
                 val onPromptFailed = {
                     viewModel.trySendAction(
-                        AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = true),
+                        AccountSecurityAction.DeviceUnlockPromptEnd(event.cipher, isFailure = true),
                     )
                 }
                 biometricsManager.promptBiometrics(
                     onSuccess = {
-                        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptSuccess(it))
+                        viewModel.trySendAction(
+                            AccountSecurityAction.DeviceUnlockPromptSuccess(event.cipher),
+                        )
                     },
                     onCancel = {
                         viewModel.trySendAction(
-                            AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = false),
+                            AccountSecurityAction.DeviceUnlockPromptEnd(
+                                cipher = event.cipher,
+                                isFailure = false,
+                            ),
                         )
                     },
                     onLockOut = onPromptFailed,
@@ -469,12 +474,14 @@ fun AccountSecurityScreen(
             BitwardenTextRow(
                 text = stringResource(id = BitwardenString.log_out),
                 onClick = { viewModel.trySendAction(AccountSecurityAction.LogoutClick) },
-                cardStyle = CardStyle.Middle(),
+                cardStyle = CardStyle.Bottom,
                 modifier = Modifier
                     .testTag("LogOutLabel")
                     .standardHorizontalMargin()
                     .fillMaxWidth(),
             )
+            // On a card of its own, so nobody deletes the account when they want to log out.
+            Spacer(modifier = Modifier.height(height = 32.dp))
             val isHosted = state.deleteAccountUrl != null
             BitwardenTextRow(
                 text = if (isHosted) {
@@ -487,7 +494,7 @@ fun AccountSecurityScreen(
                     ?.let(::AnnotatedString),
                 isExternalLink = isHosted,
                 onClick = { viewModel.trySendAction(AccountSecurityAction.DeleteAccountClick) },
-                cardStyle = CardStyle.Bottom,
+                cardStyle = CardStyle.Full,
                 modifier = Modifier
                     .testTag("DeleteAccountLabel")
                     .standardHorizontalMargin()
