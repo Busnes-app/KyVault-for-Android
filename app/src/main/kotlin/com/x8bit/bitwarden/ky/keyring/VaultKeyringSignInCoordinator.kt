@@ -138,6 +138,7 @@ class VaultKeyringSignInCoordinator(
 
     private data class PendingBiometricSave(
         val sessionId: Long,
+        val cipher: Cipher,
         val verifiedKey: KeyringVerifiedUserKey,
         val scope: VaultUserKeyRecordFormat.Scope,
         val flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
@@ -413,23 +414,46 @@ class VaultKeyringSignInCoordinator(
 
     /**
      * Skips or cancels optional biometric cache enrollment, wiping the staged key immediately
-     * while leaving the vault unlocked in memory.
+     * while leaving the vault unlocked in memory. Its Keystore key is deleted in the background.
      */
     fun skipBiometricCacheSave() {
-        clearPendingBiometricSaveLocked(cancelStore = true)
+        endBiometricOffer(isMatch = { true })
         if (_stateFlow.value is SignInState.OfferBiometricCacheSave) {
             _stateFlow.value = SignInState.Idle
         }
     }
 
     /**
-     * The person answered "Not now": as [skipBiometricCacheSave], and later sign-ins to this
-     * account don't ask again.
+     * The person answered "Not now" to [offer]: as [skipBiometricCacheSave], and later sign-ins
+     * to this account don't ask again. The answer counts only for the sign-in it was given in.
      */
-    fun declineBiometricCacheSave() {
-        val offer = _stateFlow.value as? SignInState.OfferBiometricCacheSave
-        skipBiometricCacheSave()
-        offer?.let { accountStore.setDeviceUnlockDeclined(it.userId, isDeclined = true) }
+    fun declineBiometricCacheSave(offer: SignInState.OfferBiometricCacheSave) {
+        endBiometricOffer(isMatch = { it.sessionId == offer.sessionId }) { ended ->
+            lifecycleGate.withGate {
+                if (lifecycleGate.isSessionCurrent(ended.sessionSnapshot)) {
+                    accountStore.setDeviceUnlockDeclined(offer.userId, isDeclined = true)
+                }
+            }
+        }
+    }
+
+    private fun endBiometricOffer(
+        isMatch: (PendingBiometricSave) -> Boolean,
+        onEnded: (PendingBiometricSave) -> Unit = {},
+    ) {
+        val ended = synchronized(stateLock) {
+            pendingBiometricSave?.takeIf(isMatch)?.also {
+                pendingBiometricSave = null
+                if (_stateFlow.value is SignInState.OfferBiometricCacheSave) {
+                    _stateFlow.value = SignInState.Idle
+                }
+            }
+        } ?: return
+        ended.wipeAndCancel()
+        scope.launch {
+            onEnded(ended)
+            userKeyStore.cancelSave(ended.cipher)
+        }
     }
 
     /** Whether [userId] can be opened with the fingerprint or screen lock, now and on changes. */
@@ -467,8 +491,10 @@ class VaultKeyringSignInCoordinator(
         }
     }
 
-    /** Ends a [prepareDeviceUnlock] whose prompt did not succeed. */
-    fun cancelDeviceUnlock() = userKeyStore.cancelSave()
+    /** Ends [prepared], whose prompt did not succeed; its key is deleted in the background. */
+    fun cancelDeviceUnlock(prepared: DeviceUnlockPreparation.Ready) {
+        scope.launch { userKeyStore.cancelSave(prepared.cipher) }
+    }
 
     /**
      * Stores the key of the open account with the [authenticatedCipher] of [prepared]. Returns
@@ -885,6 +911,7 @@ class VaultKeyringSignInCoordinator(
                                     pendingBiometricSave?.wipeAndCancel()
                                     pendingBiometricSave = PendingBiometricSave(
                                         sessionId = sessionId,
+                                        cipher = prepared.cipher,
                                         verifiedKey = verifiedKey,
                                         scope = recordScope,
                                         flowSnapshot = flowSnapshot,

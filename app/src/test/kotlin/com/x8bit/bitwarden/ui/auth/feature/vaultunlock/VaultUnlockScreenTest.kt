@@ -249,6 +249,16 @@ class VaultUnlockScreenTest : BitwardenComposeTest() {
     }
 
     @Test
+    fun `without an input field the title says that the vault is locked`() {
+        mutableStateFlow.update {
+            it.copy(vaultUnlockType = VaultUnlockType.MASTER_PASSWORD, hideInput = true)
+        }
+
+        composeTestRule.onNodeWithText("Vault is locked").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Verify master password").assertDoesNotExist()
+    }
+
+    @Test
     fun `title should change according to state`() {
         mutableStateFlow.update {
             it.copy(vaultUnlockType = VaultUnlockType.MASTER_PASSWORD)

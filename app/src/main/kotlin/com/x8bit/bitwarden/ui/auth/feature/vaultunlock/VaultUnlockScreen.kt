@@ -276,7 +276,11 @@ fun VaultUnlockScreen(
             },
         topBar = {
             BitwardenTopAppBar(
-                title = state.vaultUnlockType.unlockScreenTitle(),
+                title = if (state.hideInput) {
+                    stringResource(id = BitwardenString.vault_is_locked)
+                } else {
+                    state.vaultUnlockType.unlockScreenTitle()
+                },
                 scrollBehavior = scrollBehavior,
                 navigationIcon = null,
                 actions = {

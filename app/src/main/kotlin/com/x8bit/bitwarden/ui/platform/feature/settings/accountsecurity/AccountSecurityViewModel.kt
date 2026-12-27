@@ -416,9 +416,9 @@ class AccountSecurityViewModel @Inject constructor(
     private fun handleDeviceUnlockPromptEnd(
         action: AccountSecurityAction.DeviceUnlockPromptEnd,
     ) {
-        if (preparedDeviceUnlock == null) return
+        val prepared = preparedDeviceUnlock ?: return
         preparedDeviceUnlock = null
-        vaultKeyringSignInCoordinator.cancelDeviceUnlock()
+        vaultKeyringSignInCoordinator.cancelDeviceUnlock(prepared)
         if (action.isFailure) showDeviceUnlockError(DEVICE_UNLOCK_NOT_SAVED)
     }
 

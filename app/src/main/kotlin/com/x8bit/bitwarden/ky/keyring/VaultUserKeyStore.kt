@@ -127,6 +127,7 @@ class VaultUserKeyStore(
 
     private val lock = Any()
     private var pendingSaveAlias: String? = null
+    private var pendingSaveCipher: Cipher? = null
     private val _changesFlow = MutableStateFlow(0L)
 
     /** Monotonic revision emitted whenever the cached key record is saved or wiped. */
@@ -375,6 +376,7 @@ class VaultUserKeyStore(
             val key = keyStoreBackend.generateKey(targetAlias)
             val cipher = keyStoreBackend.createEncryptCipher(key)
             pendingSaveAlias = targetAlias
+            pendingSaveCipher = cipher
             PrepareResult.Ready(cipher)
         } catch (_: KeyPermanentlyInvalidatedException) {
             cleanupStagingLocked(targetAlias, preserveActive = hasExisting)
@@ -391,9 +393,12 @@ class VaultUserKeyStore(
     /**
      * Cancels an in-progress [prepareSave] (for example when the user dismisses `BiometricPrompt`),
      * deleting only the staging Keystore alias and leaving any existing cached unlock untouched.
+     * With a [preparedCipher], only the save prepared with it ends; a newer one stays.
      */
-    fun cancelSave() = synchronized(lock) {
+    fun cancelSave(preparedCipher: Cipher? = null) = synchronized(lock) {
         val staged = pendingSaveAlias ?: return@synchronized
+        if (preparedCipher != null && preparedCipher !== pendingSaveCipher) return@synchronized
+        pendingSaveCipher = null
         pendingSaveAlias = null
         val pointer = readPointerLocked()
         if (staged != pointer.alias || !hasActiveRecordLocked(pointer)) {

@@ -250,8 +250,12 @@ class VaultUserKeyStoreTest {
         )
         assertNotNull(stagedEnc.cipher)
 
+        // A late cancel of the earlier save leaves the newer one alone.
+        store.cancelSave(firstEnc.cipher)
+        assertTrue(VaultUserKeyStore.ALT_KEYSTORE_ALIAS in backend.keys.keys)
+
         // User cancels BiometricPrompt before commitSave().
-        store.cancelSave()
+        store.cancelSave(stagedEnc.cipher)
         assertEquals(setOf(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS), backend.keys.keys)
 
         // Existing biometric unlock must still work cleanly.

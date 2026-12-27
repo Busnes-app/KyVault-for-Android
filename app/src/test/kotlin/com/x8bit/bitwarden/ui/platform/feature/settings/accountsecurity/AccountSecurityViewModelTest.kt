@@ -109,7 +109,7 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
         coEvery { prepareDeviceUnlock(DEFAULT_USER_ID) } returns deviceUnlockPreparation
         coEvery { enableDeviceUnlock(deviceUnlockPreparation, CIPHER) } returns true
         coEvery { disableDeviceUnlock(DEFAULT_USER_ID) } returns true
-        every { cancelDeviceUnlock() } just runs
+        every { cancelDeviceUnlock(any()) } just runs
     }
     private val mutableActivePolicyFlow = bufferedMutableSharedFlow<List<Policy>>()
     private val mutableRemovePinPolicyFlow = bufferedMutableSharedFlow<List<Policy>>()
@@ -961,7 +961,7 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
         coVerify(exactly = 1) {
             vaultKeyringSignInCoordinator.enableDeviceUnlock(deviceUnlockPreparation, CIPHER)
         }
-        verify(exactly = 0) { vaultKeyringSignInCoordinator.cancelDeviceUnlock() }
+        verify(exactly = 0) { vaultKeyringSignInCoordinator.cancelDeviceUnlock(any()) }
 
         mutableDeviceUnlockFlow.value = true
         assertEquals(
@@ -980,12 +980,16 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
         val viewModel = createViewModel(initialState = KEYRING_STATE)
         viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
         viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = false))
-        verify(exactly = 1) { vaultKeyringSignInCoordinator.cancelDeviceUnlock() }
+        verify(exactly = 1) {
+            vaultKeyringSignInCoordinator.cancelDeviceUnlock(deviceUnlockPreparation)
+        }
         assertNull(viewModel.stateFlow.value.dialog)
 
         viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
         viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = true))
-        verify(exactly = 2) { vaultKeyringSignInCoordinator.cancelDeviceUnlock() }
+        verify(exactly = 2) {
+            vaultKeyringSignInCoordinator.cancelDeviceUnlock(deviceUnlockPreparation)
+        }
         assertDeviceUnlockError(viewModel, "could not be switched on")
         coVerify(exactly = 0) { vaultKeyringSignInCoordinator.enableDeviceUnlock(any(), any()) }
     }

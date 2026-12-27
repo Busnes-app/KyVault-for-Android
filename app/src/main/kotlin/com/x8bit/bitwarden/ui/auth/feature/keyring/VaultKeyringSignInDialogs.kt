@@ -256,7 +256,7 @@ fun VaultKeyringBiometricCachePromptHost(
                 isDeviceCredentialAllowed = true,
             )
         },
-        onDismissClick = { coordinator.declineBiometricCacheSave() },
+        onDismissClick = { coordinator.declineBiometricCacheSave(offer) },
         onDismissRequest = { coordinator.skipBiometricCacheSave() },
     )
 }
