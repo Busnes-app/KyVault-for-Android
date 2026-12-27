@@ -51,4 +51,4 @@ fun AuthDiskSource.requiresV2AccountKeys(userId: String): Boolean =
 
 /** Whether accounts on this server only ever open with complete V2 account keys. */
 fun Environment.requiresV2AccountKeys(): Boolean =
-    KyBrandConfig.isDefaultHostedEnvironment(environment = this)
+    KyBrandConfig.isOnHostedServer(environment = this)

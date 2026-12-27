@@ -18,6 +18,7 @@ import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.crypto.HashPurpose
 import com.bitwarden.crypto.Kdf
 import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
+import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.manager.appstate.FakeAppStateManager
 import com.bitwarden.data.manager.appstate.model.AppCreationState
 import com.bitwarden.data.manager.appstate.model.AppForegroundState
@@ -49,6 +50,7 @@ import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockData
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import com.x8bit.bitwarden.data.vault.repository.util.statusFor
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeTokenJson
+import com.x8bit.bitwarden.ky.branding.KyBrandConfig
 import com.x8bit.bitwarden.ky.keyring.VaultAccessClock
 import com.x8bit.bitwarden.ky.crypto.UnsupportedKeySettingsException
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
@@ -61,9 +63,11 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import io.mockk.mockkObject
 import io.mockk.runs
 import io.mockk.slot
 import io.mockk.spyk
+import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1290,6 +1294,44 @@ class VaultLockManagerTest {
                 keyRotationManager.rotateAuthenticatorSyncKey(userId = USER_ID)
             }
         }
+
+    @Test
+    fun `unlockVault refuses V1 keys on the hosted server even with a custom API URL`() = runTest {
+        mockkObject(KyBrandConfig)
+        try {
+            every { KyBrandConfig.isKrotriBrand } returns true
+            every { KyBrandConfig.hostedVaultOrigin } returns "https://vault.krotri.app"
+            fakeAuthDiskSource.userState = MOCK_USER_STATE.copy(
+                accounts = mapOf(
+                    USER_ID to MOCK_ACCOUNT.copy(
+                        settings = AccountJson.Settings(
+                            environmentUrlData = EnvironmentUrlDataJson(
+                                base = "https://vault.krotri.app",
+                                api = "https://vault.krotri.app/api",
+                            ),
+                        ),
+                    ),
+                ),
+            )
+
+            val result = vaultLockManager.unlockVault(
+                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                initUserCryptoMethod = InitUserCryptoMethod.DecryptedKey("key"),
+                organizationKeys = null,
+            )
+
+            assertTrue(result is VaultUnlockResult.InvalidStateError, "$result")
+            assertFalse(vaultLockManager.isVaultUnlocked(USER_ID))
+            coVerify(exactly = 0) {
+                vaultSdkSource.initializeCrypto(userId = any(), request = any())
+            }
+        } finally {
+            unmockkObject(KyBrandConfig)
+        }
+    }
 
     @Suppress("MaxLineLength")
     @Test

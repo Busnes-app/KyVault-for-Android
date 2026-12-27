@@ -2,8 +2,11 @@ package com.x8bit.bitwarden.ky.branding
 
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
+import com.bitwarden.data.repository.util.baseApiUrlOrNull
+import com.bitwarden.data.repository.util.baseIdentityUrlOrNull
 import com.bitwarden.data.repository.util.toEnvironmentUrls
 import com.x8bit.bitwarden.BuildConfig
+import com.x8bit.bitwarden.data.platform.util.getHostOrNull
 
 /**
  * Flavor-scoped branding and default environment configuration.
@@ -81,6 +84,25 @@ object KyBrandConfig {
             data.webVault.isNullOrBlank() &&
             data.events.isNullOrBlank() &&
             data.keyUri.isNullOrBlank()
+    }
+
+    /**
+     * Returns `true` if [environment] talks to the brand's hosted server in any way: as its base,
+     * API or identity URL. Unlike [isDefaultHostedEnvironment] it doesn't matter whether custom
+     * URLs are set, so use this one for rules that every account on that server must follow.
+     */
+    fun isOnHostedServer(
+        environment: Environment,
+        isHostedBrand: Boolean = isKrotriBrand,
+        hostedOrigin: String = hostedVaultOrigin,
+    ): Boolean {
+        if (!isHostedBrand) return false
+        val hostedHost = hostedOrigin.getHostOrNull() ?: return false
+        return listOfNotNull(
+            environment.environmentUrlData.base,
+            environment.baseApiUrlOrNull,
+            environment.baseIdentityUrlOrNull,
+        ).any { it.trim().getHostOrNull().equals(hostedHost, ignoreCase = true) }
     }
 
     /**
