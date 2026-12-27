@@ -35,8 +35,11 @@ import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentReposito
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkPolicy
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator.DeviceUnlockPreparation
 import com.x8bit.bitwarden.ui.platform.components.toggle.UnlockWithPinState
 import com.x8bit.bitwarden.ui.platform.feature.settings.accountsecurity.AccountSecurityAction.AuthenticatorSyncToggle
+import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -52,6 +55,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import javax.crypto.Cipher
@@ -94,6 +99,17 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
     private val firstTimeActionManager: FirstTimeActionManager = mockk {
         every { firstTimeStateFlow } returns mutableFirstTimeStateFlow
         every { storeShowUnlockSettingBadge(any()) } just runs
+    }
+    private val mutableDeviceUnlockFlow = MutableStateFlow(false)
+    private val deviceUnlockPreparation = mockk<DeviceUnlockPreparation.Ready> {
+        every { cipher } returns CIPHER
+    }
+    private val vaultKeyringSignInCoordinator: VaultKeyringSignInCoordinator = mockk {
+        every { isDeviceUnlockEnabledFlow(DEFAULT_USER_ID) } returns mutableDeviceUnlockFlow
+        coEvery { prepareDeviceUnlock(DEFAULT_USER_ID) } returns deviceUnlockPreparation
+        coEvery { enableDeviceUnlock(deviceUnlockPreparation, CIPHER) } returns true
+        coEvery { disableDeviceUnlock(DEFAULT_USER_ID) } returns true
+        every { cancelDeviceUnlock() } just runs
     }
     private val mutableActivePolicyFlow = bufferedMutableSharedFlow<List<Policy>>()
     private val mutableRemovePinPolicyFlow = bufferedMutableSharedFlow<List<Policy>>()
@@ -928,6 +944,90 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
         )
     }
 
+    @Test
+    fun `device unlock is asked for with the prompt first and follows what is stored`() = runTest {
+        val viewModel = createViewModel(initialState = KEYRING_STATE)
+        viewModel.eventFlow.test {
+            viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
+            assertEquals(AccountSecurityEvent.ShowDeviceUnlockPrompt(CIPHER), awaitItem())
+        }
+        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.enableDeviceUnlock(any(), any()) }
+        assertEquals(KEYRING_STATE, viewModel.stateFlow.value)
+
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptSuccess(CIPHER))
+        // A second answer of the same prompt changes nothing.
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptSuccess(CIPHER))
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = true))
+        coVerify(exactly = 1) {
+            vaultKeyringSignInCoordinator.enableDeviceUnlock(deviceUnlockPreparation, CIPHER)
+        }
+        verify(exactly = 0) { vaultKeyringSignInCoordinator.cancelDeviceUnlock() }
+
+        mutableDeviceUnlockFlow.value = true
+        assertEquals(
+            KEYRING_STATE.copy(isDeviceUnlockEnabled = true),
+            viewModel.stateFlow.value,
+        )
+
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = false))
+        coVerify(exactly = 1) { vaultKeyringSignInCoordinator.disableDeviceUnlock(DEFAULT_USER_ID) }
+        mutableDeviceUnlockFlow.value = false
+        assertEquals(KEYRING_STATE, viewModel.stateFlow.value)
+    }
+
+    @Test
+    fun `a device unlock prompt that does not succeed stores nothing`() = runTest {
+        val viewModel = createViewModel(initialState = KEYRING_STATE)
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = false))
+        verify(exactly = 1) { vaultKeyringSignInCoordinator.cancelDeviceUnlock() }
+        assertNull(viewModel.stateFlow.value.dialog)
+
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = true))
+        verify(exactly = 2) { vaultKeyringSignInCoordinator.cancelDeviceUnlock() }
+        assertDeviceUnlockError(viewModel, "could not be switched on")
+        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.enableDeviceUnlock(any(), any()) }
+    }
+
+    @Test
+    fun `device unlock that can't be switched says so`() = runTest {
+        val viewModel = createViewModel(initialState = KEYRING_STATE)
+        coEvery {
+            vaultKeyringSignInCoordinator.prepareDeviceUnlock(DEFAULT_USER_ID)
+        } returnsMany listOf(
+            DeviceUnlockPreparation.NoScreenLock,
+            DeviceUnlockPreparation.Unavailable,
+            deviceUnlockPreparation,
+        )
+        coEvery { vaultKeyringSignInCoordinator.enableDeviceUnlock(any(), any()) } returns false
+        coEvery { vaultKeyringSignInCoordinator.disableDeviceUnlock(any()) } returns false
+
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
+        assertDeviceUnlockError(viewModel, "no screen lock")
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
+        assertDeviceUnlockError(viewModel, "could not be switched on")
+        viewModel.trySendAction(AccountSecurityAction.DismissDialog)
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptSuccess(CIPHER))
+        assertDeviceUnlockError(viewModel, "could not be switched on")
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = false))
+        assertDeviceUnlockError(viewModel, "could not be switched off")
+    }
+
+    @Test
+    fun `device unlock is left alone for an account without a keyring`() = runTest {
+        val viewModel = createViewModel()
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = false))
+        verify { vaultKeyringSignInCoordinator wasNot Called }
+    }
+
+    private fun assertDeviceUnlockError(viewModel: AccountSecurityViewModel, text: String) {
+        val dialog = viewModel.stateFlow.value.dialog as AccountSecurityDialog.Error
+        assertTrue(text in dialog.message.toString())
+    }
+
     @Suppress("LongParameterList")
     private fun createViewModel(
         initialState: AccountSecurityState? = DEFAULT_STATE,
@@ -948,6 +1048,7 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
             set("state", initialState)
         },
         firstTimeActionManager = firstTimeActionManager,
+        vaultKeyringSignInCoordinator = vaultKeyringSignInCoordinator,
     )
 }
 
@@ -1027,3 +1128,5 @@ private val DEFAULT_STATE: AccountSecurityState = AccountSecurityState(
     shouldShowUnlockActionCard = false,
     removeUnlockWithPinPolicyEnabled = false,
 )
+
+private val KEYRING_STATE = DEFAULT_STATE.copy(hasKeyringWrap = true)

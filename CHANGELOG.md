@@ -11,6 +11,7 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 - Raised `minSdk` to 31 (Android 12+) per D10 / A9 with automated compliance tests.
 - Added `brand` (`krotri`, `ky`) × `channel` (`play`, `github`, `fdroid`) product flavors, release `signingConfigs`, CI/release workflows, and Google Play store documentation.
 - Krotri accounts: unlock with fingerprint or device PIN, and a fresh sign-in in the browser each time you sign in with Krotri.
+- Krotri accounts: a switch in Account security turns unlocking with fingerprint or device PIN on and off. "Not now" is remembered until you use that switch or log out.
 - "Delete your Krotri account" in Account security opens the account page in the browser for accounts on the hosted server. That page deletes the account and everything in all Krotri apps.
 
 - Krotri accounts: deleting an item for good and deleting an attachment ask for a second confirmation that this app can't give yet. The app now says so and points to the browser.
@@ -22,6 +23,7 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 - A cached key that the Android Keystore cannot read for a moment is kept, and signing in again replaces one it can no longer use.
 
 ### Fixed
+- Krotri accounts: the offer to unlock with fingerprint or device PIN and messages about a sign-in appear only for the account they belong to. If you cancel the prompt after "Enable", the app says that device unlock is off.
 - Krotri accounts: a new personal item can be saved.
 - Krotri accounts: the app no longer closes when the browser hands the sign-in back to it.
 - If the Android Keystore can't be read for a moment, the app tries again instead of showing the account as signed out. If it takes longer, the account is back once you return to the app.

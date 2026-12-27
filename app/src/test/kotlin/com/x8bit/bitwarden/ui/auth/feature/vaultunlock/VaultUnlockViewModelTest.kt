@@ -36,6 +36,7 @@ import com.x8bit.bitwarden.ky.keyring.VaultBrowserAllowList
 import com.x8bit.bitwarden.ky.keyring.VaultBrowserSelection
 import com.x8bit.bitwarden.ky.keyring.VaultAccessClock
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringErrorCode
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyRecordFormat
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
@@ -2032,6 +2033,30 @@ class VaultUnlockViewModelTest : BaseViewModelTest() {
             assertFalse(publishedUnlocked)
             assertEquals(null, viewModel.stateFlow.value.dialog)
         }
+
+    @Test
+    fun `a Krotri sign-in error is shown to its own account only`() = runTest {
+        val viewModel = createViewModel()
+        every { authRepository.activeUserId } returns "otherUserId"
+        val error = VaultKeyringSignInCoordinator.SignInState.Error(
+            code = VaultKeyringErrorCode.UNAVAILABLE,
+            message = "message",
+            accountId = USER_ID,
+        )
+        mutableKrotriSignInStateFlow.value = error
+        assertEquals(null, viewModel.stateFlow.value.dialog)
+
+        mutableKrotriSignInStateFlow.value = VaultKeyringSignInCoordinator.SignInState.Idle
+        every { authRepository.activeUserId } returns USER_ID
+        mutableKrotriSignInStateFlow.value = error
+        assertEquals(
+            VaultUnlockState.VaultUnlockDialog.Error(
+                title = BitwardenString.an_error_has_occurred.asText(),
+                message = "message".asText(),
+            ),
+            viewModel.stateFlow.value.dialog,
+        )
+    }
 
     @Test
     fun `keyring anomaly recovery runs preflight and calls recoverAnomalyAndStartSignIn`() =

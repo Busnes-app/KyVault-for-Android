@@ -76,6 +76,16 @@ class AccountSecurityScreenTest : BitwardenComposeTest() {
                 cipher = CIPHER,
             )
         } just runs
+        every {
+            promptBiometrics(
+                onSuccess = capture(captureBiometricsSuccess),
+                onCancel = capture(captureBiometricsCancel),
+                onLockOut = capture(captureBiometricsLockOut),
+                onError = capture(captureBiometricsError),
+                cipher = DEVICE_UNLOCK_CIPHER,
+                isDeviceCredentialAllowed = true,
+            )
+        } just runs
     }
     private val mutableEventFlow = bufferedMutableSharedFlow<AccountSecurityEvent>()
     private val mutableStateFlow = MutableStateFlow(DEFAULT_STATE)
@@ -1828,8 +1838,50 @@ class AccountSecurityScreenTest : BitwardenComposeTest() {
             .performClick()
         verify { viewModel.trySendAction(AccountSecurityAction.ManageDevicesClick) }
     }
+
+    @Test
+    fun `a keyring account has the device unlock switch in place of the other unlock options`() {
+        composeTestRule.onNodeWithText(DEVICE_UNLOCK_SWITCH).assertDoesNotExist()
+
+        mutableStateFlow.update { it.copy(hasKeyringWrap = true) }
+
+        composeTestRule.onNodeWithText("Unlock with Biometrics").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Unlock with PIN code").assertDoesNotExist()
+        composeTestRule
+            .onNodeWithText(DEVICE_UNLOCK_SWITCH)
+            .performScrollTo()
+            .assertIsOff()
+            .performClick()
+        verify { viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(true)) }
+
+        mutableStateFlow.update { it.copy(isDeviceUnlockEnabled = true) }
+        composeTestRule.onNodeWithText(DEVICE_UNLOCK_SWITCH).assertIsOn().performClick()
+        verify { viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(false)) }
+    }
+
+    @Test
+    fun `the device unlock prompt reports how it ended`() {
+        mutableEventFlow.tryEmit(AccountSecurityEvent.ShowDeviceUnlockPrompt(DEVICE_UNLOCK_CIPHER))
+
+        captureBiometricsSuccess.captured(DEVICE_UNLOCK_CIPHER)
+        captureBiometricsCancel.captured()
+        captureBiometricsLockOut.captured()
+        captureBiometricsError.captured()
+
+        verify(exactly = 1) {
+            viewModel.trySendAction(
+                AccountSecurityAction.DeviceUnlockPromptSuccess(DEVICE_UNLOCK_CIPHER),
+            )
+            viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = false))
+        }
+        verify(exactly = 2) {
+            viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = true))
+        }
+    }
 }
 
+private const val DEVICE_UNLOCK_SWITCH = "Unlock with fingerprint or device PIN"
+private val DEVICE_UNLOCK_CIPHER = mockk<Cipher>()
 private val CIPHER = mockk<Cipher>()
 private const val USER_ID: String = "activeUserId"
 private val DEFAULT_STATE = AccountSecurityState(

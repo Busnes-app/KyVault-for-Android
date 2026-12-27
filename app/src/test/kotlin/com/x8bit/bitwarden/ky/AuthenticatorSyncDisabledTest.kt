@@ -357,6 +357,7 @@ class AuthenticatorSyncDisabledTest : BaseViewModelTest() {
             firstTimeActionManager = firstTimeActionManager,
             featureFlagManager = featureFlagManager,
             policyManager = policyManager,
+            vaultKeyringSignInCoordinator = mockk(relaxed = true),
             savedStateHandle = SavedStateHandle(),
         )
 

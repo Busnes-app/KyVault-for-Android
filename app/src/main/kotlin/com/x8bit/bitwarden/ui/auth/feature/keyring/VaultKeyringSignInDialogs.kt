@@ -3,6 +3,7 @@ package com.x8bit.bitwarden.ui.auth.feature.keyring
 import android.content.Intent
 import android.net.Uri
 import android.os.Parcelable
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -227,28 +228,39 @@ fun VaultKeyringBiometricCachePromptHost(
         coordinator.skipBiometricCacheSave()
         return
     }
-    // Keep context accessible for any future platform checks.
-    LocalContext.current
+    val context = LocalContext.current
+    val onNotEnabled = {
+        Toast.makeText(context, DEVICE_UNLOCK_IS_OFF, Toast.LENGTH_LONG).show()
+    }
+    val onPromptEnded = {
+        coordinator.skipBiometricCacheSave()
+        onNotEnabled()
+    }
     BitwardenTwoButtonDialog(
         title = "Unlock with fingerprint or device PIN?",
         message = "Next time you can open your vault with your fingerprint or the PIN, pattern " +
             "or password of this device. If you choose \"Not now\", your vault stays open now " +
-            "and asks you to sign in with Krotri again after it locks.",
+            "and asks you to sign in with Krotri again after it locks. You can switch this on " +
+            "later in Account security.",
         confirmButtonText = "Enable",
         dismissButtonText = "Not now",
         onConfirmClick = {
             biometricsManager.promptBiometrics(
                 onSuccess = { authenticatedCipher ->
-                    coordinator.commitBiometricCacheSave(authenticatedCipher)
+                    if (!coordinator.commitBiometricCacheSave(authenticatedCipher)) onNotEnabled()
                 },
-                onCancel = { coordinator.skipBiometricCacheSave() },
-                onError = { coordinator.skipBiometricCacheSave() },
-                onLockOut = { coordinator.skipBiometricCacheSave() },
+                onCancel = onPromptEnded,
+                onError = onPromptEnded,
+                onLockOut = onPromptEnded,
                 cipher = offer.cipher,
                 isDeviceCredentialAllowed = true,
             )
         },
-        onDismissClick = { coordinator.skipBiometricCacheSave() },
+        onDismissClick = { coordinator.declineBiometricCacheSave() },
         onDismissRequest = { coordinator.skipBiometricCacheSave() },
     )
 }
+
+// Android cuts a toast after two lines.
+private const val DEVICE_UNLOCK_IS_OFF =
+    "Device unlock is off. You can switch it on in Account security."

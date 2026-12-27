@@ -688,15 +688,10 @@ class VaultUnlockViewModel @AssistedInject constructor(
                 }
 
                 is VaultKeyringSignInCoordinator.StartSignInResult.Failed -> {
-                    mutableStateFlow.update {
-                        it.copy(
-                            keyringDialog = null,
-                            dialog = VaultUnlockState.VaultUnlockDialog.Error(
-                                title = BitwardenString.an_error_has_occurred.asText(),
-                                message = result.message.asText(),
-                            ),
-                        )
-                    }
+                    showKrotriSignInError(
+                        message = result.message,
+                        isForActiveAccount = targetUserId == authRepository.activeUserId,
+                    )
                 }
             }
         }
@@ -725,16 +720,27 @@ class VaultUnlockViewModel @AssistedInject constructor(
             }
 
             is VaultKeyringSignInCoordinator.SignInState.Error -> {
-                mutableStateFlow.update {
-                    it.copy(
-                        keyringDialog = null,
-                        dialog = VaultUnlockState.VaultUnlockDialog.Error(
-                            title = BitwardenString.an_error_has_occurred.asText(),
-                            message = signInState.message.asText(),
-                        ),
-                    )
-                }
+                showKrotriSignInError(
+                    message = signInState.message,
+                    isForActiveAccount = signInState.isFor(authRepository.activeUserId),
+                )
             }
+        }
+    }
+
+    private fun showKrotriSignInError(message: String, isForActiveAccount: Boolean) {
+        mutableStateFlow.update {
+            it.copy(
+                keyringDialog = null,
+                dialog = if (isForActiveAccount) {
+                    VaultUnlockState.VaultUnlockDialog.Error(
+                        title = BitwardenString.an_error_has_occurred.asText(),
+                        message = message.asText(),
+                    )
+                } else {
+                    it.dialog
+                },
+            )
         }
     }
 

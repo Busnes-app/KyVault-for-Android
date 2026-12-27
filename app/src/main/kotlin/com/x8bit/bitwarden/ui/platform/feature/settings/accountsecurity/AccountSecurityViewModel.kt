@@ -27,8 +27,11 @@ import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeout
 import com.x8bit.bitwarden.data.platform.repository.model.VaultTimeoutAction
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.ky.branding.KyBrandConfig
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator
+import com.x8bit.bitwarden.ky.keyring.VaultKeyringSignInCoordinator.DeviceUnlockPreparation
 import com.x8bit.bitwarden.ui.platform.components.toggle.UnlockWithPinState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -41,6 +44,13 @@ import javax.inject.Inject
 private const val KEY_STATE = "state"
 private const val MINUTES_PER_HOUR = 60
 
+private const val NO_SCREEN_LOCK =
+    "This device has no screen lock. Set a PIN, pattern or password in the Android settings first."
+private const val DEVICE_UNLOCK_NOT_SAVED =
+    "Device unlock could not be switched on. Please try again."
+private const val DEVICE_UNLOCK_NOT_DELETED =
+    "Device unlock could not be switched off. Please try again."
+
 /**
  * View model for the account security screen.
  */
@@ -52,6 +62,7 @@ class AccountSecurityViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val environmentRepository: EnvironmentRepository,
     private val firstTimeActionManager: FirstTimeActionManager,
+    private val vaultKeyringSignInCoordinator: VaultKeyringSignInCoordinator,
     featureFlagManager: FeatureFlagManager,
     policyManager: PolicyManager,
     savedStateHandle: SavedStateHandle,
@@ -88,6 +99,9 @@ class AccountSecurityViewModel @Inject constructor(
             val baseUrl = environmentRepository.activeAccountEnvironment.baseWebVaultUrlOrDefault
             return "$baseUrl/#/settings"
         }
+
+    private var deviceUnlockJob: Job? = null
+    private var preparedDeviceUnlock: DeviceUnlockPreparation.Ready? = null
 
     init {
         stateFlow
@@ -144,6 +158,14 @@ class AccountSecurityViewModel @Inject constructor(
             .onEach(::sendAction)
             .launchIn(viewModelScope)
 
+        if (state.hasKeyringWrap) {
+            vaultKeyringSignInCoordinator
+                .isDeviceUnlockEnabledFlow(userId = state.userId)
+                .map { AccountSecurityAction.Internal.DeviceUnlockUpdate(isEnabled = it) }
+                .onEach(::sendAction)
+                .launchIn(viewModelScope)
+        }
+
         featureFlagManager
             .getFeatureFlagFlow(FlagKey.ManageDevices)
             .map { AccountSecurityAction.Internal.ManageDevicesFlagUpdateReceive(it) }
@@ -167,6 +189,12 @@ class AccountSecurityViewModel @Inject constructor(
         AccountSecurityAction.ConfirmLogoutClick -> handleConfirmLogoutClick()
         AccountSecurityAction.DeleteAccountClick -> handleDeleteAccountClick()
         AccountSecurityAction.DismissDialog -> handleDismissDialog()
+        is AccountSecurityAction.DeviceUnlockToggle -> handleDeviceUnlockToggle(action)
+        is AccountSecurityAction.DeviceUnlockPromptSuccess -> {
+            handleDeviceUnlockPromptSuccess(action)
+        }
+
+        is AccountSecurityAction.DeviceUnlockPromptEnd -> handleDeviceUnlockPromptEnd(action)
         AccountSecurityAction.EnableBiometricsClick -> handleEnableBiometricsClick()
         AccountSecurityAction.FingerPrintLearnMoreClick -> handleFingerPrintLearnMoreClick()
         AccountSecurityAction.LockNowClick -> handleLockNowClick()
@@ -333,6 +361,78 @@ class AccountSecurityViewModel @Inject constructor(
         sendEvent(AccountSecurityEvent.NavigateToTwoStepLogin(webSettingsUrl))
     }
 
+    private fun handleDeviceUnlockToggle(action: AccountSecurityAction.DeviceUnlockToggle) {
+        if (!state.hasKeyringWrap || deviceUnlockJob?.isActive == true) return
+        deviceUnlockJob = viewModelScope.launch {
+            sendAction(
+                if (action.isEnabled) {
+                    AccountSecurityAction.Internal.DeviceUnlockPrepared(
+                        preparation = vaultKeyringSignInCoordinator
+                            .prepareDeviceUnlock(userId = state.userId),
+                    )
+                } else {
+                    AccountSecurityAction.Internal.DeviceUnlockResultReceive(
+                        isSuccess = vaultKeyringSignInCoordinator
+                            .disableDeviceUnlock(userId = state.userId),
+                        failureMessage = DEVICE_UNLOCK_NOT_DELETED,
+                    )
+                },
+            )
+        }
+    }
+
+    private fun handleDeviceUnlockPrepared(
+        action: AccountSecurityAction.Internal.DeviceUnlockPrepared,
+    ) {
+        when (val preparation = action.preparation) {
+            is DeviceUnlockPreparation.Ready -> {
+                preparedDeviceUnlock = preparation
+                sendEvent(AccountSecurityEvent.ShowDeviceUnlockPrompt(preparation.cipher))
+            }
+
+            DeviceUnlockPreparation.NoScreenLock -> showDeviceUnlockError(NO_SCREEN_LOCK)
+            DeviceUnlockPreparation.Unavailable -> showDeviceUnlockError(DEVICE_UNLOCK_NOT_SAVED)
+        }
+    }
+
+    private fun handleDeviceUnlockPromptSuccess(
+        action: AccountSecurityAction.DeviceUnlockPromptSuccess,
+    ) {
+        val prepared = preparedDeviceUnlock ?: return
+        preparedDeviceUnlock = null
+        deviceUnlockJob = viewModelScope.launch {
+            sendAction(
+                AccountSecurityAction.Internal.DeviceUnlockResultReceive(
+                    isSuccess = vaultKeyringSignInCoordinator.enableDeviceUnlock(
+                        prepared = prepared,
+                        authenticatedCipher = action.cipher,
+                    ),
+                    failureMessage = DEVICE_UNLOCK_NOT_SAVED,
+                ),
+            )
+        }
+    }
+
+    private fun handleDeviceUnlockPromptEnd(
+        action: AccountSecurityAction.DeviceUnlockPromptEnd,
+    ) {
+        if (preparedDeviceUnlock == null) return
+        preparedDeviceUnlock = null
+        vaultKeyringSignInCoordinator.cancelDeviceUnlock()
+        if (action.isFailure) showDeviceUnlockError(DEVICE_UNLOCK_NOT_SAVED)
+    }
+
+    private fun showDeviceUnlockError(message: String) {
+        mutableStateFlow.update {
+            it.copy(
+                dialog = AccountSecurityDialog.Error(
+                    title = BitwardenString.an_error_has_occurred.asText(),
+                    message = message.asText(),
+                ),
+            )
+        }
+    }
+
     private fun handleUnlockWithBiometricToggleDisabled() {
         if (state.hasKeyringWrap) return
         authRepository.clearBiometrics(userId = state.userId)
@@ -387,6 +487,18 @@ class AccountSecurityViewModel @Inject constructor(
 
     private fun handleInternalAction(action: AccountSecurityAction.Internal) {
         when (action) {
+            is AccountSecurityAction.Internal.DeviceUnlockUpdate -> {
+                mutableStateFlow.update { it.copy(isDeviceUnlockEnabled = action.isEnabled) }
+            }
+
+            is AccountSecurityAction.Internal.DeviceUnlockPrepared -> {
+                handleDeviceUnlockPrepared(action)
+            }
+
+            is AccountSecurityAction.Internal.DeviceUnlockResultReceive -> {
+                if (!action.isSuccess) showDeviceUnlockError(action.failureMessage)
+            }
+
             is AccountSecurityAction.Internal.BiometricsKeyResultReceive -> {
                 handleBiometricsKeyResultReceive(action)
             }
@@ -568,6 +680,7 @@ data class AccountSecurityState(
     val removeUnlockWithPinPolicyEnabled: Boolean,
     val hasKeyringWrap: Boolean = false,
     val deleteAccountUrl: String? = null,
+    val isDeviceUnlockEnabled: Boolean = false,
 ) : Parcelable {
     /**
      * Indicates that there is a mechanism for unlocking your vault in place.
@@ -743,6 +856,13 @@ sealed class AccountSecurityEvent {
     ) : AccountSecurityEvent()
 
     /**
+     * Shows the prompt for the fingerprint or screen lock that switches device unlock on.
+     */
+    data class ShowDeviceUnlockPrompt(
+        val cipher: Cipher,
+    ) : AccountSecurityEvent()
+
+    /**
      * Navigate to the setup unlock screen.
      */
     data object NavigateToSetupUnlockScreen : AccountSecurityEvent()
@@ -794,6 +914,21 @@ sealed class AccountSecurityAction {
      * User dismissed the currently displayed dialog.
      */
     data object DismissDialog : AccountSecurityAction()
+
+    /**
+     * User switched device unlock of a keyring account on or off.
+     */
+    data class DeviceUnlockToggle(val isEnabled: Boolean) : AccountSecurityAction()
+
+    /**
+     * The prompt of the device accepted the user and authenticated the [cipher].
+     */
+    data class DeviceUnlockPromptSuccess(val cipher: Cipher) : AccountSecurityAction()
+
+    /**
+     * The prompt of the device ended without a success; [isFailure] unless the user cancelled it.
+     */
+    data class DeviceUnlockPromptEnd(val isFailure: Boolean) : AccountSecurityAction()
 
     /**
      * The user clicked to enable biometrics.
@@ -889,6 +1024,25 @@ sealed class AccountSecurityAction {
      * Models actions that can be sent by the view model itself.
      */
     sealed class Internal : AccountSecurityAction() {
+        /**
+         * Device unlock is on or off for the account.
+         */
+        data class DeviceUnlockUpdate(val isEnabled: Boolean) : Internal()
+
+        /**
+         * The key that device unlock needs is there, or not.
+         */
+        data class DeviceUnlockPrepared(
+            val preparation: DeviceUnlockPreparation,
+        ) : Internal()
+
+        /**
+         * Device unlock was switched on or off, or that failed.
+         */
+        data class DeviceUnlockResultReceive(
+            val isSuccess: Boolean,
+            val failureMessage: String,
+        ) : Internal()
 
         /**
          * A biometrics key result has been received.
