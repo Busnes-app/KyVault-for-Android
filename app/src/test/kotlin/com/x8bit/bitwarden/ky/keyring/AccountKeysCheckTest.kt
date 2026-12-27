@@ -85,7 +85,12 @@ class AccountKeysCheckTest {
     fun `the check stores nothing and the vault then opens with the same keys`() = runBlocking {
         val userId = UUID.randomUUID().toString()
         val made = makeKeys()
-        assertTrue(check.opens(made.rawUserKey(), made.v2State(), EMAIL))
+        // The same ID for the check and the vault, so a key that the check left would show here.
+        val checkWithId = SdkAccountKeysCheck(
+            dispatcherManager = dispatcherManager,
+            userIdProvider = { userId },
+        )
+        assertTrue(checkWithId.opens(made.rawUserKey(), made.v2State(), EMAIL))
         assertNull(authDiskSource.getLocalUserDataKey(userId = userId))
 
         val vaultSdkSource = VaultSdkSourceImpl(
