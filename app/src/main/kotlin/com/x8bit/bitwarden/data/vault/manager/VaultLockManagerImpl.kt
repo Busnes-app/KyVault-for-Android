@@ -59,6 +59,7 @@ import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
 import com.x8bit.bitwarden.ky.keyring.isAccountOnPhone
+import com.x8bit.bitwarden.ky.keyring.requiresV2AccountKeys
 import com.x8bit.bitwarden.ky.keyring.writeIfOnPhone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -212,6 +213,11 @@ internal class VaultLockManagerImpl(
                 ),
             )
         }
+        if (authDiskSource.requiresV2AccountKeys(userId = userId) &&
+            accountCryptographicState !is WrappedAccountCryptographicState.V2
+        ) {
+            return@withContext incompleteAccountKeysError()
+        }
         initializeVaultCrypto(
             accountCryptographicState = accountCryptographicState,
             userId = userId,
@@ -248,6 +254,9 @@ internal class VaultLockManagerImpl(
                 ),
             )
         }
+        if (accountCryptographicState !is WrappedAccountCryptographicState.V2) {
+            return@withContext incompleteAccountKeysError()
+        }
         initializeVaultCrypto(
             accountCryptographicState = accountCryptographicState,
             userId = userId,
@@ -261,6 +270,10 @@ internal class VaultLockManagerImpl(
             isStillCurrent = isStillCurrent,
         )
     }
+
+    private fun incompleteAccountKeysError() = VaultUnlockResult.InvalidStateError(
+        error = IllegalStateException("This account only opens with complete V2 account keys."),
+    )
 
     @Suppress("LongParameterList")
     private suspend fun initializeVaultCrypto(
@@ -293,6 +306,10 @@ internal class VaultLockManagerImpl(
                             userId = userId,
                             upgradeToken = authDiskSource
                                 .getV2UpgradeToken(userId = userId)
+                                ?.takeUnless {
+                                    isKeyringUnlock ||
+                                        authDiskSource.requiresV2AccountKeys(userId = userId)
+                                }
                                 ?.toV2UpgradeToken(),
                         ),
                     )

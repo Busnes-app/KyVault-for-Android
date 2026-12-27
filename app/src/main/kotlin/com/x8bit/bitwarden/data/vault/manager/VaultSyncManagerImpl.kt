@@ -46,6 +46,8 @@ import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringUuid
 import com.x8bit.bitwarden.ky.keyring.isAccountOnPhone
+import com.x8bit.bitwarden.ky.keyring.requiresV2AccountKeys
+import com.x8bit.bitwarden.ky.keyring.toCompleteV2StateOrNull
 import com.x8bit.bitwarden.ky.keyring.writeIfOnPhone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -489,14 +491,23 @@ internal class VaultSyncManagerImpl(
         val profile = syncResponse.profile
         val userId = profile.id
         authDiskSource.apply {
-            val accountCryptographicState = profile.privateKeyOrNull()?.let {
-                profile.accountKeys.toAccountCryptographicState(privateKey = it)
+            val requiresV2 = requiresV2AccountKeys(userId = userId)
+            val accountCryptographicState = if (requiresV2) {
+                profile.accountKeys.toCompleteV2StateOrNull()
+            } else {
+                profile.privateKeyOrNull()?.let {
+                    profile.accountKeys.toAccountCryptographicState(privateKey = it)
+                }
             }
-            val v2UpgradeToken = syncResponse.userDecryption?.v2UpgradeToken
-            // A keyring account may have no private key yet. What the answer leaves out isn't gone.
+            // An account that needs V2 keys has them from the start, so nothing upgrades it.
+            val v2UpgradeToken = syncResponse
+                .userDecryption
+                ?.v2UpgradeToken
+                ?.takeUnless { requiresV2 }
+            // What the answer for a keyring account leaves out isn't gone.
             val isKeyring = hasKeyringAccountProvenance(userId = userId)
             writeIfOnPhone(userId = userId) {
-                if (accountCryptographicState != null || !isKeyring) {
+                if (accountCryptographicState != null || !requiresV2) {
                     storeAccountCryptographicState(
                         userId = userId,
                         accountCryptographicState = accountCryptographicState,

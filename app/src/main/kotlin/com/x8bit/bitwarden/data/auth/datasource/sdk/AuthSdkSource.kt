@@ -7,6 +7,7 @@ import com.bitwarden.auth.TdeRegistrationResponse
 import com.bitwarden.auth.UserMasterPasswordRegistrationResponse
 import com.bitwarden.core.AuthRequestResponse
 import com.bitwarden.core.KeyConnectorResponse
+import com.bitwarden.core.MakeAccountKeysResponse
 import com.bitwarden.core.MasterPasswordPolicyOptions
 import com.bitwarden.core.RegisterKeyResponse
 import com.bitwarden.core.RegisterTdeKeyResponse
@@ -121,6 +122,11 @@ interface AuthSdkSource {
      * Creates a set of encryption key information for use with a key connector.
      */
     suspend fun makeKeyConnectorKeys(): Result<KeyConnectorResponse>
+
+    /**
+     * Creates the V2 user key and account keys of a new hosted vault.
+     */
+    suspend fun makeAccountKeys(): Result<MakeAccountKeysResponse>
 
     /**
      * Creates a set of encryption key information for registration.

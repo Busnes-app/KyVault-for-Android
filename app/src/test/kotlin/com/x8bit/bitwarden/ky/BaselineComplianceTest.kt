@@ -76,8 +76,8 @@ class BaselineComplianceTest {
     @Test
     fun `build config reflects brand and non-commercial SDK`() {
         assertTrue(
-            BuildConfig.SDK_VERSION.endsWith("-ky"),
-            "SDK must be built from source with --cfg bitwarden_ensure_non_commercial (-ky suffix)",
+            Regex(""".*-ky\.\d+""").matches(BuildConfig.SDK_VERSION),
+            "SDK must be built from source with --cfg bitwarden_ensure_non_commercial (-ky.N)",
         )
         if (BuildConfig.IS_HOSTED_BRAND) {
             assertEquals("Krotri Vault", BuildConfig.APP_DISPLAY_NAME)

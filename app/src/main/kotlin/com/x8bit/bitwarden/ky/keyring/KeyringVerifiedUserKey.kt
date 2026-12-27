@@ -3,7 +3,7 @@ package com.x8bit.bitwarden.ky.keyring
 import java.io.Closeable
 
 /**
- * Verified holder for a 64-byte Bitwarden user key belonging to [vaultUserUuid] under [issuer].
+ * Verified holder for a 69-byte Bitwarden user key belonging to [vaultUserUuid] under [issuer].
  *
  * This sealed hierarchy restricts construction to the `com.x8bit.bitwarden.ky.keyring` package
  * ([VaultKeyringFlowManager] and [VaultUserKeyStore]), preventing callers outside the keyring
@@ -47,7 +47,7 @@ sealed class KeyringVerifiedUserKey(
     }
 
     /**
-     * Returns a defensive copy of the raw 64-byte user key for caching in [VaultUserKeyStore].
+     * Returns a defensive copy of the raw 69-byte user key for caching in [VaultUserKeyStore].
      */
     fun copyRawKeyBytes(): ByteArray {
         check(!isWiped) { "KeyringVerifiedUserKey has already been wiped" }

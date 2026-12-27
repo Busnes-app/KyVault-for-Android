@@ -10,11 +10,12 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Seals and opens the 97-byte `ky-ui` `keyring/1` vault user-key envelope
+ * Seals and opens the 102-byte `ky-ui` `keyring/1` vault user-key envelope
  * (`ky-ui/src/keyring.js`, `KyVault-web/apps/web/src/app/tenancy/keyring/vault-keyring.service.ts`,
  * `2026-12-10-vault-keyring-unlock-design.md` §2.2 & §7.3):
  *
- * - Wire format: `0x01 (1) || key_version (4, BE u32) || nonce (12) || AES-256-GCM(user_key[64]) (64) || tag (16)` = 97 bytes.
+ * - Wire format, 102 bytes:
+ *   `0x01 (1) || key_version (4, BE u32) || nonce (12) || AES-256-GCM(user_key) (69) || tag (16)`
  * - Info & AAD: UTF-8 of `"vault/keyring-wrap/v1\0<orgId>\0<userId>\0user-key\0<keyVersion>"`.
  * - Key derivation: `HKDF-SHA256(ikm = subkey[32], salt = 0x00[32], info = info, len = 32)`.
  */
@@ -22,12 +23,12 @@ object KeyringUserKeyEnvelope {
 
     const val VERSION: Byte = 0x01
     const val SUBKEY_BYTES: Int = 32
-    const val USER_KEY_BYTES: Int = 64
+    const val USER_KEY_BYTES: Int = 69
     const val KEY_VERSION_BYTES: Int = 4
     const val NONCE_BYTES: Int = 12
     const val TAG_BYTES: Int = 16
     const val HEADER_BYTES: Int = 1 + KEY_VERSION_BYTES + NONCE_BYTES // 17
-    const val ENVELOPE_BYTES: Int = HEADER_BYTES + USER_KEY_BYTES + TAG_BYTES // 97
+    const val ENVELOPE_BYTES: Int = HEADER_BYTES + USER_KEY_BYTES + TAG_BYTES // 102
 
     private const val APP: String = "vault"
     private const val PURPOSE: String = "user-key"

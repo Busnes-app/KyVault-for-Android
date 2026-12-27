@@ -232,6 +232,23 @@ class AuthenticatorBridgeRepositoryTest {
         }
 
     @Test
+    fun `getSharedAccounts should leave out a keyring account with V1 account keys`() = runTest {
+        fakeAuthDiskSource.storeKeyringAccountProvenance(userId = USER_1_ID, isKeyring = true)
+        fakeAuthDiskSource.storeAuthenticatorSyncUnlockKey(
+            userId = USER_2_ID,
+            authenticatorSyncUnlockKey = null,
+        )
+
+        assertEquals(
+            SharedAccountData(emptyList()),
+            authenticatorBridgeRepository.getSharedAccounts(),
+        )
+
+        coVerify(exactly = 0) { scopedVaultSdkSource.initializeCrypto(any(), any()) }
+        verify { scopedVaultSdkSource.clearCrypto(userId = USER_1_ID) }
+    }
+
+    @Test
     fun `getSharedAccounts should share nothing from accounts whose access is paused`() = runTest {
         val repository = AuthenticatorBridgeRepositoryImpl(
             authDiskSource = fakeAuthDiskSource,

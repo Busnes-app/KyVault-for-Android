@@ -152,6 +152,38 @@ class KrotriBrandingTest {
     }
 
     @Test
+    fun `an account is on the hosted server whichever URL names it`() {
+        fun isOnHostedServer(data: EnvironmentUrlDataJson, isHostedBrand: Boolean = true) =
+            KyBrandConfig.isOnHostedServer(
+                environment = Environment.SelfHosted(data),
+                isHostedBrand = isHostedBrand,
+                hostedOrigin = "https://vault.krotri.app",
+            )
+
+        val hosted = "https://vault.krotri.app"
+        val other = "https://vault.example.com"
+        listOf(
+            EnvironmentUrlDataJson(base = hosted),
+            EnvironmentUrlDataJson(base = "$hosted/"),
+            EnvironmentUrlDataJson(base = "HTTPS://Vault.Krotri.App:443/"),
+            EnvironmentUrlDataJson(base = hosted, api = "$hosted/api"),
+            EnvironmentUrlDataJson(base = hosted, icon = "$other/icons"),
+            EnvironmentUrlDataJson(base = "", api = "$hosted/api"),
+            EnvironmentUrlDataJson(base = other, api = "$hosted/api"),
+            EnvironmentUrlDataJson(base = other, identity = "$hosted/identity"),
+        ).forEach {
+            assertTrue(isOnHostedServer(it), "$it")
+            assertFalse(isOnHostedServer(it, isHostedBrand = false), "$it")
+        }
+        listOf(
+            EnvironmentUrlDataJson(base = ""),
+            EnvironmentUrlDataJson(base = other),
+            EnvironmentUrlDataJson(base = "$other/vault.krotri.app"),
+            EnvironmentUrlDataJson(base = "https://vault.krotri.app.example.com"),
+        ).forEach { assertFalse(isOnHostedServer(it), "$it") }
+    }
+
+    @Test
     fun `ky flavor does not receive krotri branding or krotri default server`() {
         val kyEnv = KyBrandConfig.defaultEnvironment(
             isHostedBrand = false,

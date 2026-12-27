@@ -11,6 +11,7 @@ import com.bitwarden.auth.UserMasterPasswordRegistrationResponse
 import com.bitwarden.core.AuthRequestResponse
 import com.bitwarden.core.FingerprintRequest
 import com.bitwarden.core.KeyConnectorResponse
+import com.bitwarden.core.MakeAccountKeysResponse
 import com.bitwarden.core.MasterPasswordPolicyOptions
 import com.bitwarden.core.RegisterKeyResponse
 import com.bitwarden.core.RegisterTdeKeyResponse
@@ -25,6 +26,7 @@ import com.bitwarden.policies.Policy
 import com.bitwarden.policies.PolicyType
 import com.bitwarden.sdk.AuthClient
 import com.bitwarden.sdk.Client
+import com.bitwarden.sdk.CryptoClient
 import com.bitwarden.sdk.LoginClient
 import com.bitwarden.sdk.PlatformClient
 import com.bitwarden.sdk.PoliciesClient
@@ -458,6 +460,24 @@ class AuthSdkSourceTest {
             coVerify(exactly = 1) {
                 clientAuth.makeKeyConnectorKeys()
             }
+        }
+
+    @Test
+    fun `makeAccountKeys should call SDK and return a Result with the correct data`() =
+        runBlocking {
+            val slot = slot<suspend Client.() -> MakeAccountKeysResponse>()
+            coEvery {
+                sdkClientManager.singleUseClient(environment = null, block = capture(slot))
+            } coAnswers { slot.captured(client) }
+            val expectedResult = mockk<MakeAccountKeysResponse>()
+            val clientCrypto = mockk<CryptoClient>()
+            every { client.crypto() } returns clientCrypto
+            coEvery { clientCrypto.makeAccountKeys() } returns expectedResult
+
+            val result = authSkdSource.makeAccountKeys()
+
+            assertEquals(expectedResult.asSuccess(), result)
+            coVerify(exactly = 1) { clientCrypto.makeAccountKeys() }
         }
 
     @Test

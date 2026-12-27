@@ -142,6 +142,8 @@ import com.x8bit.bitwarden.ky.keyring.VaultKeyringFlowManager
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultRefreshTierClassifier
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
+import com.x8bit.bitwarden.ky.keyring.requiresV2AccountKeys
+import com.x8bit.bitwarden.ky.keyring.toCompleteV2StateOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -2095,6 +2097,17 @@ internal class AuthRepositoryImpl(
             return@signInTransaction LoginResult.Error(
                 errorMessage = ACCOUNT_ON_ANOTHER_SERVER_ERROR_MESSAGE,
                 error = IllegalStateException("The account is stored for another server."),
+            )
+        }
+        // The account isn't stored yet, so the unlock below can't tell which server it is on.
+        if (environment.requiresV2AccountKeys() &&
+            loginResponse.accountKeys.toCompleteV2StateOrNull() == null
+        ) {
+            return@signInTransaction LoginResult.Error(
+                errorMessage = null,
+                error = IllegalStateException(
+                    "This account only opens with complete V2 account keys.",
+                ),
             )
         }
         val accountTokens = AccountTokensJson(

@@ -1,0 +1,170 @@
+--- a/crates/bitwarden-uniffi/src/crypto.rs	2026-12-09 03:31:24
++++ b/crates/bitwarden-uniffi/src/crypto.rs	2026-12-26 08:52:28
+@@ -2,7 +2,8 @@
+     V2UpgradeToken,
+     crypto::{
+         DeriveKeyConnectorRequest, DerivePinKeyResponse, EnrollPinResponse, InitOrgCryptoRequest,
+-        InitUserCryptoRequest, ReinitUserCryptoRequest, UpdateKdfResponse, UpdatePasswordResponse,
++        InitUserCryptoRequest, MakeAccountKeysResponse, ReinitUserCryptoRequest, UpdateKdfResponse,
++        UpdatePasswordResponse,
+     },
+ };
+ use bitwarden_crypto::{EncString, Kdf, RotateableKeySet, UnsignedSharedKey};
+@@ -124,4 +125,9 @@
+         )?;
+         Ok(key_id.map(|id| id.iter().map(|byte| format!("{byte:02x}")).collect()))
+     }
++
++    /// Creates V2 account keys and returns them. It sends nothing and does not change this client.
++    pub fn make_account_keys(&self) -> Result<MakeAccountKeysResponse> {
++        Ok(self.0.make_account_keys()?)
++    }
+ }
+--- a/crates/bitwarden-uniffi/src/error.rs	2026-12-09 03:31:24
++++ b/crates/bitwarden-uniffi/src/error.rs	2026-12-26 11:00:00
+@@ -26,6 +26,8 @@
+     #[error(transparent)]
+     MobileCrypto(#[from] bitwarden_core::key_management::crypto::CryptoClientError),
+     #[error(transparent)]
++    MakeKeys(#[from] bitwarden_core::key_management::crypto::MakeKeysError),
++    #[error(transparent)]
+     ReinitUserCrypto(#[from] bitwarden_core::key_management::crypto::ReinitUserCryptoError),
+     #[error(transparent)]
+     AuthValidate(#[from] bitwarden_core::auth::AuthValidateError),
+--- a/crates/bitwarden-core/src/key_management/crypto_client.rs	2026-12-09 03:31:24
++++ b/crates/bitwarden-core/src/key_management/crypto_client.rs	2026-12-26 08:52:28
+@@ -8,10 +8,10 @@
+ 
+ use super::crypto::{
+     DeriveKeyConnectorError, DeriveKeyConnectorRequest, EnrollAdminPasswordResetError,
+-    MakeJitMasterPasswordRegistrationResponse, MakeKeyConnectorRegistrationResponse,
+-    MakeUserMasterPasswordRegistrationResponse, derive_key_connector,
+-    make_user_jit_master_password_registration, make_user_key_connector_registration,
+-    make_user_password_registration,
++    MakeAccountKeysResponse, MakeJitMasterPasswordRegistrationResponse,
++    MakeKeyConnectorRegistrationResponse, MakeUserMasterPasswordRegistrationResponse,
++    derive_key_connector, make_account_keys, make_user_jit_master_password_registration,
++    make_user_key_connector_registration, make_user_password_registration,
+ };
+ #[cfg(any(feature = "uniffi", feature = "wasm"))]
+ use crate::key_management::crypto::{
+@@ -149,6 +149,12 @@
+     ) -> Result<Option<Vec<u8>>, CryptoClientError> {
+         let symmetric_key = SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(key))?;
+         Ok(symmetric_key.key_id().map(|id| id.as_slice().to_vec()))
++    }
++
++    /// Creates V2 account keys and returns them. It sends nothing and does not change this client;
++    /// the caller stores the user key under protection of its own.
++    pub fn make_account_keys(&self) -> Result<MakeAccountKeysResponse, MakeKeysError> {
++        make_account_keys(&self.client)
+     }
+ }
+ 
+--- a/crates/bitwarden-core/src/key_management/crypto.rs	2026-12-09 03:31:24
++++ b/crates/bitwarden-core/src/key_management/crypto.rs	2026-12-26 08:52:28
+@@ -1041,6 +1041,49 @@
+         master_password_authentication_data,
+         account_keys_request,
+         user_key,
++    })
++}
++
++/// New V2 account keys from [`CryptoClient::make_account_keys`](super::CryptoClient::make_account_keys).
++#[derive(Serialize, Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
++#[bitwarden_ffi::wasm_record]
++pub struct MakeAccountKeysResponse {
++    /// The unwrapped user key, encoded and padded as the SDK reads it back
++    pub user_key: B64,
++    /// The id of the user key, 32 lowercase hex characters
++    pub user_key_id: String,
++    /// The wrapped account cryptographic state, for `initialize_user_crypto`
++    pub account_cryptographic_state: WrappedAccountCryptographicState,
++    /// The server's `AccountKeysRequestModel` for the same keys, as JSON
++    pub account_keys: String,
++}
++
++/// Creates V2 account keys, without a password, a device key or a request to the server
++pub(crate) fn make_account_keys(client: &Client) -> Result<MakeAccountKeysResponse, MakeKeysError> {
++    let mut ctx = client.internal.get_key_store().context_mut();
++    let (user_key_slot, account_cryptographic_state) =
++        WrappedAccountCryptographicState::make(&mut ctx)
++            .map_err(MakeKeysError::AccountCryptographyInitialization)?;
++
++    #[expect(deprecated)]
++    let user_key = ctx.dangerous_get_symmetric_key(user_key_slot)?.to_owned();
++    let user_key_id = user_key
++        .key_id()
++        .ok_or(MakeKeysError::RequestModelCreation)?
++        .to_string();
++
++    let account_keys = account_cryptographic_state
++        .to_request_model(&user_key_slot, &mut ctx)
++        .map_err(|_| MakeKeysError::RequestModelCreation)?;
++
++    Ok(MakeAccountKeysResponse {
++        user_key: user_key.to_base64(),
++        user_key_id,
++        account_cryptographic_state,
++        account_keys: serde_json::to_string(&account_keys)
++            .map_err(|_| MakeKeysError::RequestModelCreation)?,
+     })
+ }
+ 
+@@ -2447,4 +2490,54 @@
+ 
+         assert_eq!(retrieved_symmetric_key, decrypted_user_key);
+     }
++
++    #[tokio::test]
++    async fn test_make_account_keys() {
++        let made = Client::new(None).crypto().make_account_keys().unwrap();
++        assert!(matches!(
++            made.account_cryptographic_state,
++            WrappedAccountCryptographicState::V2 { .. }
++        ));
++        // The length of a keyring envelope depends on this one.
++        assert_eq!(made.user_key.as_bytes().len(), 69);
++        assert_eq!(made.user_key_id.len(), 32);
++        assert!(
++            made.user_key_id
++                .bytes()
++                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
++        );
++
++        let keys: serde_json::Value = serde_json::from_str(&made.account_keys).unwrap();
++        let pair = &keys["publicKeyEncryptionKeyPair"];
++        assert!(pair["wrappedPrivateKey"].is_string() && pair["signedPublicKey"].is_string());
++        // An RSA-2048 public key, never another kind
++        let public_key: B64 = pair["publicKey"].as_str().unwrap().parse().unwrap();
++        assert_eq!(public_key.as_bytes().len(), 294);
++        assert!(keys["signatureKeyPair"]["wrappedSigningKey"].is_string());
++        assert!(keys["signatureKeyPair"]["verifyingKey"].is_string());
++        assert_eq!(keys["signatureKeyPair"]["signatureAlgorithm"], "mldsa44");
++        assert!(keys["securityState"]["securityState"].is_string());
++        assert_eq!(keys["securityState"]["securityVersion"], 2);
++
++        // Another client opens the account with what this one returned.
++        let client = Client::new(None);
++        client
++            .crypto()
++            .initialize_user_crypto(InitUserCryptoRequest {
++                user_id: Some(UserId::new_v4()),
++                kdf_params: Kdf::default_pbkdf2(),
++                email: TEST_USER_EMAIL.into(),
++                account_cryptographic_state: made.account_cryptographic_state,
++                method: InitUserCryptoMethod::DecryptedKey {
++                    decrypted_user_key: made.user_key.to_string(),
++                },
++                upgrade_token: None,
++            })
++            .await
++            .unwrap();
++        assert_eq!(
++            client.crypto().get_user_encryption_key().await.unwrap(),
++            made.user_key
++        );
++    }
+ }

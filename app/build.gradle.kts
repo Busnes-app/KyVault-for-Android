@@ -188,6 +188,13 @@ configure<ApplicationExtension> {
         execution = "ANDROIDX_TEST_ORCHESTRATOR"
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            // The SDK that `scripts/build-sdk.sh --host-only` builds, for the tests that run it.
+            it.systemProperty(
+                "jna.library.path",
+                rootDir.resolve(".sdk-build/sdk-internal/target/debug").path,
+            )
+        }
     }
     lint {
         disable += listOf(
@@ -348,6 +355,8 @@ dependencies {
     testImplementation(libs.google.hilt.android.testing)
     testImplementation(platform(libs.junit.bom))
     testRuntimeOnly(libs.junit.platform.launcher)
+    // The SDK brings JNA for Android only. The jar has the native part for the host.
+    testRuntimeOnly(variantOf(libs.jna) { artifactType("jar") })
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit.vintage)
     testImplementation(libs.kotlinx.coroutines.test)

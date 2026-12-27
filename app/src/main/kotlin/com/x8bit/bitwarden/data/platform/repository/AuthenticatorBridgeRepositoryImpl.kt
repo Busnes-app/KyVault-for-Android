@@ -4,6 +4,7 @@ import com.bitwarden.authenticatorbridge.model.SharedAccountData
 import com.bitwarden.core.InitOrgCryptoRequest
 import com.bitwarden.core.InitUserCryptoMethod
 import com.bitwarden.core.InitUserCryptoRequest
+import com.bitwarden.core.WrappedAccountCryptographicState
 import com.bitwarden.core.data.repository.error.MissingPropertyException
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.core.data.util.flatMap
@@ -20,6 +21,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.data.vault.repository.util.toVaultUnlockResult
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
+import com.x8bit.bitwarden.ky.keyring.requiresV2AccountKeys
 
 /**
  * Default implementation of [AuthenticatorBridgeRepository].
@@ -161,6 +163,14 @@ class AuthenticatorBridgeRepositoryImpl(
             ?: return VaultUnlockResult.InvalidStateError(
                 error = MissingPropertyException("Account Cryptographic State"),
             )
+        val requiresV2 = authDiskSource.requiresV2AccountKeys(userId = userId)
+        if (requiresV2 && accountCryptographicState !is WrappedAccountCryptographicState.V2) {
+            return VaultUnlockResult.InvalidStateError(
+                error = IllegalStateException(
+                    "This account only opens with complete V2 account keys.",
+                ),
+            )
+        }
 
         return scopedVaultSdkSource
             .initializeCrypto(
@@ -175,6 +185,7 @@ class AuthenticatorBridgeRepositoryImpl(
                     ),
                     upgradeToken = authDiskSource
                         .getV2UpgradeToken(userId = userId)
+                        ?.takeUnless { requiresV2 }
                         ?.toV2UpgradeToken(),
                 ),
             )

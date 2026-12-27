@@ -429,7 +429,7 @@ object VaultKeyringProtocol {
         return subkey
     }
 
-    /** Encodes a raw 64-byte user key to the standard Base64 string Bitwarden SDK expects. */
+    /** Encodes a raw 69-byte user key to the standard Base64 string Bitwarden SDK expects. */
     fun encodeSdkDecryptedUserKey(userKey: ByteArray): String {
         require(userKey.size == KeyringUserKeyEnvelope.USER_KEY_BYTES) {
             "User key must be ${KeyringUserKeyEnvelope.USER_KEY_BYTES} bytes"
@@ -437,7 +437,7 @@ object VaultKeyringProtocol {
         return Base64.getEncoder().encodeToString(userKey)
     }
 
-    /** Decodes a Base64-encoded 64-byte Bitwarden user key from the SDK or envelope flow. */
+    /** Decodes a Base64-encoded 69-byte Bitwarden user key from the SDK or envelope flow. */
     fun decodeSdkDecryptedUserKey(encoded: String): ByteArray {
         val raw = Base64.getDecoder().decode(encoded)
         require(raw.size == KeyringUserKeyEnvelope.USER_KEY_BYTES) {

@@ -23,7 +23,7 @@ dependencyResolutionManagement {
                 mavenLocal(),
             )
             filter {
-                includeVersion("com.bitwarden", "sdk-android", "4.0.0-10849-569e7756-ky")
+                includeVersion("com.bitwarden", "sdk-android", "4.0.0-10849-569e7756-ky.1")
             }
         }
         google()

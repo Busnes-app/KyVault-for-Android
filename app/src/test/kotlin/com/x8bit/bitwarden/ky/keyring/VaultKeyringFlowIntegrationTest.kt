@@ -18,6 +18,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -183,7 +184,7 @@ class VaultKeyringFlowIntegrationTest {
         val redirectUri = "$origin/auth/android/callback"
 
         val subkey = ByteArray(32) { (it + 33).toByte() }
-        val winnerUserKey = ByteArray(64) { (0xA0 + it).toByte() }
+        val winnerUserKey = ByteArray(69) { (0xA0 + it).toByte() }
         val winnerEnvelopeB64 = Base64.getEncoder().encodeToString(
             KeyringUserKeyEnvelope.seal(subkey, winnerUserKey, testOrgId, testKyUserId, 1),
         )
@@ -294,14 +295,16 @@ class VaultKeyringFlowIntegrationTest {
             assertTrue(accepted)
 
             val outcome = flowManager.completeKeyringUnlock(
+                verifyAccountKeys = { _, _ -> true },
                 accessToken = mockJwtForSubject(testVaultUserUuid),
                 vaultUserUuid = testVaultUserUuid,
                 expectedFlowEpoch = startEpoch,
                 generateFirstOpenKeys = {
                     VaultKeyringFlowManager.GeneratedAccountKeys(
-                        userKey = ByteArray(64) { 0x55 },
-                        publicKey = "rsa-pub",
-                        encryptedPrivateKey = "rsa-priv",
+                        userKey = ByteArray(69) { 0x55 },
+                        userKeyId = "key-id",
+                        accountKeys = Json.parseToJsonElement(testAccountKeysJson("7.new")),
+                        cryptographicState = testV2State("7.new"),
                     )
                 },
             )
@@ -598,7 +601,7 @@ class VaultKeyringFlowIntegrationTest {
             val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
             userKeyStore.commitSave(
                 authenticatedCipher = encReady.cipher,
-                userKey = ByteArray(64) { 0x42 },
+                userKey = ByteArray(69) { 0x42 },
                 scope = metadata.toRecordScope("org.kysecurity.vault"),
             )
             assertTrue(userKeyStore.hasCachedRecord())
@@ -640,7 +643,7 @@ class VaultKeyringFlowIntegrationTest {
             val encReady2 = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
             userKeyStore.commitSave(
                 authenticatedCipher = encReady2.cipher,
-                userKey = ByteArray(64) { 0x43 },
+                userKey = ByteArray(69) { 0x43 },
                 scope = metadata.toRecordScope("org.kysecurity.vault"),
             )
             flowManager.wipeForTier1(testVaultUserUuid)
@@ -680,7 +683,7 @@ class VaultKeyringFlowIntegrationTest {
         accountStore.saveMetadata(metaB)
 
         val scopeB = metaB.toRecordScope("org.kysecurity.vault")
-        val keyB = ByteArray(64) { (0x30 + it).toByte() }
+        val keyB = ByteArray(69) { (0x30 + it).toByte() }
         val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(userKeyStore.commitSave(encReady.cipher, keyB, scopeB))
 
@@ -742,8 +745,8 @@ class VaultKeyringFlowIntegrationTest {
         )
         val scopeA = metaA.toRecordScope("org.kysecurity.vault")
         val scopeB = metaB.toRecordScope("org.kysecurity.vault")
-        val keyA = ByteArray(64) { (0x11 + it).toByte() }
-        val keyB = ByteArray(64) { (0x22 + it).toByte() }
+        val keyA = ByteArray(69) { (0x11 + it).toByte() }
+        val keyB = ByteArray(69) { (0x22 + it).toByte() }
 
         val flowManager = VaultKeyringFlowManager(
             lifecycleGate = VaultKeyringLifecycleGate(),
@@ -843,6 +846,7 @@ class VaultKeyringFlowIntegrationTest {
             )
             monotonicMs += VaultKeyringProtocol.SEED_TTL_MS + 1L
             val expiredOutcome = clockFlowManager.completeKeyringUnlock(
+                verifyAccountKeys = { _, _ -> true },
                 accessToken = mockJwtForSubject(testVaultUserUuid),
                 vaultUserUuid = testVaultUserUuid,
                 expectedFlowEpoch = clockEpoch,
@@ -894,6 +898,7 @@ class VaultKeyringFlowIntegrationTest {
                 "Scheduled TTL wipe must expire ReadyForTokenExchange with SEED_MISSING, got $eventAfterTtl",
             )
             val afterTimerOutcome = timerFlowManager.completeKeyringUnlock(
+                verifyAccountKeys = { _, _ -> true },
                 accessToken = mockJwtForSubject(testVaultUserUuid),
                 vaultUserUuid = testVaultUserUuid,
                 expectedFlowEpoch = timerEpoch,
@@ -992,6 +997,7 @@ class VaultKeyringFlowIntegrationTest {
                 ).await(),
             )
             val claimOutcome = flowManager.completeKeyringUnlock(
+                verifyAccountKeys = { _, _ -> true },
                 accessToken = mockJwtForSubject(testVaultUserUuid),
                 vaultUserUuid = testVaultUserUuid,
                 expectedFlowEpoch = claimEpoch,
@@ -1051,7 +1057,7 @@ class VaultKeyringFlowIntegrationTest {
             assertTrue(
                 userKeyStore.commitSave(
                     authenticatedCipher = encReady.cipher,
-                    userKey = ByteArray(64) { 0x51 },
+                    userKey = ByteArray(69) { 0x51 },
                     scope = metaA.toRecordScope("org.kysecurity.vault"),
                 ),
             )

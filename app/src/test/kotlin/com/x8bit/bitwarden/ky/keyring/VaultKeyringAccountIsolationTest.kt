@@ -242,6 +242,7 @@ class VaultKeyringAccountIsolationTest {
                 prefs.failNextCommit.set(true)
                 val postCommitCalled = AtomicBoolean(false)
                 val outcome = flowManager.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch,
@@ -292,6 +293,7 @@ class VaultKeyringAccountIsolationTest {
                     var filesInGate = emptyList<String>()
                     val outcome = runCatching {
                         flowManager.completeKeyringUnlock(
+                            verifyAccountKeys = { _, _ -> true },
                             accessToken = mockJwtForSubject(testVaultUserUuid),
                             vaultUserUuid = testVaultUserUuid,
                             expectedFlowEpoch = epoch,
@@ -345,6 +347,7 @@ class VaultKeyringAccountIsolationTest {
                 val epoch = harness.runStartAndCallback(flowManager)
                 val commitHookCalled = AtomicBoolean(false)
                 val outcome = flowManager.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch,
@@ -421,6 +424,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 val epoch = harness.runStartAndCallback(flowManager)
                 val outcome = flowManager.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch,
@@ -466,6 +470,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 val epoch2 = harness.runStartAndCallback(fm2)
                 val failOutcome = fm2.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch2,
@@ -513,6 +518,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 val epoch1 = harness.runStartAndCallback(fm1)
                 val okOutcome = fm1.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch1,
@@ -537,6 +543,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 val epoch2 = harness.runStartAndCallback(fm2)
                 val throwOutcome = fm2.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch2,
@@ -561,6 +568,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 val epoch3 = harness.runStartAndCallback(fm3)
                 val nonEmptyOutcome = fm3.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch3,
@@ -617,6 +625,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 val epoch1 = harness.runStartAndCallback(fm1)
                 val out1 = fm1.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch1,
@@ -654,6 +663,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 val epoch2 = harness.runStartAndCallback(fm2)
                 val out2 = fm2.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch2,
@@ -692,6 +702,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 val epoch3 = harness.runStartAndCallback(fm3)
                 val out3 = fm3.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch3,
@@ -736,6 +747,7 @@ class VaultKeyringAccountIsolationTest {
                 )
                 val epoch = harness.runStartAndCallback(flowManager)
                 val outcome = flowManager.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch,
@@ -819,6 +831,7 @@ class VaultKeyringAccountIsolationTest {
 
                 // Wrong JWT subject rejected before consuming callback.
                 val wrongSub = flowManager.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject("99999999-9999-4999-8999-999999999999"),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch,
@@ -831,6 +844,7 @@ class VaultKeyringAccountIsolationTest {
 
                 // Wrong epoch rejected without consuming callback.
                 val wrongEpoch = flowManager.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch + 99L,
@@ -854,6 +868,7 @@ class VaultKeyringAccountIsolationTest {
                     firstOutcome.set(
                         runBlocking {
                             flowManager.completeKeyringUnlock(
+                                verifyAccountKeys = { _, _ -> true },
                                 accessToken = mockJwtForSubject(testVaultUserUuid),
                                 vaultUserUuid = testVaultUserUuid,
                                 expectedFlowEpoch = epoch,
@@ -868,6 +883,7 @@ class VaultKeyringAccountIsolationTest {
                     secondOutcome.set(
                         runBlocking {
                             flowManager.completeKeyringUnlock(
+                                verifyAccountKeys = { _, _ -> true },
                                 accessToken = mockJwtForSubject(testVaultUserUuid),
                                 vaultUserUuid = testVaultUserUuid,
                                 expectedFlowEpoch = epoch,
@@ -926,6 +942,7 @@ class VaultKeyringAccountIsolationTest {
                     outcomeRef.set(
                         runBlocking {
                             flowManager.completeKeyringUnlock(
+                                verifyAccountKeys = { _, _ -> true },
                                 accessToken = mockJwtForSubject(testVaultUserUuid),
                                 vaultUserUuid = testVaultUserUuid,
                                 expectedFlowEpoch = epoch,
@@ -993,6 +1010,7 @@ class VaultKeyringAccountIsolationTest {
                     outcomeRef.set(
                         runBlocking {
                             flowManager.completeKeyringUnlock(
+                                verifyAccountKeys = { _, _ -> true },
                                 accessToken = mockJwtForSubject(testVaultUserUuid),
                                 vaultUserUuid = testVaultUserUuid,
                                 expectedFlowEpoch = epoch1,
@@ -1108,6 +1126,7 @@ class VaultKeyringAccountIsolationTest {
                     "Expected TTL timer to expire acceptedCallback, got $event",
                 )
                 val outcome = flowManager.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = epoch,
@@ -1256,6 +1275,7 @@ class VaultKeyringAccountIsolationTest {
                 accountStore.beginOrdinaryLogin(testVaultUserUuid.uppercase())
                 val blockedEpoch = server.runStartAndCallback(flowManager)
                 val blockedOutcome = flowManager.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid),
                     vaultUserUuid = testVaultUserUuid,
                     expectedFlowEpoch = blockedEpoch,
@@ -1272,6 +1292,7 @@ class VaultKeyringAccountIsolationTest {
                 accountStore.endOrdinaryLogin(testVaultUserUuid)
                 val okEpoch = server.runStartAndCallback(flowManager)
                 val okOutcome = flowManager.completeKeyringUnlock(
+                    verifyAccountKeys = { _, _ -> true },
                     accessToken = mockJwtForSubject(testVaultUserUuid.uppercase()),
                     vaultUserUuid = testVaultUserUuid.uppercase(),
                     expectedFlowEpoch = okEpoch,
@@ -1418,7 +1439,7 @@ class VaultKeyringAccountIsolationTest {
         val issuer: String = origin
         val redirectUri: String = "$origin/auth/android/callback"
         val subkey = ByteArray(32) { (it + 17).toByte() }
-        val userKey = ByteArray(64) { (0xA0 + it).toByte() }
+        val userKey = ByteArray(69) { (0xA0 + it).toByte() }
         private val envelopeB64 = Base64.getEncoder().encodeToString(
             KeyringUserKeyEnvelope.seal(subkey, userKey, orgId, kyUserId, 1),
         )
