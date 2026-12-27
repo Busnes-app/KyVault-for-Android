@@ -350,7 +350,8 @@ class VaultKeyringSignInCoordinator(
      * superseded Keystore alias cleanup run OUTSIDE [lifecycleGate]; only the final eligibility
      * check and atomic pointer rename run inside [lifecycleGate] so a concurrent logout, account
      * removal, revocation, lock, switch, or cancel prevents persisting the key without blocking
-     * the gate on Keystore IPC or disk I/O. Always wipes the staged key in `finally`.
+     * the gate on Keystore IPC or disk I/O. The key is wiped as soon as it is encrypted, and on every
+     * other way out.
      */
     @Suppress("ReturnCount")
     fun commitBiometricCacheSave(offer: SignInState.OfferBiometricCacheSave): Boolean {
@@ -358,10 +359,12 @@ class VaultKeyringSignInCoordinator(
         return try {
             val userId = pending.verifiedKey.vaultUserUuid
             if (!isBiometricSaveStillEligible(pending, userId)) {
+                pending.wipeAndCancel()
                 userKeyStore.cancelSave(pending.cipher)
                 return false
             }
             val rawKey = pending.verifiedKey.copyRawKeyBytes()
+            pending.wipeAndCancel()
             val staged = try {
                 userKeyStore.stageSaveOutsideGate(
                     authenticatedCipher = pending.cipher,
@@ -421,8 +424,8 @@ class VaultKeyringSignInCoordinator(
 
     /**
      * The person answered "Not now" to [offer]: as [skipBiometricCacheSave], and later sign-ins
-     * to this account don't ask again. The answer counts only for the sign-in it was given in,
-     * and not once a newer offer or Account security has asked again.
+     * to this account don't ask again, also one that has already begun. The answer is dropped if
+     * the account was signed out, or a newer offer or Account security has asked again.
      */
     fun declineBiometricCacheSave(offer: SignInState.OfferBiometricCacheSave) {
         val choice = deviceUnlockChoices.get()
@@ -513,6 +516,7 @@ class VaultKeyringSignInCoordinator(
                 recordScope == null ||
                 !canStoreKeyOfOpenAccount(unlockSnapshot)
             ) {
+                rawKey?.fill(0)
                 userKeyStore.cancelSave(prepared.cipher)
                 return@withContext false
             }
@@ -521,6 +525,7 @@ class VaultKeyringSignInCoordinator(
                 userKey = rawKey,
                 scope = recordScope,
             ) ?: return@withContext false
+            rawKey.fill(0)
             val published = lifecycleGate.withGate {
                 canStoreKeyOfOpenAccount(unlockSnapshot) &&
                     userKeyStore.publishStagedSaveInsideGate(staged)
@@ -1162,8 +1167,8 @@ class VaultKeyringSignInCoordinator(
 
     private fun clearPendingBiometricSave() {
         val removed = takePendingBiometricSaveIf { true } ?: return
-        userKeyStore.cancelSave(removed.cipher)
         removed.wipeAndCancel()
+        scope.launch { userKeyStore.cancelSave(removed.cipher) }
     }
 
     private fun clearPendingBiometricSaveIf(isMatch: (vaultUserUuid: String) -> Boolean) {
@@ -1176,9 +1181,9 @@ class VaultKeyringSignInCoordinator(
 
     private fun endPendingBiometricSaveIf(isMatch: (PendingBiometricSave) -> Boolean) {
         val removed = takePendingBiometricSaveIf(isMatch) ?: return
-        userKeyStore.cancelSave(removed.cipher)
         removed.wipeAndCancel()
         closeBiometricOffer(removed.sessionId)
+        scope.launch { userKeyStore.cancelSave(removed.cipher) }
     }
 
     private fun takePendingBiometricSaveIf(

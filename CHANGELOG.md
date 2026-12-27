@@ -25,7 +25,7 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 ### Fixed
 - An account without a password field on the lock screen now reads "Vault is locked" there.
 - Account security: deleting the account has a card of its own, away from "Log out".
-- Krotri accounts: "Not now" counts only for the sign-in it was given in, a late answer to an earlier prompt changes nothing about a newer one, and the app deletes an unused key in the background.
+- Krotri accounts: a "Not now" that comes after a log out or a newer choice isn't stored, a late answer to an earlier prompt changes nothing about a newer one, and the app deletes an unused key in the background.
 - Krotri accounts: the offer to unlock with fingerprint or device PIN and messages about a sign-in appear only for the account they belong to. If you cancel the prompt after "Enable", the app says that device unlock is off.
 - Krotri accounts: a new personal item can be saved.
 - Krotri accounts: the app no longer closes when the browser hands the sign-in back to it.

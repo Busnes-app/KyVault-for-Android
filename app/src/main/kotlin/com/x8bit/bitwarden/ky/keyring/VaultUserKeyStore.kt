@@ -128,7 +128,7 @@ class VaultUserKeyStore(
     private val lock = Any()
     private var pendingSaveAlias: String? = null
 
-    // Names the newest prepared save until it is wiped, also while it is being written.
+    // Names the newest prepared save until it has ended, also while it is being written.
     private var latestSaveCipher: Cipher? = null
     private val _changesFlow = MutableStateFlow(0L)
 
@@ -401,6 +401,7 @@ class VaultUserKeyStore(
         val staged = pendingSaveAlias ?: return@synchronized
         if (preparedCipher !== latestSaveCipher) return@synchronized
         pendingSaveAlias = null
+        latestSaveCipher = null
         val pointer = readPointerLocked()
         if (staged != pointer.alias || !hasActiveRecordLocked(pointer)) {
             runCatching { keyStoreBackend.deleteKey(staged) }
@@ -562,6 +563,7 @@ class VaultUserKeyStore(
         synchronized(lock) {
             // A newer save has its key under the other alias by now.
             if (staged.preparedCipher === latestSaveCipher) {
+                latestSaveCipher = null
                 runCatching { keyStoreBackend.deleteKey(otherAlias(staged.targetAlias)) }
             }
             runCatching { primaryRecordFile.delete() }
@@ -579,6 +581,7 @@ class VaultUserKeyStore(
         runCatching { staged.tmpFile.delete() }
         synchronized(lock) {
             if (staged.preparedCipher !== latestSaveCipher) return
+            latestSaveCipher = null
             val pointer = readPointerLocked()
             if (staged.targetAlias != pointer.alias || !hasActiveRecordLocked(pointer)) {
                 runCatching { keyStoreBackend.deleteKey(staged.targetAlias) }
@@ -647,7 +650,7 @@ class VaultUserKeyStore(
         }
         val activeAlias = pointer.alias
         // If no save is in progress, clean up any orphaned staging key/file from a prior process death.
-        if (pendingSaveAlias == null) {
+        if (latestSaveCipher == null) {
             val staleAlias = otherAlias(activeAlias)
             runCatching { keyStoreBackend.deleteKey(staleAlias) }
             runCatching { recordFileFor(staleAlias).delete() }

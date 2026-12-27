@@ -2524,6 +2524,50 @@ class VaultKeyringSignInCoordinatorTest {
     }
 
     @Test
+    fun `the key of an offer is wiped before its Keystore key is deleted`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val fake = FakeKeyStoreBackend()
+        var heldKey: KeyringVerifiedUserKey? = null
+        val wasWipedAtDelete = mutableListOf<Boolean>()
+        val backend = object : VaultUserKeyStore.KeyStoreBackend by fake {
+            override fun deleteKey(alias: String) {
+                heldKey?.let { key ->
+                    wasWipedAtDelete += runCatching { key.copyRawKeyBytes() }.isFailure
+                }
+                fake.deleteKey(alias)
+            }
+        }
+        val io = HoldableDispatcher()
+        val h = createHarness(keyStoreBackend = backend, ioDispatcher = io)
+
+        // Cancelling only wipes; the Keystore isn't called on this thread.
+        signInToCacheOffer(h)
+        heldKey = h.coordinator.heldOfferKey()
+        io.isHolding = true
+        h.coordinator.cancelSignIn()
+        assertTrue(wasWipedAtDelete.isEmpty())
+        assertTrue(runCatching { heldKey?.copyRawKeyBytes() }.isFailure)
+        io.isHolding = false
+        assertTrue(io.runHeld() > 0)
+        assertEquals(setOf(true), wasWipedAtDelete.toSet())
+
+        // Saving wipes it before the superseded key is deleted.
+        heldKey = null
+        wasWipedAtDelete.clear()
+        val offer = signInToCacheOffer(h)
+        heldKey = h.coordinator.heldOfferKey()
+        assertTrue(h.coordinator.commitBiometricCacheSave(offer))
+        assertEquals(setOf(true), wasWipedAtDelete.toSet())
+    }
+
+    /** The key held for the offer on display. */
+    private fun VaultKeyringSignInCoordinator.heldOfferKey(): KeyringVerifiedUserKey {
+        fun Any.read(name: String): Any =
+            javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)!!
+        return read("pendingBiometricSave").read("verifiedKey") as KeyringVerifiedUserKey
+    }
+
+    @Test
     fun `the end of an offer leaves a newer save of Account security alone`() = runBlocking {
         serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
         val ends = listOf<(Harness, VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave) -> Unit>(

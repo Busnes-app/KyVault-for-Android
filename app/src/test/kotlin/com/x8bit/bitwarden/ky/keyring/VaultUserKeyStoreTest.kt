@@ -312,6 +312,42 @@ class VaultUserKeyStoreTest {
     }
 
     @Test
+    fun `preparing an unlock keeps the key of a save that is being written`() {
+        val backend = FakeKeyStoreBackend()
+        val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
+        val newKey = ByteArray(64) { 0x22 }
+        fun prepare() = (store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready).cipher
+        fun unlock() = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+        assertTrue(store.commitSave(prepare(), ByteArray(64) { 0x11 }, scope))
+
+        val staged = requireNotNull(store.stageSaveOutsideGate(prepare(), newKey, scope))
+        unlock()
+        assertTrue(store.publishStagedSaveInsideGate(staged))
+        // From here on the superseded key can't be deleted at the first try.
+        backend.isDeleteIgnored = true
+        assertTrue(store.finishPublishedSaveOutsideGate(staged))
+        val result = store.finishUnlock(unlock().cipher, scope)
+        assertArrayEquals(newKey, (result as VaultUserKeyStore.DecryptResult.Success).userKey)
+
+        // Once a save has ended, the next unlock deletes what it left behind.
+        fun assertLeftoverIsDeleted(end: () -> Unit) {
+            backend.isDeleteIgnored = true
+            end()
+            assertEquals(2, backend.keys.size)
+            backend.isDeleteIgnored = false
+            unlock()
+            assertEquals(1, backend.keys.size)
+        }
+        assertLeftoverIsDeleted {}
+        assertLeftoverIsDeleted { store.cancelSave(prepare()) }
+        assertLeftoverIsDeleted {
+            store.abortStagedSaveOutsideGate(
+                requireNotNull(store.stageSaveOutsideGate(prepare(), newKey, scope)),
+            )
+        }
+    }
+
+    @Test
     fun `successful re-save swaps to new key and deletes old alias`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
