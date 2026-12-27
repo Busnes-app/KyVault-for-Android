@@ -147,16 +147,21 @@ fun AccountSecurityScreen(
             is AccountSecurityEvent.ShowDeviceUnlockPrompt -> {
                 val onPromptFailed = {
                     viewModel.trySendAction(
-                        AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = true),
+                        AccountSecurityAction.DeviceUnlockPromptEnd(event.cipher, isFailure = true),
                     )
                 }
                 biometricsManager.promptBiometrics(
                     onSuccess = {
-                        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptSuccess(it))
+                        viewModel.trySendAction(
+                            AccountSecurityAction.DeviceUnlockPromptSuccess(event.cipher),
+                        )
                     },
                     onCancel = {
                         viewModel.trySendAction(
-                            AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = false),
+                            AccountSecurityAction.DeviceUnlockPromptEnd(
+                                cipher = event.cipher,
+                                isFailure = false,
+                            ),
                         )
                     },
                     onLockOut = onPromptFailed,

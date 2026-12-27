@@ -265,6 +265,53 @@ class VaultUserKeyStoreTest {
     }
 
     @Test
+    fun `an earlier save never replaces or removes a newer one`() {
+        val oldKey = ByteArray(64) { 0x11 }
+        val newKey = ByteArray(64) { 0x22 }
+        fun VaultUserKeyStore.prepare() =
+            (prepareSave() as VaultUserKeyStore.PrepareResult.Ready).cipher
+        fun VaultUserKeyStore.saveAndCheck(cipher: Cipher) {
+            assertTrue(commitSave(cipher, newKey, scope))
+            val ready = prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
+            val result = finishUnlock(ready.cipher, scope) as VaultUserKeyStore.DecryptResult.Success
+            assertArrayEquals(newKey, result.userKey)
+            wipe()
+        }
+        val store = VaultUserKeyStore(
+            recordDir = tempDir,
+            isDeviceSecure = { true },
+            keyStoreBackend = FakeKeyStoreBackend(),
+        )
+
+        // The earlier prompt succeeds late.
+        val late = store.prepare()
+        val afterLate = store.prepare()
+        assertFalse(store.commitSave(late, oldKey, scope))
+        store.saveAndCheck(afterLate)
+
+        // The earlier save was being written.
+        val written = requireNotNull(store.stageSaveOutsideGate(store.prepare(), oldKey, scope))
+        val afterWritten = store.prepare()
+        assertFalse(store.publishStagedSaveInsideGate(written))
+        store.abortStagedSaveOutsideGate(written)
+        assertFalse(written.tmpFile.exists())
+        store.saveAndCheck(afterWritten)
+
+        // The earlier save was stored, but not finished.
+        val stored = requireNotNull(store.stageSaveOutsideGate(store.prepare(), oldKey, scope))
+        assertTrue(store.publishStagedSaveInsideGate(stored))
+        val afterStored = store.prepare()
+        assertTrue(store.finishPublishedSaveOutsideGate(stored))
+        store.saveAndCheck(afterStored)
+
+        // Everything was deleted while it was being written.
+        val deleted = requireNotNull(store.stageSaveOutsideGate(store.prepare(), oldKey, scope))
+        store.wipe()
+        assertFalse(store.publishStagedSaveInsideGate(deleted))
+        assertFalse(store.hasCachedRecord())
+    }
+
+    @Test
     fun `successful re-save swaps to new key and deletes old alias`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)

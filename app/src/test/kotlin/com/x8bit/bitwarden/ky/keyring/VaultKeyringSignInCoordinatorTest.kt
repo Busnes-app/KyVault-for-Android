@@ -63,6 +63,8 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainCoroutineDispatcher
@@ -351,7 +353,7 @@ class VaultKeyringSignInCoordinatorTest {
             coVerify(exactly = 1) { h.vaultRepository.syncIfNecessary() }
 
             // Accepting optional biometric cache saves into VaultUserKeyStore and returns Idle.
-            assertTrue(h.coordinator.commitBiometricCacheSave(offer.cipher))
+            assertTrue(h.coordinator.commitBiometricCacheSave(offer))
             assertEquals(
                 VaultKeyringSignInCoordinator.SignInState.Idle,
                 h.coordinator.stateFlow.value,
@@ -382,7 +384,7 @@ class VaultKeyringSignInCoordinatorTest {
                 }
             }
 
-            h.coordinator.skipBiometricCacheSave()
+            h.coordinator.skipBiometricCacheSave(shownOffer(h))
             assertEquals(
                 VaultKeyringSignInCoordinator.SignInState.Idle,
                 h.coordinator.stateFlow.value,
@@ -422,7 +424,7 @@ class VaultKeyringSignInCoordinatorTest {
                 h.authDiskSource.getAccountCryptographicState(testUserUuid),
             )
             coVerify(exactly = 1) { h.vaultRepository.syncIfNecessary() }
-            h.coordinator.skipBiometricCacheSave()
+            h.coordinator.skipBiometricCacheSave(shownOffer(h))
         }
 
     @Test
@@ -452,7 +454,7 @@ class VaultKeyringSignInCoordinatorTest {
                 h.authDiskSource.getAccountCryptographicState(testUserUuid),
             )
             assertArrayEquals(ByteArray(64) { (0x70 + it).toByte() }, h.unlockedKeyBytes)
-            h.coordinator.skipBiometricCacheSave()
+            h.coordinator.skipBiometricCacheSave(shownOffer(h))
         }
 
     @Test
@@ -932,7 +934,7 @@ class VaultKeyringSignInCoordinatorTest {
                 invalidateDuringPrompt(h)
 
                 // User confirms the stale fingerprint prompt -> must NOT restore key to disk.
-                assertFalse(h.coordinator.commitBiometricCacheSave(offer.cipher))
+                assertFalse(h.coordinator.commitBiometricCacheSave(offer))
                 assertFalse(h.userKeyStore.hasCachedRecord())
                 assertFalse(h.userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
             }
@@ -1281,10 +1283,10 @@ class VaultKeyringSignInCoordinatorTest {
                     if (switchBackToADuringBiometricOffer) {
                         // Switching back B -> A through the real observer must invalidate B's pending save.
                         authDiskSource.userState = authDiskSource.userState?.copy(activeUserId = accountAId)
-                        assertFalse(coordinator.commitBiometricCacheSave(offer.cipher))
+                        assertFalse(coordinator.commitBiometricCacheSave(offer))
                         assertFalse(userKeyStore.hasCachedRecord())
                     } else {
-                        assertTrue(coordinator.commitBiometricCacheSave(offer.cipher))
+                        assertTrue(coordinator.commitBiometricCacheSave(offer))
                         assertTrue(userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
                     }
                 } finally {
@@ -1562,7 +1564,7 @@ class VaultKeyringSignInCoordinatorTest {
                     assertTrue(realLockManager.isVaultUnlocked(testUserUuid))
                     assertNotNull(authDiskSource.getAccountTokens(testUserUuid))
                     assertTrue(accountStore.hasValidKindRecord(testUserUuid))
-                    assertTrue(coordinator.commitBiometricCacheSave(offer.cipher))
+                    assertTrue(coordinator.commitBiometricCacheSave(offer))
                     assertTrue(userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
                 } finally {
                     recordDir.deleteRecursively()
@@ -1750,14 +1752,14 @@ class VaultKeyringSignInCoordinatorTest {
                         // Now flush paused observer: delivers stale (A -> B) then (B -> A).
                         observerScheduler.runCurrent()
                         assertEquals(accountAId, lifecycleGate.currentActiveUserIdInsideGate())
-                        assertFalse(coordinator.commitBiometricCacheSave(offer.cipher))
+                        assertFalse(coordinator.commitBiometricCacheSave(offer))
                         assertFalse(userKeyStore.hasCachedRecord())
                     } else {
                         // Flush paused observer LATE after commit & unlock finished -> must NOT invalidate B.
                         observerScheduler.runCurrent()
                         assertEquals(testUserUuid, lifecycleGate.currentActiveUserIdInsideGate())
                         assertTrue(realLockManager.isVaultUnlocked(testUserUuid))
-                        assertTrue(coordinator.commitBiometricCacheSave(offer.cipher))
+                        assertTrue(coordinator.commitBiometricCacheSave(offer))
                         assertTrue(userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
                     }
                 } finally {
@@ -2248,7 +2250,7 @@ class VaultKeyringSignInCoordinatorTest {
                 WrappedAccountCryptographicState.V1("2.recovered-profile-private-key"),
                 h.authDiskSource.getAccountCryptographicState(testUserUuid),
             )
-            h.coordinator.skipBiometricCacheSave()
+            h.coordinator.skipBiometricCacheSave(shownOffer(h))
         }
 
     @Test
@@ -2298,7 +2300,7 @@ class VaultKeyringSignInCoordinatorTest {
             assertArrayEquals(expectedKey, h.unlockedKeyBytes)
             assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
             assertFalse(h.accountStore.isKeyringAccount(backgroundAccountId))
-            assertTrue(h.coordinator.commitBiometricCacheSave(offer.cipher))
+            assertTrue(h.coordinator.commitBiometricCacheSave(offer))
             assertTrue(h.userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
         }
 
@@ -2311,6 +2313,7 @@ class VaultKeyringSignInCoordinatorTest {
         val authDiskSource: FakeAuthDiskSource,
         val environmentRepository: FakeEnvironmentRepository,
         val vaultRepository: VaultRepository,
+        val vaultEvents: MutableSharedFlow<VaultStateEvent>,
         var unlockedKeyBytes: ByteArray? = null,
     )
 
@@ -2330,7 +2333,7 @@ class VaultKeyringSignInCoordinatorTest {
             }
             val backend = FakeKeyStoreBackend()
             val h = createHarness(prefs = prefs, keyStoreBackend = backend)
-            assertTrue(h.coordinator.commitBiometricCacheSave(signInToCacheOffer(h).cipher))
+            assertTrue(h.coordinator.commitBiometricCacheSave(signInToCacheOffer(h)))
 
             h.accountStore.recordRefusal(testUserUuid)
             h.accountStore.recordSignOut(testUserUuid)
@@ -2346,7 +2349,7 @@ class VaultKeyringSignInCoordinatorTest {
             assertFalse(h.accountStore.isWipePending(testUserUuid))
             assertTrue(h.accountStore.pendingSignOuts().isEmpty())
             assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
-            assertTrue(h.coordinator.commitBiometricCacheSave(offer.cipher))
+            assertTrue(h.coordinator.commitBiometricCacheSave(offer))
             backend.isDecryptFailing = false
             assertTrue(
                 h.userKeyStore.prepareUnlock(testUserUuid, issuerOrigin)
@@ -2448,6 +2451,112 @@ class VaultKeyringSignInCoordinatorTest {
     }
 
     @Test
+    fun `an answer to an earlier offer leaves the current one alone`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val h = createHarness()
+        val earlier = signInToCacheOffer(h)
+        val current = signInToCacheOffer(h)
+
+        h.coordinator.skipBiometricCacheSave(earlier)
+        assertFalse(h.coordinator.commitBiometricCacheSave(earlier))
+
+        assertEquals(current, h.coordinator.stateFlow.value)
+        assertTrue(h.coordinator.commitBiometricCacheSave(current))
+        assertTrue(h.userKeyStore.hasCachedKeyFor(testUserUuid, issuerOrigin))
+    }
+
+    @Test
+    fun `not now is not stored over a newer choice`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val io = HoldableDispatcher()
+        val h = createHarness(ioDispatcher = io)
+        every { h.vaultRepository.isVaultUnlocked(testUserUuid) } returns true
+
+        // Asked again by a new sign-in before the answer was stored.
+        val first = signInToCacheOffer(h)
+        io.isHolding = true
+        h.coordinator.declineBiometricCacheSave(first)
+        io.isHolding = false
+        val second = signInToCacheOffer(h)
+        assertTrue(io.runHeld() > 0)
+        assertFalse(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
+        assertEquals(second, h.coordinator.stateFlow.value)
+
+        // Switched on in Account security before the answer was stored.
+        io.isHolding = true
+        h.coordinator.declineBiometricCacheSave(second)
+        io.isHolding = false
+        val prepared = h.coordinator.prepareDeviceUnlock(testUserUuid)
+            as DeviceUnlockPreparation.Ready
+        assertTrue(h.coordinator.enableDeviceUnlock(prepared))
+        assertTrue(io.runHeld() > 0)
+        assertFalse(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
+        assertTrue(h.coordinator.isDeviceUnlockEnabledFlow(testUserUuid).first())
+    }
+
+    @Test
+    fun `not now stored during a sign-in ends its offer before it is shown`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val fake = FakeKeyStoreBackend()
+        lateinit var h: Harness
+        val backend = object : VaultUserKeyStore.KeyStoreBackend by fake {
+            override fun generateKey(alias: String): SecretKey {
+                h.accountStore.setDeviceUnlockDeclined(testUserUuid, isDeclined = true)
+                return fake.generateKey(alias)
+            }
+        }
+        h = createHarness(keyStoreBackend = backend)
+
+        h.coordinator.startSignIn(allowLoopbackHttp = true)
+        assertTrue(
+            h.flowManager
+                .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                .await(),
+        )
+        h.coordinator.awaitNextExchangeForTest()
+
+        assertTrue(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
+        assertEquals(
+            VaultKeyringSignInCoordinator.SignInState.Idle,
+            h.coordinator.stateFlow.value,
+        )
+        assertFalse(fake.hasKey(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS))
+    }
+
+    @Test
+    fun `the end of an offer leaves a newer save of Account security alone`() = runBlocking {
+        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        val ends = listOf<(Harness, VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave) -> Unit>(
+            { h, offer -> assertFalse(h.coordinator.commitBiometricCacheSave(offer)) },
+            { h, _ -> h.coordinator.cancelSignIn() },
+            { h, _ ->
+                h.vaultEvents.tryEmit(VaultStateEvent.Locked(userId = testUserUuid))
+                runBlocking {
+                    awaitTrue {
+                        h.coordinator.stateFlow.value is VaultKeyringSignInCoordinator.SignInState.Idle
+                    }
+                }
+            },
+        )
+        ends.forEach { endOffer ->
+            val h = createHarness()
+            every { h.vaultRepository.isVaultUnlocked(testUserUuid) } returns true
+            val offer = signInToCacheOffer(h)
+            val prepared = h.coordinator.prepareDeviceUnlock(testUserUuid)
+                as DeviceUnlockPreparation.Ready
+
+            endOffer(h, offer)
+
+            assertTrue(h.coordinator.enableDeviceUnlock(prepared))
+            assertTrue(
+                h.userKeyStore.prepareUnlock(testUserUuid, issuerOrigin)
+                    is VaultUserKeyStore.PrepareResult.Ready,
+            )
+            h.userKeyStore.wipe()
+        }
+    }
+
+    @Test
     fun `an offer ends when another account is opened`() = runBlocking {
         serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
         val h = createHarness()
@@ -2460,7 +2569,7 @@ class VaultKeyringSignInCoordinatorTest {
                 it is VaultKeyringSignInCoordinator.SignInState.Idle
             }
         }
-        assertFalse(h.coordinator.commitBiometricCacheSave(offer.cipher))
+        assertFalse(h.coordinator.commitBiometricCacheSave(offer))
         assertFalse(h.userKeyStore.hasCachedRecord())
         assertFalse(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
     }
@@ -2510,7 +2619,7 @@ class VaultKeyringSignInCoordinatorTest {
 
         val prepared = h.coordinator.prepareDeviceUnlock(testUserUuid) as DeviceUnlockPreparation.Ready
         assertFalse(isEnabled.first())
-        assertTrue(h.coordinator.enableDeviceUnlock(prepared, prepared.cipher))
+        assertTrue(h.coordinator.enableDeviceUnlock(prepared))
 
         assertTrue(isEnabled.first())
         assertFalse(h.accountStore.isDeviceUnlockDeclined(testUserUuid))
@@ -2541,7 +2650,7 @@ class VaultKeyringSignInCoordinatorTest {
         val backend = FakeKeyStoreBackend()
         val h = createHarness(keyStoreBackend = backend)
         val offer = signInToCacheOffer(h)
-        assertTrue(h.coordinator.commitBiometricCacheSave(offer.cipher))
+        assertTrue(h.coordinator.commitBiometricCacheSave(offer))
         every { h.vaultRepository.isVaultUnlocked(testUserUuid) } returns true
 
         val prepared = h.coordinator.prepareDeviceUnlock(testUserUuid)
@@ -2571,7 +2680,7 @@ class VaultKeyringSignInCoordinatorTest {
 
                 duringPrompt(h)
 
-                assertFalse(h.coordinator.enableDeviceUnlock(prepared, prepared.cipher))
+                assertFalse(h.coordinator.enableDeviceUnlock(prepared))
                 assertFalse(h.userKeyStore.hasCachedRecord())
                 assertFalse(backend.hasKey(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS))
                 assertFalse(backend.hasKey(VaultUserKeyStore.ALT_KEYSTORE_ALIAS))
@@ -2606,6 +2715,10 @@ class VaultKeyringSignInCoordinatorTest {
         )
     }
 
+    private fun shownOffer(h: Harness) =
+        h.coordinator.stateFlow.value
+            as VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave
+
     private suspend fun signInAndDeclineOffer(h: Harness) {
         h.coordinator.declineBiometricCacheSave(signInToCacheOffer(h))
         awaitTrue { h.accountStore.isDeviceUnlockDeclined(testUserUuid) }
@@ -2636,6 +2749,7 @@ class VaultKeyringSignInCoordinatorTest {
         generatedSdkUserKeyB64: String = Base64.getEncoder().encodeToString(ByteArray(64) { 0x01 }),
         prefs: android.content.SharedPreferences = InMemoryPrefs(),
         keyStoreBackend: VaultUserKeyStore.KeyStoreBackend = FakeKeyStoreBackend(),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): Harness {
         val accountStore = VaultKeyringAccountStore(
             prefs = prefs,
@@ -2694,7 +2808,7 @@ class VaultKeyringSignInCoordinatorTest {
         val dispatchers = object : DispatcherManager {
             override val main: MainCoroutineDispatcher = Dispatchers.Main
             override val default: CoroutineDispatcher = Dispatchers.IO
-            override val io: CoroutineDispatcher = Dispatchers.IO
+            override val io: CoroutineDispatcher = ioDispatcher
             override val unconfined: CoroutineDispatcher = Dispatchers.Unconfined
         }
         val coordinator = VaultKeyringSignInCoordinator(
@@ -2724,6 +2838,7 @@ class VaultKeyringSignInCoordinatorTest {
             authDiskSource = authDiskSource,
             environmentRepository = environmentRepository,
             vaultRepository = vaultRepository,
+            vaultEvents = vaultEvents,
         )
         return harness
     }
@@ -3311,6 +3426,20 @@ class VaultKeyringSignInCoordinatorTest {
             val v = URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8.name())
             k to v
         }
+
+    /** Keeps back what is launched while [isHolding], until [runHeld]. */
+    private class HoldableDispatcher : CoroutineDispatcher() {
+        private val held = ConcurrentLinkedQueue<Runnable>()
+
+        @Volatile
+        var isHolding = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (isHolding) held.add(block) else Dispatchers.IO.dispatch(context, block)
+        }
+
+        fun runHeld(): Int = generateSequence { held.poll() }.onEach { it.run() }.count()
+    }
 
     private class FakeKeyStoreBackend : VaultUserKeyStore.KeyStoreBackend {
         private val keys = mutableMapOf<String, SecretKey>()

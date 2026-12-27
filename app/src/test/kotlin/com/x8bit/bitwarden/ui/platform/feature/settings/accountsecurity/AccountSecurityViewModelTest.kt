@@ -107,7 +107,7 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
     private val vaultKeyringSignInCoordinator: VaultKeyringSignInCoordinator = mockk {
         every { isDeviceUnlockEnabledFlow(DEFAULT_USER_ID) } returns mutableDeviceUnlockFlow
         coEvery { prepareDeviceUnlock(DEFAULT_USER_ID) } returns deviceUnlockPreparation
-        coEvery { enableDeviceUnlock(deviceUnlockPreparation, CIPHER) } returns true
+        coEvery { enableDeviceUnlock(deviceUnlockPreparation) } returns true
         coEvery { disableDeviceUnlock(DEFAULT_USER_ID) } returns true
         every { cancelDeviceUnlock(any()) } just runs
     }
@@ -951,15 +951,15 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
             viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
             assertEquals(AccountSecurityEvent.ShowDeviceUnlockPrompt(CIPHER), awaitItem())
         }
-        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.enableDeviceUnlock(any(), any()) }
+        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.enableDeviceUnlock(any()) }
         assertEquals(KEYRING_STATE, viewModel.stateFlow.value)
 
         viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptSuccess(CIPHER))
         // A second answer of the same prompt changes nothing.
         viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptSuccess(CIPHER))
-        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = true))
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(CIPHER, isFailure = true))
         coVerify(exactly = 1) {
-            vaultKeyringSignInCoordinator.enableDeviceUnlock(deviceUnlockPreparation, CIPHER)
+            vaultKeyringSignInCoordinator.enableDeviceUnlock(deviceUnlockPreparation)
         }
         verify(exactly = 0) { vaultKeyringSignInCoordinator.cancelDeviceUnlock(any()) }
 
@@ -979,19 +979,43 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
     fun `a device unlock prompt that does not succeed stores nothing`() = runTest {
         val viewModel = createViewModel(initialState = KEYRING_STATE)
         viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
-        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = false))
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(CIPHER, isFailure = false))
         verify(exactly = 1) {
             vaultKeyringSignInCoordinator.cancelDeviceUnlock(deviceUnlockPreparation)
         }
         assertNull(viewModel.stateFlow.value.dialog)
 
         viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
-        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(isFailure = true))
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(CIPHER, isFailure = true))
         verify(exactly = 2) {
             vaultKeyringSignInCoordinator.cancelDeviceUnlock(deviceUnlockPreparation)
         }
         assertDeviceUnlockError(viewModel, "could not be switched on")
-        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.enableDeviceUnlock(any(), any()) }
+        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.enableDeviceUnlock(any()) }
+    }
+
+    @Test
+    fun `an answer of an earlier device unlock prompt leaves the current one alone`() = runTest {
+        val currentCipher = mockk<Cipher>()
+        val current = mockk<DeviceUnlockPreparation.Ready> {
+            every { cipher } returns currentCipher
+        }
+        coEvery {
+            vaultKeyringSignInCoordinator.prepareDeviceUnlock(DEFAULT_USER_ID)
+        } returnsMany listOf(deviceUnlockPreparation, current)
+        coEvery { vaultKeyringSignInCoordinator.enableDeviceUnlock(current) } returns true
+        val viewModel = createViewModel(initialState = KEYRING_STATE)
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
+
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptEnd(CIPHER, isFailure = true))
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptSuccess(CIPHER))
+        verify(exactly = 0) { vaultKeyringSignInCoordinator.cancelDeviceUnlock(any()) }
+        coVerify(exactly = 0) { vaultKeyringSignInCoordinator.enableDeviceUnlock(any()) }
+        assertNull(viewModel.stateFlow.value.dialog)
+
+        viewModel.trySendAction(AccountSecurityAction.DeviceUnlockPromptSuccess(currentCipher))
+        coVerify(exactly = 1) { vaultKeyringSignInCoordinator.enableDeviceUnlock(current) }
     }
 
     @Test
@@ -1004,7 +1028,7 @@ class AccountSecurityViewModelTest : BaseViewModelTest() {
             DeviceUnlockPreparation.Unavailable,
             deviceUnlockPreparation,
         )
-        coEvery { vaultKeyringSignInCoordinator.enableDeviceUnlock(any(), any()) } returns false
+        coEvery { vaultKeyringSignInCoordinator.enableDeviceUnlock(any()) } returns false
         coEvery { vaultKeyringSignInCoordinator.disableDeviceUnlock(any()) } returns false
 
         viewModel.trySendAction(AccountSecurityAction.DeviceUnlockToggle(isEnabled = true))
