@@ -86,10 +86,10 @@ class VaultUserKeyStoreTest {
     }
 
     @Test
-    fun `round trip saves 93-byte record and unlocks under matching scope`() {
+    fun `round trip saves 98-byte record and unlocks under matching scope`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val userKey = ByteArray(64) { (it + 7).toByte() }
+        val userKey = ByteArray(69) { (it + 7).toByte() }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, userKey, scope))
@@ -104,7 +104,7 @@ class VaultUserKeyStoreTest {
     fun `scope mismatch wipes both record file and Keystore alias`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val userKey = ByteArray(64) { (it + 3).toByte() }
+        val userKey = ByteArray(69) { (it + 3).toByte() }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, userKey, scope))
@@ -120,7 +120,7 @@ class VaultUserKeyStoreTest {
     fun `A3b missing Keystore alias wipes record file and returns Invalidated`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val userKey = ByteArray(64) { 0x42 }
+        val userKey = ByteArray(69) { 0x42 }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, userKey, scope))
@@ -134,7 +134,7 @@ class VaultUserKeyStoreTest {
     fun `A3c KeyPermanentlyInvalidatedException wipes record file and alias`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val userKey = ByteArray(64) { 0x55 }
+        val userKey = ByteArray(69) { 0x55 }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, userKey, scope))
@@ -150,7 +150,7 @@ class VaultUserKeyStoreTest {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
-        assertTrue(store.commitSave(encReady.cipher, ByteArray(64) { 0x55 }, scope))
+        assertTrue(store.commitSave(encReady.cipher, ByteArray(69) { 0x55 }, scope))
         val invalidatedCipher = mockk<Cipher>(relaxed = true) {
             every { doFinal(any<ByteArray>()) } throws KeyPermanentlyInvalidatedException()
         }
@@ -167,7 +167,7 @@ class VaultUserKeyStoreTest {
     fun `key that the Keystore cannot read for a moment is kept and unlocks later`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val userKey = ByteArray(64) { 0x55 }
+        val userKey = ByteArray(69) { 0x55 }
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, userKey, scope))
 
@@ -201,7 +201,7 @@ class VaultUserKeyStoreTest {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
-        assertTrue(store.commitSave(encReady.cipher, ByteArray(64) { 0x55 }, scope))
+        assertTrue(store.commitSave(encReady.cipher, ByteArray(69) { 0x55 }, scope))
 
         assertTrue(store.wipeAndVerifyForAccount("vault-uuid-2"))
         assertTrue(store.hasCachedRecord())
@@ -220,7 +220,7 @@ class VaultUserKeyStoreTest {
         val backend = FakeKeyStoreBackend()
         var secure = true
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { secure }, keyStoreBackend = backend)
-        val userKey = ByteArray(64) { 0x11 }
+        val userKey = ByteArray(69) { 0x11 }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, userKey, scope))
@@ -237,7 +237,7 @@ class VaultUserKeyStoreTest {
     fun `cancelling re-save preserves existing biometric unlock and cleans up staging alias`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val firstKey = ByteArray(64) { (it + 1).toByte() }
+        val firstKey = ByteArray(69) { (it + 1).toByte() }
 
         val firstEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(firstEnc.cipher, firstKey, scope))
@@ -267,8 +267,8 @@ class VaultUserKeyStoreTest {
 
     @Test
     fun `an earlier save never replaces or removes a newer one`() {
-        val oldKey = ByteArray(64) { 0x11 }
-        val newKey = ByteArray(64) { 0x22 }
+        val oldKey = ByteArray(69) { 0x11 }
+        val newKey = ByteArray(69) { 0x22 }
         fun VaultUserKeyStore.prepare() =
             (prepareSave() as VaultUserKeyStore.PrepareResult.Ready).cipher
         fun VaultUserKeyStore.saveAndCheck(cipher: Cipher) {
@@ -321,20 +321,20 @@ class VaultUserKeyStoreTest {
             isDeviceSecure = { true },
             keyStoreBackend = FakeKeyStoreBackend(),
         )
-        val key = ByteArray(64) { 0x11 }
+        val key = ByteArray(69) { 0x11 }
         val cipher = (store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready).cipher
         assertNull(store.stageSaveOutsideGate(cipher, key, scope))
-        assertArrayEquals(ByteArray(64), key)
+        assertArrayEquals(ByteArray(69), key)
     }
 
     @Test
     fun `preparing an unlock keeps the key of a save that is being written`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val newKey = ByteArray(64) { 0x22 }
+        val newKey = ByteArray(69) { 0x22 }
         fun prepare() = (store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready).cipher
         fun unlock() = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
-        assertTrue(store.commitSave(prepare(), ByteArray(64) { 0x11 }, scope))
+        assertTrue(store.commitSave(prepare(), ByteArray(69) { 0x11 }, scope))
 
         val staged = requireNotNull(store.stageSaveOutsideGate(prepare(), newKey.copyOf(), scope))
         unlock()
@@ -367,8 +367,8 @@ class VaultUserKeyStoreTest {
     fun `successful re-save swaps to new key and deletes old alias`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val firstKey = ByteArray(64) { (it + 10).toByte() }
-        val secondKey = ByteArray(64) { (it + 90).toByte() }
+        val firstKey = ByteArray(69) { (it + 10).toByte() }
+        val secondKey = ByteArray(69) { (it + 90).toByte() }
         val secondScope = scope.copy(keyVersion = 2)
 
         val firstEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
@@ -383,7 +383,7 @@ class VaultUserKeyStoreTest {
         assertArrayEquals(secondKey, result.userKey)
 
         // A third re-save flips cleanly back to the primary alias.
-        val thirdKey = ByteArray(64) { (it + 50).toByte() }
+        val thirdKey = ByteArray(69) { (it + 50).toByte() }
         val thirdScope = scope.copy(keyVersion = 3)
         val thirdEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(thirdEnc.cipher, thirdKey, thirdScope))
@@ -398,7 +398,7 @@ class VaultUserKeyStoreTest {
     fun `process death between prepareSave and commitSave preserves old unlock and cleans up orphan alias`() {
         val backend = FakeKeyStoreBackend()
         val storeBeforeCrash = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val firstKey = ByteArray(64) { (it + 21).toByte() }
+        val firstKey = ByteArray(69) { (it + 21).toByte() }
 
         val firstEnc = storeBeforeCrash.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(storeBeforeCrash.commitSave(firstEnc.cipher, firstKey, scope))
@@ -426,7 +426,7 @@ class VaultUserKeyStoreTest {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
         val scopeB = scope.copy(userId = "user-B", vaultUserUuid = "vault-uuid-B")
-        val keyB = ByteArray(64) { (it + 77).toByte() }
+        val keyB = ByteArray(69) { (it + 77).toByte() }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, keyB, scopeB))
@@ -453,7 +453,7 @@ class VaultUserKeyStoreTest {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
         val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
-        val keyA = ByteArray(64) { (it + 13).toByte() }
+        val keyA = ByteArray(69) { (it + 13).toByte() }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, keyA, scopeA))
@@ -474,7 +474,7 @@ class VaultUserKeyStoreTest {
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
         val scopeB = scope.copy(userId = "user-B", vaultUserUuid = "vault-uuid-B")
         val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
-        val keyB = ByteArray(64) { (it + 29).toByte() }
+        val keyB = ByteArray(69) { (it + 29).toByte() }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, keyB, scopeB))
@@ -510,7 +510,7 @@ class VaultUserKeyStoreTest {
     fun `malformed pointer file fails closed and wipes record and alias`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val keyA = ByteArray(64) { (it + 31).toByte() }
+        val keyA = ByteArray(69) { (it + 31).toByte() }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, keyA, scope))
@@ -528,7 +528,7 @@ class VaultUserKeyStoreTest {
     fun `missing record file cleans orphaned aliases on prepareUnlock and wipeForAccount`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val keyA = ByteArray(64) { (it + 41).toByte() }
+        val keyA = ByteArray(69) { (it + 41).toByte() }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, keyA, scope))
@@ -570,7 +570,7 @@ class VaultUserKeyStoreTest {
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
         val scopeB = scope.copy(userId = "user-B", vaultUserUuid = "vault-uuid-B")
         val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
-        val keyB = ByteArray(64) { (it + 61).toByte() }
+        val keyB = ByteArray(69) { (it + 61).toByte() }
 
         val encReady = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(encReady.cipher, keyB, scopeB))
@@ -618,8 +618,8 @@ class VaultUserKeyStoreTest {
     fun `commitSave writes single atomic bundle and crash before rename never leaves CORRUPT_OR_UNOWNED`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val key1 = ByteArray(64) { (it + 11).toByte() }
-        val key2 = ByteArray(64) { (it + 22).toByte() }
+        val key1 = ByteArray(69) { (it + 11).toByte() }
+        val key2 = ByteArray(69) { (it + 22).toByte() }
 
         // 1. Crash before rename on initial commitSave -> NONE, never CORRUPT_OR_UNOWNED.
         val firstEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
@@ -671,7 +671,7 @@ class VaultUserKeyStoreTest {
     fun `hasCachedKeyFor and verifiedKey bind owner, track changesFlow, and wipe key bytes`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val userKey = ByteArray(64) { (it + 19).toByte() }
+        val userKey = ByteArray(69) { (it + 19).toByte() }
         val initialGen = store.changesFlow.value
 
         assertFalse(store.hasCachedKeyFor(scope.vaultUserUuid, scope.issuer))
@@ -709,7 +709,7 @@ class VaultUserKeyStoreTest {
     fun `inspectOwnershipForAccount distinguishes none, owned, other, and corrupt states`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val userKey = ByteArray(64) { (it + 5).toByte() }
+        val userKey = ByteArray(69) { (it + 5).toByte() }
         val scopeA = scope.copy(userId = "user-A", vaultUserUuid = "vault-uuid-A")
 
         // 1. Empty directory -> NONE.
@@ -739,7 +739,7 @@ class VaultUserKeyStoreTest {
         // 3. Missing pointer with legacy record blob on disk -> CORRUPT_OR_UNOWNED.
         val pointerFile = File(tempDir, VaultUserKeyStore.ALIAS_POINTER_FILENAME)
         assertTrue(pointerFile.delete())
-        File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).writeBytes(ByteArray(93) { 0x22 })
+        File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME).writeBytes(ByteArray(98) { 0x22 })
         assertEquals(
             VaultUserKeyStore.CacheOwnershipState.CORRUPT_OR_UNOWNED,
             store.inspectOwnershipForAccount("vault-uuid-B"),
@@ -774,8 +774,8 @@ class VaultUserKeyStoreTest {
     fun `commitSave preserves existing cache and cleans staging alias on IOException failures`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val firstKey = ByteArray(64) { (it + 15).toByte() }
-        val secondKey = ByteArray(64) { (it + 45).toByte() }
+        val firstKey = ByteArray(69) { (it + 15).toByte() }
+        val secondKey = ByteArray(69) { (it + 45).toByte() }
 
         val firstEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(firstEnc.cipher, firstKey, scope))
@@ -814,8 +814,8 @@ class VaultUserKeyStoreTest {
     fun `commitSave returns false and preserves existing cache when parent directory fsync fails`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val firstKey = ByteArray(64) { (it + 19).toByte() }
-        val secondKey = ByteArray(64) { (it + 51).toByte() }
+        val firstKey = ByteArray(69) { (it + 19).toByte() }
+        val secondKey = ByteArray(69) { (it + 51).toByte() }
 
         // 1. Initial save with failed parent-directory fsync -> returns false, not cached.
         val initialEnc = store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
@@ -853,7 +853,7 @@ class VaultUserKeyStoreTest {
     fun `ownership checks match canonical UUID regardless of casing`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
-        val rawKey = ByteArray(64) { (it + 7).toByte() }
+        val rawKey = ByteArray(69) { (it + 7).toByte() }
         val lowerScope = scope.copy(vaultUserUuid = "550e8400-e29b-41d4-a716-446655440000")
         val upperUuid = "550E8400-E29B-41D4-A716-446655440000"
 

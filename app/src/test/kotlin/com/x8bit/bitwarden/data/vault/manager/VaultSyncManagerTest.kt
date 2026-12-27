@@ -14,6 +14,8 @@ import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.network.model.KdfTypeJson
 import com.bitwarden.network.model.SyncResponseJson
 import com.bitwarden.network.model.UserDecryptionOptionsJson
+import com.bitwarden.network.model.createMockAccountKeysJson
+import com.bitwarden.network.model.createMockAccountKeysJsonWithNullFields
 import com.bitwarden.network.model.createMockCipher
 import com.bitwarden.network.model.createMockCollection
 import com.bitwarden.network.model.createMockDomains
@@ -1161,6 +1163,32 @@ class VaultSyncManagerTest {
             MOCK_USER_STATE.activeAccount.profile.stamp,
             fakeAuthDiskSource.userState?.activeAccount?.profile?.stamp,
         )
+    }
+
+    @Test
+    fun `sync of a keyring account stores complete V2 account keys only`() = runTest {
+        val userId = "mockId-1"
+        fakeAuthDiskSource.userState = MOCK_USER_STATE
+        fakeAuthDiskSource.storeKeyringAccountProvenance(userId = userId, isKeyring = true)
+        coEvery { vaultDiskSource.replaceVaultData(userId, any()) } just runs
+        coEvery { vaultSdkSource.initializeOrganizationCrypto(any(), any()) } returns
+            InitializeCryptoResult.Success.asSuccess()
+        val stored = createMockWrappedAccountCryptographicState(number = 2)
+
+        for (accountKeys in listOf(
+            createMockAccountKeysJson(number = 2),
+            createMockAccountKeysJsonWithNullFields(number = 3),
+            null,
+        )) {
+            coEvery { syncService.sync() } returns createMockSyncResponse(number = 1)
+                .copy(profile = createMockProfile(number = 1, accountKeys = accountKeys))
+                .asSuccess()
+
+            val result = vaultSyncManager.syncForResult(forced = true)
+
+            assertTrue(result is SyncVaultDataResult.Success, "$result")
+            fakeAuthDiskSource.assertAccountCryptographicState(userId, stored)
+        }
     }
 
     @Test

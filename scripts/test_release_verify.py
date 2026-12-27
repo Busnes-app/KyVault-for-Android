@@ -700,19 +700,19 @@ class KyVaultSupplyChainGuardTest(unittest.TestCase):
         self.assertEqual(len(trusts), 1, f'Expected exactly 1 scoped SDK trust rule, got {len(trusts)}')
         self.assertEqual(trusts[0].attrib.get('group'), 'com.bitwarden')
         self.assertEqual(trusts[0].attrib.get('name'), 'sdk-android')
-        self.assertEqual(trusts[0].attrib.get('version'), '4.0.0-10849-569e7756-ky')
+        self.assertEqual(trusts[0].attrib.get('version'), '4.0.0-10849-569e7756-ky.1')
         sha_nodes = root.findall('.//v:sha256', ns)
         self.assertGreater(len(sha_nodes), 1000)
 
     def test_settings_restricts_maven_local_to_source_built_sdk_only(self):
         settings = (REPO_ROOT / 'settings.gradle.kts').read_text(encoding='utf-8')
         self.assertIn('exclusiveContent {', settings)
-        self.assertIn('includeVersion("com.bitwarden", "sdk-android", "4.0.0-10849-569e7756-ky")', settings)
+        self.assertIn('includeVersion("com.bitwarden", "sdk-android", "4.0.0-10849-569e7756-ky.1")', settings)
         # mavenLocal() must appear only inside exclusiveContent, never as an unfiltered repository.
         self.assertEqual(settings.count('mavenLocal()'), 1)
         excl_idx = settings.index('exclusiveContent {')
         ml_idx = settings.index('mavenLocal()')
-        inc_idx = settings.index('includeVersion("com.bitwarden", "sdk-android", "4.0.0-10849-569e7756-ky")')
+        inc_idx = settings.index('includeVersion("com.bitwarden", "sdk-android", "4.0.0-10849-569e7756-ky.1")')
         self.assertTrue(excl_idx < ml_idx < inc_idx)
 
     def test_release_workflow_pins_rust_toolchain_and_cargo_ndk(self):
@@ -744,6 +744,22 @@ class KyVaultSupplyChainGuardTest(unittest.TestCase):
         self.assertIn('gradle/sdk-verification-metadata.xml', script)
         self.assertIn('cmp -s "$SDK_VERIFICATION_METADATA" "$KOTLIN_DIR/gradle/verification-metadata.xml"', script)
         self.assertIn('PINNED_NDK_VERSION="27.3.13750724"', script)
+
+    def test_sdk_patch_is_the_one_shared_with_kyvault_web(self):
+        # KyVault-web has the same patch and checksum in vendor/sdk-internal. Change both at once.
+        expected = 'ff3a019de86a29180014657729f67fad3efdaea1d62e3cf51c5f0852bae6d60e'
+        patches = REPO_ROOT / 'scripts' / 'sdk-patches'
+        self.assertEqual([p.name for p in patches.glob('*.patch')], ['ky-v2-keys.patch'])
+        actual = hashlib.sha256((patches / 'ky-v2-keys.patch').read_bytes()).hexdigest()
+        self.assertEqual(actual, expected)
+        self.assertEqual(
+            (patches / 'SHA256SUMS').read_text(encoding='utf-8'),
+            f'{expected}  ky-v2-keys.patch\n',
+        )
+        script = (REPO_ROOT / 'scripts' / 'build-sdk.sh').read_text(encoding='utf-8')
+        check = script.index('"$ROOT_DIR/scripts/check-sdk-patch.sh"')
+        apply = script.index('apply -C2 "$ROOT_DIR/scripts/sdk-patches/ky-v2-keys.patch"')
+        self.assertTrue(check < apply < script.index('cargo build --locked'))
 
 
 if __name__ == '__main__':

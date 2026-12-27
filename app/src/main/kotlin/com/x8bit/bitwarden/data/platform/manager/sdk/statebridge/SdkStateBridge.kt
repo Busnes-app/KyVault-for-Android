@@ -18,6 +18,7 @@ import com.x8bit.bitwarden.data.vault.repository.util.toSdkMasterPasswordUnlock
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeToken
 import com.x8bit.bitwarden.data.vault.repository.util.toV2UpgradeTokenJson
 import com.x8bit.bitwarden.ky.keyring.SdkStateWriter
+import com.x8bit.bitwarden.ky.keyring.requiresV2AccountKeys
 import java.time.Instant
 
 /**
@@ -130,6 +131,7 @@ internal class SdkStateBridge(
     override suspend fun getV2UpgradeToken(): V2UpgradeToken? =
         authDiskSource
             .getV2UpgradeToken(userId = userId)
+            ?.takeUnless { authDiskSource.requiresV2AccountKeys(userId = userId) }
             ?.toV2UpgradeToken()
 
     override suspend fun clearV2UpgradeToken() {
@@ -137,6 +139,11 @@ internal class SdkStateBridge(
     }
 
     override suspend fun setAccountCryptographicState(value: WrappedAccountCryptographicState) {
+        if (value !is WrappedAccountCryptographicState.V2 &&
+            authDiskSource.requiresV2AccountKeys(userId = userId)
+        ) {
+            return
+        }
         writer.write {
             authDiskSource.storeAccountCryptographicState(
                 userId = userId,

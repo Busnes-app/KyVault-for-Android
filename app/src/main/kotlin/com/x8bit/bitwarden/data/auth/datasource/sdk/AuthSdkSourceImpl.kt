@@ -11,6 +11,7 @@ import com.bitwarden.auth.UserMasterPasswordRegistrationResponse
 import com.bitwarden.core.AuthRequestResponse
 import com.bitwarden.core.FingerprintRequest
 import com.bitwarden.core.KeyConnectorResponse
+import com.bitwarden.core.MakeAccountKeysResponse
 import com.bitwarden.core.MasterPasswordPolicyOptions
 import com.bitwarden.core.RegisterKeyResponse
 import com.bitwarden.core.RegisterTdeKeyResponse
@@ -199,6 +200,11 @@ class AuthSdkSourceImpl(
     override suspend fun makeKeyConnectorKeys(): Result<KeyConnectorResponse> =
         runCatchingWithLogs {
             useClient { auth().makeKeyConnectorKeys() }
+        }
+
+    override suspend fun makeAccountKeys(): Result<MakeAccountKeysResponse> =
+        runCatchingWithLogs {
+            useClient { crypto().makeAccountKeys() }
         }
 
     override suspend fun makeRegisterKeys(

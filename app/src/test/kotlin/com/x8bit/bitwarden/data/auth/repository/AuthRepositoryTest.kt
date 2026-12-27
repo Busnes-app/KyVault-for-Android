@@ -156,6 +156,7 @@ import com.x8bit.bitwarden.ky.keyring.VaultKeyringAccountStore
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringApiClient
 import com.x8bit.bitwarden.ky.keyring.VaultKeyringLifecycleGate
 import com.x8bit.bitwarden.ky.keyring.VaultUserKeyStore
+import com.x8bit.bitwarden.ky.keyring.requiresV2AccountKeys
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -3159,6 +3160,54 @@ class AuthRepositoryTest {
                 fakeAuthDiskSource.userState?.activeAccount?.settings?.environmentUrlData,
             )
         }
+
+    @Test
+    fun `hosted login without complete V2 account keys is refused and stores nothing`() = runTest {
+        setupPasswordLoginSuccess()
+        val incompleteResponse =
+            GET_TOKEN_WITH_ACCOUNT_KEYS_RESPONSE_SUCCESS.copy(accountKeys = null)
+        coEvery {
+            identityService.getToken(
+                baseIdentityUrl = BASE_IDENTITY_URL,
+                email = EMAIL,
+                authModel = IdentityTokenAuthModel.MasterPassword(
+                    username = EMAIL,
+                    password = PASSWORD_HASH,
+                ),
+                uniqueAppId = UNIQUE_APP_ID,
+                deeplinkScheme = DEEPLINK_SCHEME,
+            )
+        } returns incompleteResponse.asSuccess()
+        every {
+            incompleteResponse.toUserState(
+                previousUserState = null,
+                environmentUrlData = EnvironmentUrlDataJson.DEFAULT_US,
+                passwordPassesPolicy = true,
+            )
+        } returns SINGLE_USER_STATE_1
+        mockkStatic(Environment::requiresV2AccountKeys)
+        try {
+            every { Environment.Prod.Us.requiresV2AccountKeys() } returns true
+
+            val result = repository.login(
+                email = EMAIL,
+                password = PASSWORD,
+                environment = Environment.Prod.Us,
+            )
+
+            assertEquals(
+                "This account only opens with complete V2 account keys.",
+                (result as LoginResult.Error).error?.message,
+            )
+            assertNull(fakeAuthDiskSource.userState)
+            assertNull(fakeAuthDiskSource.getAccountTokens(userId = USER_ID_1))
+            coVerify(exactly = 0) {
+                vaultRepository.unlockVault(any(), any(), any(), any(), any(), any())
+            }
+        } finally {
+            unmockkStatic(Environment::requiresV2AccountKeys)
+        }
+    }
 
     @Test
     fun `two factor steps stay on the server the login started on`() = runTest {

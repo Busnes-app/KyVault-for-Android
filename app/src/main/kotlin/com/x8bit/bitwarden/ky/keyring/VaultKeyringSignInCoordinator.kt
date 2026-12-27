@@ -19,6 +19,7 @@ import com.x8bit.bitwarden.data.auth.util.KdfParamsConstants.DEFAULT_PBKDF2_ITER
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.data.vault.datasource.sdk.model.InitializeCryptoResult
 import com.x8bit.bitwarden.data.vault.manager.model.VaultStateEvent
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import java.time.Clock
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -636,7 +638,7 @@ class VaultKeyringSignInCoordinator(
             val vaultUserUuid = VaultKeyringUuid.canonicalize(jwtData.userId)
             val email = jwtData.email
             val initialTargetSessionSnapshot = lifecycleGate.captureSessionSnapshot(vaultUserUuid)
-            var firstOpenEncryptedPrivateKey: String? = null
+            var verifiedState: WrappedAccountCryptographicState.V2? = null
             val hostedEnvUrlData = EnvironmentUrlDataJson(base = hostedVaultOrigin)
 
             val exchangeJob = currentCoroutineContext()[Job]
@@ -644,14 +646,19 @@ class VaultKeyringSignInCoordinator(
                 accessToken = tokenResp.accessToken,
                 vaultUserUuid = vaultUserUuid,
                 expectedFlowEpoch = event.flowEpoch,
-                generateFirstOpenKeys = {
-                    val generated = generateSdkFirstOpenKeys(email = email)
-                    firstOpenEncryptedPrivateKey = generated.encryptedPrivateKey
-                    generated
+                generateFirstOpenKeys = ::generateSdkFirstOpenKeys,
+                verifyAccountKeys = { userKey, source ->
+                    verifiedState = null
+                    val state = resolveAccountKeys(tokenResp = tokenResp, source = source)
+                    val isVerified = state != null &&
+                        opensAccountKeys(userKey = userKey, state = state, email = email)
+                    if (isVerified) verifiedState = state
+                    isVerified
                 },
                 onAccountKindCommitted = { _, _, targetSessionSnapshot ->
                     commitAccountAndTokensInsideGateOrRollback(
                         tokenResp = tokenResp,
+                        cryptoState = checkNotNull(verifiedState),
                         userId = vaultUserUuid,
                         email = email,
                         isEmailVerified = jwtData.isEmailVerified,
@@ -675,8 +682,6 @@ class VaultKeyringSignInCoordinator(
                 is VaultKeyringFlowManager.UnlockWithKeyringOutcome.Unlocked -> {
                     finishUnlockAndOfferBiometricCache(
                         outcome = outcome,
-                        accessToken = tokenResp.accessToken,
-                        firstOpenEncryptedPrivateKey = firstOpenEncryptedPrivateKey,
                         flowSnapshot = outcome.postCommitFlowSnapshot,
                         uiFlowId = uiFlowId,
                     )
@@ -756,8 +761,6 @@ class VaultKeyringSignInCoordinator(
     @Suppress("LongMethod", "ReturnCount")
     private suspend fun finishUnlockAndOfferBiometricCache(
         outcome: VaultKeyringFlowManager.UnlockWithKeyringOutcome.Unlocked,
-        accessToken: String,
-        firstOpenEncryptedPrivateKey: String?,
         flowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         uiFlowId: Long,
     ) {
@@ -781,39 +784,6 @@ class VaultKeyringSignInCoordinator(
                 )
                 return
             }
-            if (outcome.wasFirstOpenInitialized && !firstOpenEncryptedPrivateKey.isNullOrBlank()) {
-                lifecycleGate.withGate {
-                    if (lifecycleGate.isFlowCurrent(flowSnapshot) &&
-                        lifecycleGate.isSessionCurrent(sessionSnapshot)
-                    ) {
-                        authDiskSource.storeAccountCryptographicState(
-                            userId = userId,
-                            accountCryptographicState = WrappedAccountCryptographicState.V1(
-                                privateKey = firstOpenEncryptedPrivateKey,
-                            ),
-                        )
-                    }
-                }
-            } else if (authDiskSource.getAccountCryptographicState(userId = userId) == null) {
-                val profileCrypto = apiClient.fetchAccountProfileCryptographicState(
-                    origin = hostedVaultOrigin,
-                    accessToken = accessToken,
-                )
-                currentCoroutineContext().ensureActive()
-                if (profileCrypto != null) {
-                    lifecycleGate.withGate {
-                        if (lifecycleGate.isFlowCurrent(flowSnapshot) &&
-                            lifecycleGate.isSessionCurrent(sessionSnapshot)
-                        ) {
-                            authDiskSource.storeAccountCryptographicState(
-                                userId = userId,
-                                accountCryptographicState = profileCrypto,
-                            )
-                        }
-                    }
-                }
-            }
-
             currentCoroutineContext().ensureActive()
             val unlockJob = currentCoroutineContext()[Job]
             val unlockResult = vaultRepository.unlockVaultWithKeyringKey(
@@ -966,6 +936,7 @@ class VaultKeyringSignInCoordinator(
     @Suppress("LongMethod", "LongParameterList")
     private fun commitAccountAndTokensInsideGateOrRollback(
         tokenResp: VaultKeyringApiClient.VaultTokenExchangeResponse,
+        cryptoState: WrappedAccountCryptographicState.V2,
         userId: String,
         email: String,
         isEmailVerified: Boolean?,
@@ -1005,6 +976,7 @@ class VaultKeyringSignInCoordinator(
         try {
             persistAccountAndTokens(
                 tokenResp = tokenResp,
+                cryptoState = cryptoState,
                 userId = userId,
                 email = email,
                 isEmailVerified = isEmailVerified,
@@ -1056,6 +1028,7 @@ class VaultKeyringSignInCoordinator(
     @Suppress("LongMethod", "LongParameterList")
     private fun persistAccountAndTokens(
         tokenResp: VaultKeyringApiClient.VaultTokenExchangeResponse,
+        cryptoState: WrappedAccountCryptographicState.V2,
         userId: String,
         email: String,
         isEmailVerified: Boolean?,
@@ -1063,14 +1036,10 @@ class VaultKeyringSignInCoordinator(
         hasPremium: Boolean?,
         hostedEnvUrlData: EnvironmentUrlDataJson,
     ) {
-        tokenResp
-            .resolveCryptographicStateOrNull()
-            ?.let { cryptoState ->
-                authDiskSource.storeAccountCryptographicState(
-                    userId = userId,
-                    accountCryptographicState = cryptoState,
-                )
-            }
+        authDiskSource.storeAccountCryptographicState(
+            userId = userId,
+            accountCryptographicState = cryptoState,
+        )
 
         authDiskSource.storeAccountTokens(
             userId = userId,
@@ -1127,39 +1096,68 @@ class VaultKeyringSignInCoordinator(
         userStateManager.hasPendingAccountAddition = false
     }
 
-    private suspend fun generateSdkFirstOpenKeys(
+    /** Makes the V2 keys of a new vault. They have not been opened or sent anywhere yet. */
+    private suspend fun generateSdkFirstOpenKeys(): VaultKeyringFlowManager.GeneratedAccountKeys {
+        val made = authSdkSource.makeAccountKeys().getOrThrow()
+        val state = checkNotNull(
+            made.accountCryptographicState as? WrappedAccountCryptographicState.V2,
+        ) { "The SDK made no V2 account keys." }
+        return VaultKeyringFlowManager.GeneratedAccountKeys(
+            userKeyId = made.userKeyId,
+            accountKeys = Json.parseToJsonElement(made.accountKeys),
+            cryptographicState = state,
+            userKey = VaultKeyringProtocol.decodeSdkDecryptedUserKey(made.userKey),
+        )
+    }
+
+    /** The complete V2 account keys from [source], or `null` if there are none. */
+    private fun resolveAccountKeys(
+        tokenResp: VaultKeyringApiClient.VaultTokenExchangeResponse,
+        source: VaultKeyringFlowManager.AccountKeysSource,
+    ): WrappedAccountCryptographicState.V2? {
+        when (source) {
+            is VaultKeyringFlowManager.AccountKeysSource.Made -> return source.state
+
+            VaultKeyringFlowManager.AccountKeysSource.SignIn -> {
+                if (tokenResp.hasAccountKeys) return tokenResp.resolveCryptographicStateOrNull()
+            }
+
+            // The answer to the sign-in is older than the keys of the winner.
+            VaultKeyringFlowManager.AccountKeysSource.Winner -> Unit
+        }
+        return apiClient.fetchAccountCryptographicState(
+            origin = hostedVaultOrigin,
+            accessToken = tokenResp.accessToken,
+        )
+    }
+
+    /**
+     * Whether the SDK opens [state] with [userKey], which it does only for a V2 user key and
+     * account keys that belong to it. Uses a client of its own, so no open vault changes.
+     */
+    private suspend fun opensAccountKeys(
+        userKey: ByteArray,
+        state: WrappedAccountCryptographicState.V2,
         email: String,
-    ): VaultKeyringFlowManager.GeneratedAccountKeys {
-        val kcKeys = authSdkSource.makeKeyConnectorKeys().getOrThrow()
-        val tempUserId = "keyring-first-open-${UUID.randomUUID()}"
-        try {
+    ): Boolean {
+        val tempUserId = "keyring-check-${UUID.randomUUID()}"
+        return try {
             vaultSdkSource
                 .initializeCrypto(
                     userId = tempUserId,
                     request = InitUserCryptoRequest(
-                        accountCryptographicState = WrappedAccountCryptographicState.V1(
-                            privateKey = kcKeys.keys.private,
-                        ),
+                        accountCryptographicState = state,
                         kdfParams = Kdf.Pbkdf2(iterations = DEFAULT_PBKDF2_ITERATIONS.toUInt()),
                         email = email,
-                        method = InitUserCryptoMethod.KeyConnector(
-                            masterKey = kcKeys.masterKey,
-                            userKey = kcKeys.encryptedUserKey,
+                        method = InitUserCryptoMethod.DecryptedKey(
+                            decryptedUserKey = VaultKeyringProtocol
+                                .encodeSdkDecryptedUserKey(userKey),
                         ),
                         userId = tempUserId,
                         upgradeToken = null,
                     ),
                 )
-                .getOrThrow()
-            val encodedUserKey = vaultSdkSource
-                .getUserEncryptionKey(userId = tempUserId)
-                .getOrThrow()
-            val rawUserKey = VaultKeyringProtocol.decodeSdkDecryptedUserKey(encodedUserKey)
-            return VaultKeyringFlowManager.GeneratedAccountKeys(
-                userKey = rawUserKey,
-                publicKey = kcKeys.keys.public,
-                encryptedPrivateKey = kcKeys.keys.private,
-            )
+                .getOrNull() is InitializeCryptoResult.Success
         } finally {
             vaultSdkSource.clearCrypto(userId = tempUserId)
         }
@@ -1243,6 +1241,9 @@ class VaultKeyringSignInCoordinator(
 
             VaultKeyringErrorCode.ACCOUNT_IDENTITY_MISMATCH ->
                 "This Krotri sign-in does not match the vault account on this phone."
+
+            VaultKeyringErrorCode.SETUP_FAILED ->
+                "Your vault could not be set up. Nothing was saved. Please try again."
 
             VaultKeyringErrorCode.UNAVAILABLE ->
                 "Krotri sign-in is temporarily unavailable. Please try again."

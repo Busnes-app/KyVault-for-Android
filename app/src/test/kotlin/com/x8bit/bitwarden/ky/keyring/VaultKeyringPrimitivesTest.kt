@@ -11,8 +11,8 @@ import java.security.GeneralSecurityException
 /**
  * Unit tests for Vault Android Wave 3 keyring protocol primitives:
  * - Spec §7.9 Test A4: refresh classifier table test (only `invalid_grant` is a refusal).
- * - Spec §2.2 / §7.3: 97-byte `keyring/1` user-key envelope round-trip & AAD binding.
- * - Spec §7.4: 93-byte cached Keystore record format & canonical AAD.
+ * - Spec §2.2 / §7.3: 102-byte `keyring/1` user-key envelope round-trip & AAD binding.
+ * - Spec §7.4: 98-byte cached Keystore record format & canonical AAD.
  */
 class VaultKeyringPrimitivesTest {
 
@@ -139,9 +139,9 @@ class VaultKeyringPrimitivesTest {
     }
 
     @Test
-    fun `keyring v1 envelope is 97 bytes and opens only under matching org, user, and version`() {
+    fun `keyring v1 envelope is 102 bytes and opens only under matching org, user, and version`() {
         val subkey = ByteArray(32) { (it + 1).toByte() }
-        val userKey = ByteArray(64) { (0xA0 + it).toByte() }
+        val userKey = ByteArray(69) { (0xA0 + it).toByte() }
         val envelope = KeyringUserKeyEnvelope.seal(
             subkey = subkey,
             userKey = userKey,
@@ -149,7 +149,7 @@ class VaultKeyringPrimitivesTest {
             userId = "user-456",
             keyVersion = 2,
         )
-        assertEquals(97, envelope.size)
+        assertEquals(102, envelope.size)
         assertEquals(0x01.toByte(), envelope[0])
         assertEquals(0x00.toByte(), envelope[1])
         assertEquals(0x00.toByte(), envelope[2])
@@ -186,7 +186,7 @@ class VaultKeyringPrimitivesTest {
     }
 
     @Test
-    fun `cached user key record format is 93 bytes with exact canonical AAD`() {
+    fun `cached user key record format is 98 bytes with exact canonical AAD`() {
         val scope = VaultUserKeyRecordFormat.Scope(
             packageName = "org.kysecurity.vault",
             issuer = "https://id.krotri.app",
@@ -196,18 +196,21 @@ class VaultKeyringPrimitivesTest {
             keyVersion = 1,
         )
         assertEquals(
-            """["ky-android-vault-user-key/1","org.kysecurity.vault","https://id.krotri.app","org-1","sub-1","uuid-1",1]""",
+            """["ky-android-vault-user-key/2","org.kysecurity.vault","https://id.krotri.app",""" +
+                """"org-1","sub-1","uuid-1",1]""",
             scope.canonicalAad().decodeToString(),
         )
         val iv = ByteArray(12) { it.toByte() }
-        val ctAndTag = ByteArray(80) { (it + 10).toByte() }
+        val ctAndTag = ByteArray(85) { (it + 10).toByte() }
         val encoded = VaultUserKeyRecordFormat.encode(iv, ctAndTag)
-        assertEquals(93, encoded.size)
+        assertEquals(98, encoded.size)
         val parsed = VaultUserKeyRecordFormat.decode(encoded)
         assertNotNull(parsed)
         assertArrayEquals(iv, parsed!!.iv)
         assertArrayEquals(ctAndTag, parsed.ciphertextAndTag)
-        assertNull(VaultUserKeyRecordFormat.decode(encoded.copyOf().also { it[0] = 0x02 }))
+        assertNull(VaultUserKeyRecordFormat.decode(encoded.copyOf().also { it[0] = 0x01 }))
+        // The record of the former 64-byte key.
+        assertNull(VaultUserKeyRecordFormat.decode(ByteArray(93).also { it[0] = 0x01 }))
         assertNull(VaultUserKeyRecordFormat.decode(ByteArray(10)))
     }
 

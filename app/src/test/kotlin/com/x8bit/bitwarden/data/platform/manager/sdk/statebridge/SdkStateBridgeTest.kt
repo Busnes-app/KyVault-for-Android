@@ -3,6 +3,7 @@ package com.x8bit.bitwarden.data.platform.manager.sdk.statebridge
 import com.bitwarden.core.MasterPasswordUnlockData
 import com.bitwarden.core.V2UpgradeToken
 import com.bitwarden.core.WebAuthnPrfUnlockData
+import com.bitwarden.core.WrappedAccountCryptographicState
 import com.bitwarden.crypto.Kdf
 import com.bitwarden.network.model.KdfJson
 import com.bitwarden.network.model.KdfTypeJson
@@ -63,6 +64,21 @@ class SdkStateBridgeTest {
 
         createBridge().setUserKeyId(value = "next")
         assertEquals("next", authDiskSource.getUserKeyId(userId = USER_ID))
+    }
+
+    @Test
+    fun `keyring account takes no V1 state and hands out no upgrade token`() = runTest {
+        authDiskSource.storeKeyringAccountProvenance(userId = USER_ID, isKeyring = true)
+        authDiskSource.storeV2UpgradeToken(USER_ID, V2_UPGRADE_TOKEN_JSON)
+        val state = createMockWrappedAccountCryptographicState(number = 1)
+
+        stateBridge.setAccountCryptographicState(value = state)
+        stateBridge.setAccountCryptographicState(
+            value = WrappedAccountCryptographicState.V1(privateKey = "privateKey"),
+        )
+
+        authDiskSource.assertAccountCryptographicState(USER_ID, state)
+        assertNull(stateBridge.getV2UpgradeToken())
     }
 
     @Test

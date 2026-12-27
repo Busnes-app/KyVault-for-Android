@@ -40,7 +40,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             .sdk-build/
-          key: ${{ runner.os }}-cargo-sdk-${{ hashFiles('scripts/build-sdk.sh') }}
+          key: ${{ runner.os }}-cargo-sdk-${{ hashFiles('scripts/build-sdk.sh', 'scripts/sdk-patches/*') }}
           restore-keys: |
             ${{ runner.os }}-cargo-sdk-
 

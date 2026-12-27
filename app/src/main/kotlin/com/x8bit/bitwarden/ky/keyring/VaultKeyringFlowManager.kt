@@ -1,6 +1,7 @@
 package com.x8bit.bitwarden.ky.keyring
 
 import android.os.SystemClock
+import com.bitwarden.core.WrappedAccountCryptographicState
 import com.x8bit.bitwarden.BuildConfig
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
@@ -78,7 +80,7 @@ class VaultKeyringFlowManager(
      */
     sealed class UnlockWithKeyringOutcome {
         /**
-         * Verified 64-byte user key ready for `VaultLockManager.unlockVaultWithKeyringKey`.
+         * Verified 69-byte user key ready for `VaultLockManager.unlockVaultWithKeyringKey`.
          * Caller MUST wipe [verifiedKey] after passing it to unlock and optional cache commit.
          */
         data class Unlocked(
@@ -88,7 +90,7 @@ class VaultKeyringFlowManager(
             val sessionSnapshot: VaultKeyringLifecycleGate.SessionSnapshot,
             val postCommitFlowSnapshot: VaultKeyringLifecycleGate.FlowSnapshot,
         ) : UnlockWithKeyringOutcome() {
-            /** Convenience defensive copy of the 64-byte user key bytes. */
+            /** Convenience defensive copy of the 69-byte user key bytes. */
             val userKey: ByteArray get() = verifiedKey.copyRawKeyBytes()
         }
 
@@ -102,13 +104,26 @@ class VaultKeyringFlowManager(
     /** Callback supplying freshly generated Bitwarden registration keys on first open (§7.3). */
     data class GeneratedAccountKeys(
         val userKey: ByteArray,
-        val publicKey: String,
-        val encryptedPrivateKey: String,
+        val userKeyId: String,
+        val accountKeys: JsonElement,
+        val cryptographicState: WrappedAccountCryptographicState.V2,
     ) {
         /** Zeroes [userKey] in memory. */
         fun wipe() {
             userKey.fill(0)
         }
+    }
+
+    /** Where the account keys come from that must fit the opened user key. */
+    sealed class AccountKeysSource {
+        /** Made on this phone for a new vault and not sent yet. */
+        data class Made(val state: WrappedAccountCryptographicState.V2) : AccountKeysSource()
+
+        /** Those of the existing vault this sign-in opens. */
+        data object SignIn : AccountKeysSource()
+
+        /** Those of another device that set the vault up during this sign-in. */
+        data object Winner : AccountKeysSource()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -165,6 +180,7 @@ class VaultKeyringFlowManager(
         val vaultUserUuid: String,
         val initialWipeGen: Long,
         val expectedIssuer: String,
+        val verifyAccountKeys: suspend (ByteArray, AccountKeysSource) -> Boolean,
         val onAccountKindCommitted: (
             (
                 KeyringVerifiedUserKey,
@@ -517,6 +533,9 @@ class VaultKeyringFlowManager(
      * sign-in if an ordinary local account already exists for [vaultUserUuid], awaits any pending
      * logout cleanup and scrubs leftover ordinary credentials before persisting immutable kind +
      * monotonic `keyVersion` with synchronous `commit()`, and returns a [KeyringVerifiedUserKey].
+     *
+     * [verifyAccountKeys] says whether the user key opens the complete V2 account keys. It must
+     * neither keep nor change the key. Nothing is sent or stored before it has said yes.
      */
     @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount", "TooGenericExceptionCaught")
     suspend fun completeKeyringUnlock(
@@ -524,6 +543,7 @@ class VaultKeyringFlowManager(
         vaultUserUuid: String,
         expectedFlowEpoch: Long,
         generateFirstOpenKeys: suspend () -> GeneratedAccountKeys,
+        verifyAccountKeys: suspend (userKey: ByteArray, source: AccountKeysSource) -> Boolean,
         onAccountKindCommitted: (
             (
                 KeyringVerifiedUserKey,
@@ -561,6 +581,7 @@ class VaultKeyringFlowManager(
             initialWipeGen = initialWipeGen,
             expectedIssuer = accepted.flow.expectedIssuer,
             onAccountKindCommitted = onAccountKindCommitted,
+            verifyAccountKeys = verifyAccountKeys,
             targetSessionSnapshot = targetSessionSnapshot,
         )
 
@@ -706,7 +727,7 @@ class VaultKeyringFlowManager(
             subkey = subkey,
             binding = binding,
             envelopeResp = getOutcome.envelope,
-            wasInitialized = false,
+            accountKeysSource = AccountKeysSource.SignIn,
             ctx = ctx,
         )
         VaultKeyringApiClient.GetKeyringOutcome.NotInitialized -> {
@@ -744,8 +765,19 @@ class VaultKeyringFlowManager(
         ctx: CompletionContext,
     ): UnlockWithKeyringOutcome {
         checkCompletionState(ctx, bindingIssuer = binding.issuer)?.let { return it }
-        val generated = generateFirstOpenKeys()
+        val generated = try {
+            generateFirstOpenKeys()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return setupFailed("The account keys could not be made.")
+        }
         return try {
+            val areKeysUsable = ctx.verifyAccountKeys(
+                generated.userKey,
+                AccountKeysSource.Made(state = generated.cryptographicState),
+            )
+            if (!areKeysUsable) return setupFailed("The new account keys could not be opened.")
             checkGateStateOutsideFlowLock(ctx, bindingIssuer = binding.issuer)?.let { return it }
             val subkeyCopy = synchronized(lock) {
                 checkFlowLockStateOnlyLocked(ctx, bindingIssuer = binding.issuer)?.let { return it }
@@ -768,8 +800,8 @@ class VaultKeyringFlowManager(
                 request = VaultKeyringApiClient.InitializeRequest(
                     keyringUserKey = Base64.getEncoder().encodeToString(sealedEnvelope),
                     keyVersion = keyVersion,
-                    publicKey = generated.publicKey,
-                    encryptedPrivateKey = generated.encryptedPrivateKey,
+                    userKeyId = generated.userKeyId,
+                    accountKeys = generated.accountKeys,
                 ),
             )
             checkCompletionState(ctx, bindingIssuer = binding.issuer)?.let { return it }
@@ -798,7 +830,7 @@ class VaultKeyringFlowManager(
                             subkey = subkey,
                             binding = binding,
                             envelopeResp = retryGet.envelope,
-                            wasInitialized = false,
+                            accountKeysSource = AccountKeysSource.Winner,
                             ctx = ctx,
                         )
                         else -> UnlockWithKeyringOutcome.Failed(
@@ -808,21 +840,30 @@ class VaultKeyringFlowManager(
                     }
                 }
                 is VaultKeyringApiClient.InitializeOutcome.Failed ->
-                    UnlockWithKeyringOutcome.Failed(
-                        VaultKeyringErrorCode.UNAVAILABLE,
-                        "Vault initialization failed (${initOutcome.message}).",
-                    )
+                    if (initOutcome.statusCode in CLIENT_ERROR_CODES) {
+                        setupFailed("Vault initialization was refused (${initOutcome.message}).")
+                    } else {
+                        // Without an answer nobody knows whether the server saved the keys.
+                        UnlockWithKeyringOutcome.Failed(
+                            VaultKeyringErrorCode.UNAVAILABLE,
+                            "Vault initialization failed (${initOutcome.message}).",
+                        )
+                    }
             }
         } finally {
             generated.wipe()
         }
     }
 
+    private fun setupFailed(message: String): UnlockWithKeyringOutcome.Failed =
+        UnlockWithKeyringOutcome.Failed(VaultKeyringErrorCode.SETUP_FAILED, message)
+
+    @Suppress("ReturnCount")
     private suspend fun openEnvelopeAndCommit(
         subkey: ByteArray,
         binding: VaultKeyringBinding,
         envelopeResp: VaultKeyringApiClient.KeyringEnvelopeResponse,
-        wasInitialized: Boolean,
+        accountKeysSource: AccountKeysSource,
         ctx: CompletionContext,
     ): UnlockWithKeyringOutcome {
         checkGateStateOutsideFlowLock(ctx, bindingIssuer = binding.issuer)?.let { return it }
@@ -850,12 +891,25 @@ class VaultKeyringFlowManager(
             keyVersion = envelopeResp.keyVersion,
             hasMasterPassword = envelopeResp.hasMasterPassword,
         )
-        return commitUnlockAtomically(
-            rawUserKey = rawUserKey,
-            metadata = metadata,
-            wasFirstOpenInitialized = wasInitialized,
-            ctx = ctx,
-        )
+        var isHandedOver = false
+        try {
+            if (!ctx.verifyAccountKeys(rawUserKey, accountKeysSource)) {
+                return UnlockWithKeyringOutcome.Failed(
+                    VaultKeyringErrorCode.DECRYPT_FAILED,
+                    "The user key does not open complete V2 account keys.",
+                )
+            }
+            checkCompletionState(ctx, bindingIssuer = binding.issuer)?.let { return it }
+            isHandedOver = true
+            return commitUnlockAtomically(
+                rawUserKey = rawUserKey,
+                metadata = metadata,
+                wasFirstOpenInitialized = false,
+                ctx = ctx,
+            )
+        } finally {
+            if (!isHandedOver) rawUserKey.fill(0)
+        }
     }
 
     @Suppress("LongMethod", "ReturnCount", "TooGenericExceptionCaught")
@@ -1366,6 +1420,7 @@ class VaultKeyringFlowManager(
     companion object {
         private const val NANOS_PER_MS = 1_000_000L
         private const val DEFAULT_KEYRING_TIMEOUT_MINUTES = 15
+        private val CLIENT_ERROR_CODES = 400..499
 
         /** Exact refusal message when an ordinary local account already exists for the UUID. */
         const val EXISTING_ORDINARY_ACCOUNT_MESSAGE: String =

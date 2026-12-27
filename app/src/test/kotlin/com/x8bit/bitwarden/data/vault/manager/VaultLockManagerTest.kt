@@ -21,6 +21,7 @@ import com.bitwarden.data.datasource.disk.base.FakeSharedPreferences
 import com.bitwarden.data.manager.appstate.FakeAppStateManager
 import com.bitwarden.data.manager.appstate.model.AppCreationState
 import com.bitwarden.data.manager.appstate.model.AppForegroundState
+import com.bitwarden.network.model.V2UpgradeTokenJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.ForcePasswordResetReason
@@ -33,6 +34,7 @@ import com.x8bit.bitwarden.data.auth.manager.UserLogoutManager
 import com.x8bit.bitwarden.data.auth.manager.model.LogoutEvent
 import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
 import com.x8bit.bitwarden.data.auth.repository.model.UpdateKdfMinimumsResult
+import com.x8bit.bitwarden.data.auth.repository.model.createMockWrappedAccountCryptographicState
 import com.x8bit.bitwarden.data.auth.repository.util.toSdkParams
 import com.x8bit.bitwarden.data.auth.repository.util.updateForcePasswordReset
 import com.x8bit.bitwarden.data.platform.manager.keyrotation.KeyRotationManager
@@ -2808,7 +2810,10 @@ class VaultLockManagerTest {
                 ),
             )
             localAuthDiskSource.userState = MOCK_USER_STATE
-            localAuthDiskSource.storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
+            localAuthDiskSource.storeAccountCryptographicState(
+                userId = USER_ID,
+                accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
+            )
             // Seed stale auto-unlock key and Never timeout to simulate restart and autofill.
             localAuthDiskSource.storeUserAutoUnlockKey(USER_ID, "stale-auto-unlock-key")
             mutableVaultTimeoutStateFlow.value = VaultTimeout.Never
@@ -2871,7 +2876,7 @@ class VaultLockManagerTest {
             )
             for (method in legacyMethods) {
                 val res = guardedManager.unlockVault(
-                    accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                    accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                     userId = USER_ID,
                     email = "email",
                     kdf = MOCK_PROFILE.toSdkParams(),
@@ -2897,7 +2902,7 @@ class VaultLockManagerTest {
                 vaultUserUuid = USER_ID,
                 keyVersion = 1,
             )
-            val rawKey = ByteArray(64) { (it + 11).toByte() }
+            val rawKey = ByteArray(69) { (it + 11).toByte() }
             val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
             assertTrue(userKeyStore.commitSave(encReady.cipher, rawKey, scope))
             val decReady = userKeyStore.prepareUnlock(USER_ID, issuer)
@@ -2911,7 +2916,8 @@ class VaultLockManagerTest {
                 localVaultSdkSource.initializeCrypto(userId = any(), request = any())
             } returns InitializeCryptoResult.Success.asSuccess()
 
-            val keyringRes = guardedManager.unlockVaultWithKeyringKey(
+            // V1 account keys are refused before the SDK sees anything.
+            val v1Res = guardedManager.unlockVaultWithKeyringKey(
                 accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
                 userId = USER_ID,
                 email = "email",
@@ -2919,7 +2925,31 @@ class VaultLockManagerTest {
                 verifiedKey = verifiedKey,
                 organizationKeys = null,
             )
+            assertTrue(v1Res is VaultUnlockResult.InvalidStateError, "$v1Res")
+            assertFalse(guardedManager.isVaultUnlocked(USER_ID))
+            coVerify(exactly = 0) {
+                localVaultSdkSource.initializeCrypto(userId = any(), request = any())
+            }
+
+            localAuthDiskSource.storeV2UpgradeToken(
+                userId = USER_ID,
+                v2UpgradeToken = V2UpgradeTokenJson("wrapped1", "wrapped2"),
+            )
+            val keyringRes = guardedManager.unlockVaultWithKeyringKey(
+                accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
+                userId = USER_ID,
+                email = "email",
+                kdf = MOCK_PROFILE.toSdkParams(),
+                verifiedKey = verifiedKey,
+                organizationKeys = null,
+            )
             assertEquals(VaultUnlockResult.Success, keyringRes)
+            coVerify(exactly = 1) {
+                localVaultSdkSource.initializeCrypto(
+                    userId = USER_ID,
+                    request = match { it.upgradeToken == null },
+                )
+            }
             assertTrue(guardedManager.isVaultUnlocked(USER_ID))
 
             // A paused account keeps its cached key but cannot be unlocked with it.
@@ -2932,7 +2962,7 @@ class VaultLockManagerTest {
                     as VaultUserKeyStore.DecryptResult.Success
                 ).verifiedKey
             val pausedRes = guardedManager.unlockVaultWithKeyringKey(
-                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                 userId = USER_ID,
                 email = "email",
                 kdf = MOCK_PROFILE.toSdkParams(),
@@ -2944,7 +2974,7 @@ class VaultLockManagerTest {
 
             // Wrong account UUID for verifiedKey is rejected.
             val mismatchRes = guardedManager.unlockVaultWithKeyringKey(
-                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                 userId = "other-user",
                 email = "email",
                 kdf = MOCK_PROFILE.toSdkParams(),
@@ -2957,7 +2987,7 @@ class VaultLockManagerTest {
             guardedManager.lockVault(USER_ID, isUserInitiated = true)
             keyringStore.clearAccount(USER_ID)
             val failClosedLegacy = guardedManager.unlockVault(
-                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                 userId = USER_ID,
                 email = "email",
                 kdf = MOCK_PROFILE.toSdkParams(),
@@ -2975,7 +3005,7 @@ class VaultLockManagerTest {
             } returns "ordinary-enc-key".asSuccess()
             val ordinaryUserId = "ordinary-user-B"
             val ordinaryRes = guardedManager.unlockVault(
-                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                 userId = ordinaryUserId,
                 email = "b@example.com",
                 kdf = MOCK_PROFILE.toSdkParams(),
@@ -2991,7 +3021,7 @@ class VaultLockManagerTest {
             File(tempDir, VaultUserKeyRecordFormat.RECORD_FILENAME)
                 .writeBytes(ByteArray(VaultUserKeyRecordFormat.RECORD_BYTES) { 0x42 })
             val ordinaryAfterCorruptRes = guardedManager.unlockVault(
-                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                 userId = ordinaryUserId,
                 email = "b@example.com",
                 kdf = MOCK_PROFILE.toSdkParams(),
@@ -3010,7 +3040,7 @@ class VaultLockManagerTest {
             userKeyStore.wipeAll()
             localAuthDiskSource.storeKeyringAccountProvenance(USER_ID, true)
             val provenanceRes = guardedManager.unlockVault(
-                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                 userId = USER_ID,
                 email = "email",
                 kdf = MOCK_PROFILE.toSdkParams(),
@@ -3069,7 +3099,7 @@ class VaultLockManagerTest {
                 keyVersion = 1,
             )
             val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
-            assertTrue(userKeyStore.commitSave(encReady.cipher, ByteArray(64) { 0x22 }, scope))
+            assertTrue(userKeyStore.commitSave(encReady.cipher, ByteArray(69) { 0x22 }, scope))
             val decReady = userKeyStore.prepareUnlock(USER_ID, issuer)
                 as VaultUserKeyStore.PrepareResult.Ready
             val verifiedKey = (
@@ -3091,7 +3121,7 @@ class VaultLockManagerTest {
             val localKeyRotationManager: KeyRotationManager = mockk(relaxed = true)
             val localAuthDiskSource = FakeAuthDiskSource().apply {
                 userState = MOCK_USER_STATE
-                storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
+                storeAccountCryptographicState(USER_ID, V2_ACCOUNT_CRYPTOGRAPHIC_STATE)
             }
             val guardedManager = VaultLockManagerImpl(
                 lifecycleGate = VaultKeyringLifecycleGate(),
@@ -3126,7 +3156,7 @@ class VaultLockManagerTest {
             var stillCurrent = true
             val unlockDeferred = async {
                 guardedManager.unlockVaultWithKeyringKey(
-                    accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                    accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                     userId = USER_ID,
                     email = "email",
                     kdf = MOCK_PROFILE.toSdkParams(),
@@ -3215,7 +3245,7 @@ class VaultLockManagerTest {
                 keyVersion = 1,
             )
             val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
-            assertTrue(userKeyStore.commitSave(encReady.cipher, ByteArray(64) { 0x33 }, scope))
+            assertTrue(userKeyStore.commitSave(encReady.cipher, ByteArray(69) { 0x33 }, scope))
             val decReady = userKeyStore.prepareUnlock(USER_ID, issuer)
                 as VaultUserKeyStore.PrepareResult.Ready
             val verifiedKey = (
@@ -3231,7 +3261,7 @@ class VaultLockManagerTest {
             val localKeyRotationManager: KeyRotationManager = mockk(relaxed = true)
             val localAuthDiskSource = FakeAuthDiskSource().apply {
                 userState = MOCK_USER_STATE
-                storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
+                storeAccountCryptographicState(USER_ID, V2_ACCOUNT_CRYPTOGRAPHIC_STATE)
             }
             val guardedManager = VaultLockManagerImpl(
                 lifecycleGate = VaultKeyringLifecycleGate(),
@@ -3263,7 +3293,7 @@ class VaultLockManagerTest {
             // false right at the final atomic check inside setVaultToUnlocked (3).
             var checkCalls = 0
             val result = guardedManager.unlockVaultWithKeyringKey(
-                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                 userId = USER_ID,
                 email = "email",
                 kdf = MOCK_PROFILE.toSdkParams(),
@@ -3329,7 +3359,7 @@ class VaultLockManagerTest {
             )
 
             val result = guardedManager.unlockVault(
-                accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                 userId = lowerUuid,
                 email = "email",
                 kdf = MOCK_PROFILE.toSdkParams(),
@@ -3393,7 +3423,7 @@ class VaultLockManagerTest {
                 keyVersion = 1,
             )
             val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
-            assertTrue(userKeyStore.commitSave(encReady.cipher, ByteArray(64) { 0x44 }, scope))
+            assertTrue(userKeyStore.commitSave(encReady.cipher, ByteArray(69) { 0x44 }, scope))
             val decReady = userKeyStore.prepareUnlock(USER_ID, issuer)
                 as VaultUserKeyStore.PrepareResult.Ready
             val verifiedKey = (
@@ -3418,7 +3448,7 @@ class VaultLockManagerTest {
                     userId = USER_ID,
                     accountTokens = AccountTokensJson("access", "refresh"),
                 )
-                storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
+                storeAccountCryptographicState(USER_ID, V2_ACCOUNT_CRYPTOGRAPHIC_STATE)
             }
             val guardedManager = VaultLockManagerImpl(
                 lifecycleGate = VaultKeyringLifecycleGate(),
@@ -3449,7 +3479,7 @@ class VaultLockManagerTest {
             // Caller passes always-true isStillCurrent to simulate async event collection lag.
             val unlockDeferred = async {
                 guardedManager.unlockVaultWithKeyringKey(
-                    accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                    accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                     userId = USER_ID,
                     email = "email",
                     kdf = MOCK_PROFILE.toSdkParams(),
@@ -3525,7 +3555,7 @@ class VaultLockManagerTest {
                 keyVersion = 1,
             )
             val encReady = userKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
-            assertTrue(userKeyStore.commitSave(encReady.cipher, ByteArray(64) { 0x45 }, scope))
+            assertTrue(userKeyStore.commitSave(encReady.cipher, ByteArray(69) { 0x45 }, scope))
 
             suspend fun runRaceScenario(mutateDuringInit: (FakeAuthDiskSource) -> Unit) {
                 val decReady = userKeyStore.prepareUnlock(USER_ID, issuer)
@@ -3559,7 +3589,7 @@ class VaultLockManagerTest {
                         userId = USER_ID,
                         accountTokens = AccountTokensJson("access", "refresh"),
                     )
-                    storeAccountCryptographicState(USER_ID, ACCOUNT_CRYPTOGRAPHIC_STATE)
+                    storeAccountCryptographicState(USER_ID, V2_ACCOUNT_CRYPTOGRAPHIC_STATE)
                 }
                 val guardedManager = VaultLockManagerImpl(
                     lifecycleGate = VaultKeyringLifecycleGate(),
@@ -3587,7 +3617,7 @@ class VaultLockManagerTest {
                 }
                 val unlockDeferred = async {
                     guardedManager.unlockVaultWithKeyringKey(
-                        accountCryptographicState = ACCOUNT_CRYPTOGRAPHIC_STATE,
+                        accountCryptographicState = V2_ACCOUNT_CRYPTOGRAPHIC_STATE,
                         userId = USER_ID,
                         email = "email",
                         kdf = MOCK_PROFILE.toSdkParams(),
@@ -3697,3 +3727,6 @@ private val MOCK_MASTER_PASSWORD_UNLOCK_DATA = MasterPasswordUnlockData(
 private val ACCOUNT_CRYPTOGRAPHIC_STATE = WrappedAccountCryptographicState.V1(
     privateKey = "privateKey",
 )
+
+private val V2_ACCOUNT_CRYPTOGRAPHIC_STATE =
+    createMockWrappedAccountCryptographicState(number = 1)

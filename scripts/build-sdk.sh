@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the GPL-3.0-only non-commercial bitwarden-uniffi Android SDK from pinned source
-# with `--cfg bitwarden_ensure_non_commercial` and publishes it to mavenLocal / local-sdk-repo.
+# plus scripts/sdk-patches/, with `--cfg bitwarden_ensure_non_commercial`, and publishes it to
+# mavenLocal / local-sdk-repo.
 #
 # Usage:
 #   scripts/build-sdk.sh --host-only   # Generates Kotlin bindings from host Rust build (unit tests, no NDK needed)
@@ -8,7 +9,7 @@
 set -euo pipefail
 
 SDK_COMMIT="569e77563934bc7ad4a2d685c5bce2ed0e95c398"
-SDK_VERSION="4.0.0-10849-569e7756-ky"
+SDK_VERSION="4.0.0-10849-569e7756-ky.1"
 SDK_REPO_URL="https://github.com/bitwarden/sdk-internal.git"
 PINNED_RUST_VERSION="1.99.0"
 PINNED_CARGO_NDK_VERSION="4.1.2"
@@ -33,6 +34,12 @@ if ! git -C "$SDK_DIR" rev-parse --verify "${SDK_COMMIT}^{commit}" >/dev/null 2>
   git -C "$SDK_DIR" fetch --depth 1 origin "$SDK_COMMIT"
 fi
 git -C "$SDK_DIR" checkout -f -B main "$SDK_COMMIT"
+
+# The same patch file as in KyVault-web (vendor/sdk-internal). It was written for the SDK commit
+# there, so one hunk needs less context (-C2) on the commit above.
+"$ROOT_DIR/scripts/check-sdk-patch.sh"
+git -C "$SDK_DIR" clean -fdq -- crates/bitwarden-core crates/bitwarden-uniffi/src
+git -C "$SDK_DIR" apply -C2 "$ROOT_DIR/scripts/sdk-patches/ky-v2-keys.patch"
 
 if [[ "${KY_REQUIRE_PINNED_TOOLCHAIN:-0}" == "1" ]]; then
   ACTUAL_RUSTC="$(cd "$SDK_DIR" && rustc --version)"

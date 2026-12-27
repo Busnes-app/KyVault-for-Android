@@ -5,7 +5,6 @@ import com.bitwarden.network.model.AccountKeysJson
 import com.bitwarden.network.model.KdfTypeJson
 import com.bitwarden.network.model.MasterPasswordPolicyOptionsJson
 import com.bitwarden.network.model.UserDecryptionOptionsJson
-import com.x8bit.bitwarden.data.auth.repository.util.toAccountCryptographicState
 import com.x8bit.bitwarden.data.platform.datasource.network.util.HEADER_VALUE_CLIENT_NAME
 import com.x8bit.bitwarden.data.platform.datasource.network.util.HEADER_VALUE_CLIENT_VERSION
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -13,6 +12,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.FormBody
@@ -102,8 +102,8 @@ class VaultKeyringApiClient(
     data class InitializeRequest(
         @SerialName("keyringUserKey") val keyringUserKey: String,
         @SerialName("keyVersion") val keyVersion: Int,
-        @SerialName("publicKey") val publicKey: String,
-        @SerialName("encryptedPrivateKey") val encryptedPrivateKey: String,
+        @SerialName("userKeyId") val userKeyId: String,
+        @SerialName("accountKeys") val accountKeys: JsonElement,
     )
 
     /** Form parameters for `POST /identity/connect/token` authorization-code exchange. */
@@ -137,30 +137,18 @@ class VaultKeyringApiClient(
         @SerialName("UserDecryptionOptions")
         val userDecryptionOptions: UserDecryptionOptionsJson? = null,
     ) {
-        /**
-         * Resolves the account cryptographic state from `AccountKeys` / `PrivateKey`, falling back
-         * to [fallbackEncryptedPrivateKey] (e.g. freshly generated during first-open initialize).
-         */
-        fun resolveCryptographicStateOrNull(
-            fallbackEncryptedPrivateKey: String? = null,
-        ): WrappedAccountCryptographicState? {
-            val wrappedPrivateKey = accountKeys
-                ?.publicKeyEncryptionKeyPair
-                ?.wrappedPrivateKey
-                ?.takeIf { it.isNotBlank() }
-                ?: privateKey?.takeIf { it.isNotBlank() }
-                ?: fallbackEncryptedPrivateKey?.takeIf { it.isNotBlank() }
-                ?: return null
-            return accountKeys.toAccountCryptographicState(privateKey = wrappedPrivateKey)
-        }
+        /** Whether this answer came with account keys, whatever they are worth. */
+        val hasAccountKeys: Boolean
+            get() = accountKeys != null || !privateKey.isNullOrBlank()
+
+        /** The complete V2 account keys of this answer, or `null`. Never falls back to V1. */
+        fun resolveCryptographicStateOrNull(): WrappedAccountCryptographicState.V2? =
+            accountKeys.toCompleteV2StateOrNull()
     }
 
     @Serializable
-    private data class AccountProfileKeysResponse(
-        @SerialName("PrivateKey") val privateKey: String? = null,
-        @SerialName("privateKey") val privateKeyCamel: String? = null,
-        @SerialName("AccountKeys") val accountKeys: AccountKeysJson? = null,
-        @SerialName("accountKeys") val accountKeysCamel: AccountKeysJson? = null,
+    private data class AccountKeysResponse(
+        @SerialName("accountKeys") val accountKeys: AccountKeysJson? = null,
     )
 
     sealed class InitializeOutcome {
@@ -521,43 +509,51 @@ class VaultKeyringApiClient(
     }
 
     /**
-     * Fetches the authenticated account's cryptographic state from `GET /api/accounts/profile`
-     * when a concurrent first-open initialization populated keys after the initial token response.
+     * Fetches the account's keys from `GET /api/accounts/keys`, for a sign-in that began before
+     * another device set the vault up. Returns `null` unless the answer has complete V2 keys, and
+     * throws [VaultKeyringErrorCode.UNAVAILABLE] without a usable answer.
      */
-    fun fetchAccountProfileCryptographicState(
+    fun fetchAccountCryptographicState(
         origin: String,
         accessToken: String,
-    ): WrappedAccountCryptographicState? {
-        val url = "${origin.trimEnd('/')}/api/accounts/profile"
+    ): WrappedAccountCryptographicState.V2? {
         val req = Request.Builder()
-            .url(url)
+            .url("${origin.trimEnd('/')}/api/accounts/keys")
             .header("Authorization", "Bearer $accessToken")
             .header("Cache-Control", "no-store")
             .get()
             .build()
         return try {
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val raw = readBoundedBody(resp)
-                VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
-                val parsed = json.decodeFromString(AccountProfileKeysResponse.serializer(), raw)
-                val keys = parsed.accountKeys ?: parsed.accountKeysCamel
-                val wrappedPrivate = keys
-                    ?.publicKeyEncryptionKeyPair
-                    ?.wrappedPrivateKey
-                    ?.takeIf { it.isNotBlank() }
-                    ?: parsed.privateKey?.takeIf { it.isNotBlank() }
-                    ?: parsed.privateKeyCamel?.takeIf { it.isNotBlank() }
-                    ?: return null
-                keys.toAccountCryptographicState(privateKey = wrappedPrivate)
+                when {
+                    resp.isSuccessful -> resp.toCompleteV2StateOrNull()
+                    resp.code == HTTP_NOT_FOUND -> null
+                    else -> throw VaultKeyringException(
+                        VaultKeyringErrorCode.UNAVAILABLE,
+                        "Fetching the account keys failed with HTTP ${resp.code}.",
+                    )
+                }
             }
-        } catch (_: IOException) {
-            null
-        } catch (_: VaultKeyringException) {
-            null
-        } catch (_: SerializationException) {
-            null
+        } catch (e: IOException) {
+            throw VaultKeyringException(
+                VaultKeyringErrorCode.UNAVAILABLE,
+                "Fetching the account keys failed due to network error.",
+                e,
+            )
         }
+    }
+
+    private fun Response.toCompleteV2StateOrNull(): WrappedAccountCryptographicState.V2? = try {
+        val raw = readBoundedBody(this)
+        VaultKeyringJsonGuard.validateJsonPayload(raw = raw, json = json)
+        json
+            .decodeFromString(AccountKeysResponse.serializer(), raw)
+            .accountKeys
+            .toCompleteV2StateOrNull()
+    } catch (_: VaultKeyringException) {
+        null
+    } catch (_: SerializationException) {
+        null
     }
 
     fun initialize(
@@ -604,6 +600,7 @@ class VaultKeyringApiClient(
         internal const val DEVICE_STATUS_LIMIT_MS: Long = 30_000L
         private const val HTTP_BAD_REQUEST = 400
         private const val HTTP_UNAUTHORIZED = 401
+        private const val HTTP_NOT_FOUND = 404
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()

@@ -4,7 +4,7 @@
       <verify-metadata>true</verify-metadata>
       <verify-signatures>false</verify-signatures>
       <trusted-artifacts>
-         <trust group="com.bitwarden" name="sdk-android" version="4.0.0-10849-569e7756-ky" reason="Source-built locally from pinned commit by scripts/build-sdk.sh; restricted to KyLocalSdk and mavenLocal via exclusiveContent"/>
+         <trust group="com.bitwarden" name="sdk-android" version="4.0.0-10849-569e7756-ky.1" reason="Source-built locally from pinned commit by scripts/build-sdk.sh; restricted to KyLocalSdk and mavenLocal via exclusiveContent"/>
       </trusted-artifacts>
    </configuration>
    <components>

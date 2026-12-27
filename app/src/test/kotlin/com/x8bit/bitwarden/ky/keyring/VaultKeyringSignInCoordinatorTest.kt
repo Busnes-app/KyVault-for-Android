@@ -1,12 +1,10 @@
 package com.x8bit.bitwarden.ky.keyring
 
 import android.content.Context
-import com.bitwarden.core.KeyConnectorResponse
-import com.bitwarden.core.WrappedAccountCryptographicState
+import com.bitwarden.core.MakeAccountKeysResponse
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.core.data.manager.realtime.RealtimeManager
 import com.bitwarden.core.data.util.asSuccess
-import com.bitwarden.crypto.RsaKeyPair
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.manager.appstate.FakeAppStateManager
 import com.bitwarden.data.repository.model.Environment
@@ -109,7 +107,7 @@ private const val OTHER_ACCOUNT_ID = "44444444-4444-4444-8444-444444444444"
  * End-to-end integration tests for [VaultKeyringSignInCoordinator] against a local HTTP server
  * implementing KyVault-backend's native start/exchange, `/identity/connect/token`,
  * `/api/tenancy/keyring/binding`, `/api/tenancy/keyring`, `/api/tenancy/keyring/initialize`, and
- * `/api/accounts/profile` endpoints.
+ * `/api/accounts/keys` endpoints.
  */
 class VaultKeyringSignInCoordinatorTest {
 
@@ -139,8 +137,9 @@ class VaultKeyringSignInCoordinatorTest {
     private var tokenRawOverride: Pair<Int, String>? = null
     private var bindingRawOverride: Pair<Int, String>? = null
     private var initializeReturns409: Boolean = false
-    private var profilePrivateKey: String? = null
-    private var profileRawOverride: Pair<Int, String>? = null
+    private var initializeRefusal: Int? = null
+    private var winnerPrivateKey: String? = null
+    private var accountKeysRawOverride: Pair<Int, String>? = null
     private var tokenExchangeHook: (() -> Unit)? = null
     private var nativeStartHook: (() -> Unit)? = null
     private val initializeCalls = AtomicInteger(0)
@@ -196,7 +195,9 @@ class VaultKeyringSignInCoordinatorTest {
                         """"token_type":"Bearer","expires_in":3600}""",
                 )
             } else {
-                val privField = serverPrivateKey?.let { """"PrivateKey":"$it",""" }.orEmpty()
+                val privField = serverPrivateKey
+                    ?.let { """"PrivateKey":"$it","AccountKeys":${testAccountKeysJson(it)},""" }
+                    .orEmpty()
                 sendJson(
                     ex,
                     200,
@@ -266,9 +267,12 @@ class VaultKeyringSignInCoordinatorTest {
         server.createContext("/api/tenancy/keyring/initialize") { ex ->
             initializeCalls.incrementAndGet()
             val body = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
-            if (initializeReturns409) {
+            val refusal = initializeRefusal
+            if (refusal != null) {
+                sendJson(ex, refusal, "{}")
+            } else if (initializeReturns409) {
                 // Concurrent device won first-open race.
-                serverUserKey = ByteArray(64) { (0x70 + it).toByte() }
+                serverUserKey = ByteArray(69) { (0x70 + it).toByte() }
                 sendJson(ex, 409, """{"error":"already_initialized"}""")
             } else {
                 val b64 = extractJsonString(body, "keyringUserKey")
@@ -280,18 +284,23 @@ class VaultKeyringSignInCoordinatorTest {
                     keyVersion = 1,
                 )
                 serverUserKey = opened
-                serverPrivateKey = extractJsonString(body, "encryptedPrivateKey")
+                assertEquals("sdk-key-id", extractJsonString(body, "userKeyId"))
+                serverPrivateKey = extractJsonString(body, "wrappedPrivateKey")
                 sendJson(ex, 200, """{"ok":true}""")
             }
         }
 
-        server.createContext("/api/accounts/profile") { ex ->
-            val override = profileRawOverride
+        server.createContext("/api/accounts/keys") { ex ->
+            val override = accountKeysRawOverride
             if (override != null) {
                 sendJson(ex, override.first, override.second)
             } else {
-                val pk = profilePrivateKey ?: serverPrivateKey ?: "2.profile-private-key"
-                sendJson(ex, 200, """{"PrivateKey":"$pk"}""")
+                val pk = winnerPrivateKey ?: serverPrivateKey
+                if (pk == null) {
+                    sendJson(ex, 404, """{"error":"not_found"}""")
+                } else {
+                    sendJson(ex, 200, """{"accountKeys":${testAccountKeysJson(pk)}}""")
+                }
             }
         }
 
@@ -308,7 +317,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Test
     fun `web-created Krotri vault exchanges token, unwraps key, unlocks, syncs, and saves biometric cache`() =
         runBlocking {
-            val expectedKey = ByteArray(64) { (0x20 + it).toByte() }
+            val expectedKey = ByteArray(69) { (0x20 + it).toByte() }
             serverUserKey = expectedKey.clone()
             serverPrivateKey = "2.web-created-encrypted-private-key"
 
@@ -348,7 +357,7 @@ class VaultKeyringSignInCoordinatorTest {
             assertTrue(h.authDiskSource.hasKeyringAccountProvenance(testUserUuid))
             assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
             assertEquals(
-                WrappedAccountCryptographicState.V1("2.web-created-encrypted-private-key"),
+                testV2State("2.web-created-encrypted-private-key"),
                 h.authDiskSource.getAccountCryptographicState(testUserUuid),
             )
             assertEquals(0, initializeCalls.get())
@@ -371,7 +380,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Test
     fun `skipping optional biometric cache keeps vault unlocked and leaves no cached key`() =
         runBlocking {
-            val expectedKey = ByteArray(64) { (0x30 + it).toByte() }
+            val expectedKey = ByteArray(69) { (0x30 + it).toByte() }
             serverUserKey = expectedKey.clone()
 
             val h = createHarness()
@@ -403,7 +412,7 @@ class VaultKeyringSignInCoordinatorTest {
         runBlocking {
             serverUserKey = null
             serverPrivateKey = null
-            val generatedRawKey = ByteArray(64) { (0x55 + it).toByte() }
+            val generatedRawKey = ByteArray(69) { (0x55 + it).toByte() }
             val generatedB64 = Base64.getEncoder().encodeToString(generatedRawKey)
 
             val h = createHarness(generatedSdkUserKeyB64 = generatedB64)
@@ -423,7 +432,7 @@ class VaultKeyringSignInCoordinatorTest {
             assertArrayEquals(generatedRawKey, serverUserKey)
             assertArrayEquals(generatedRawKey, h.unlockedKeyBytes)
             assertEquals(
-                WrappedAccountCryptographicState.V1("2.sdk-generated-private-key"),
+                testV2State("2.sdk-generated-private-key"),
                 h.authDiskSource.getAccountCryptographicState(testUserUuid),
             )
             coVerify(exactly = 1) { h.vaultRepository.syncIfNecessary() }
@@ -431,13 +440,13 @@ class VaultKeyringSignInCoordinatorTest {
         }
 
     @Test
-    fun `first-open 409 race recovers winning envelope and fetches profile private key`() =
+    fun `first-open 409 race recovers winning envelope and stores the winner account keys`() =
         runBlocking {
             serverUserKey = null
             serverPrivateKey = null
             initializeReturns409 = true
-            profilePrivateKey = "2.winning-device-private-key"
-            val generatedB64 = Base64.getEncoder().encodeToString(ByteArray(64) { 0x11 })
+            winnerPrivateKey = "2.winning-device-private-key"
+            val generatedB64 = Base64.getEncoder().encodeToString(ByteArray(69) { 0x11 })
 
             val h = createHarness(generatedSdkUserKeyB64 = generatedB64)
             h.coordinator.startSignIn(allowLoopbackHttp = true)
@@ -453,17 +462,141 @@ class VaultKeyringSignInCoordinatorTest {
             }
 
             assertEquals(
-                WrappedAccountCryptographicState.V1("2.winning-device-private-key"),
+                testV2State("2.winning-device-private-key"),
                 h.authDiskSource.getAccountCryptographicState(testUserUuid),
             )
-            assertArrayEquals(ByteArray(64) { (0x70 + it).toByte() }, h.unlockedKeyBytes)
+            assertArrayEquals(ByteArray(69) { (0x70 + it).toByte() }, h.unlockedKeyBytes)
             h.coordinator.skipBiometricCacheSave(shownOffer(h))
         }
 
     @Test
+    fun `an answer without complete V2 account keys is refused and stores nothing`() =
+        runBlocking {
+            serverUserKey = ByteArray(69) { 0x21 }
+            serverPrivateKey = null
+            val jwt = buildTestJwt(sub = testUserUuid, email = testEmail)
+            val partial = testAccountKeysJson("2.p")
+                .replace("\"securityVersion\":2", "\"securityVersion\":1")
+            listOf(
+                """"PrivateKey":"2.v1-private-key"""",
+                """"PrivateKey":"2.p","AccountKeys":$partial""",
+            ).forEach { fields ->
+                tokenRawOverride = 200 to
+                    """{"access_token":"$jwt","refresh_token":"r","token_type":"Bearer",$fields}"""
+                val h = createHarness()
+                assertEquals(VaultKeyringErrorCode.DECRYPT_FAILED, signInToError(h).code)
+                assertNothingStored(h)
+            }
+        }
+
+    @Test
+    fun `account keys the SDK does not open are refused and store nothing`() =
+        runBlocking {
+            serverUserKey = ByteArray(69) { 0x22 }
+            val h = createHarness()
+            coEvery { h.vaultSdkSource.initializeCrypto(any(), any()) } returns
+                InitializeCryptoResult.AuthenticationError(error = Throwable()).asSuccess()
+
+            assertEquals(VaultKeyringErrorCode.DECRYPT_FAILED, signInToError(h).code)
+            assertNothingStored(h)
+            verify(exactly = 1) { h.vaultSdkSource.clearCrypto(any()) }
+        }
+
+    @Test
+    fun `no usable answer about the account keys is an outage and stores nothing`() =
+        runBlocking {
+            serverUserKey = ByteArray(69) { 0x23 }
+            serverPrivateKey = null
+            accountKeysRawOverride = 503 to "{}"
+            val h = createHarness()
+
+            assertEquals(VaultKeyringErrorCode.UNAVAILABLE, signInToError(h).code)
+            assertNothingStored(h)
+        }
+
+    @Test
+    fun `losing the first-open race without complete winner account keys stores nothing`() =
+        runBlocking {
+            serverUserKey = null
+            serverPrivateKey = null
+            initializeReturns409 = true
+            accountKeysRawOverride = 200 to """{"privateKey":"2.v1","accountKeys":null}"""
+            val h = createHarness()
+
+            assertEquals(VaultKeyringErrorCode.DECRYPT_FAILED, signInToError(h).code)
+            assertEquals(1, initializeCalls.get())
+            assertNothingStored(h)
+        }
+
+    @Test
+    fun `a new vault whose keys cannot be made or opened is not sent and stores nothing`() =
+        runBlocking {
+            serverUserKey = null
+            serverPrivateKey = null
+            val unopened = createHarness()
+            coEvery { unopened.vaultSdkSource.initializeCrypto(any(), any()) } returns
+                InitializeCryptoResult.AuthenticationError(error = Throwable()).asSuccess()
+            val unmade = createHarness()
+            coEvery { unmade.authSdkSource.makeAccountKeys() } returns
+                Result.failure(IllegalStateException("no keys"))
+
+            listOf(unopened, unmade).forEach { h ->
+                val error = signInToError(h)
+                assertEquals(VaultKeyringErrorCode.SETUP_FAILED, error.code)
+                assertEquals(
+                    "Your vault could not be set up. Nothing was saved. Please try again.",
+                    error.message,
+                )
+                assertNothingStored(h)
+            }
+            assertEquals(0, initializeCalls.get())
+        }
+
+    @Test
+    fun `a new vault the server refuses stores nothing`() =
+        runBlocking {
+            serverUserKey = null
+            serverPrivateKey = null
+            initializeRefusal = 400
+            val refused = createHarness()
+            assertEquals(VaultKeyringErrorCode.SETUP_FAILED, signInToError(refused).code)
+            assertNothingStored(refused)
+
+            initializeRefusal = 503
+            val outage = createHarness()
+            assertEquals(VaultKeyringErrorCode.UNAVAILABLE, signInToError(outage).code)
+            assertNothingStored(outage)
+        }
+
+    private suspend fun signInToError(
+        h: Harness,
+    ): VaultKeyringSignInCoordinator.SignInState.Error {
+        h.coordinator.startSignIn(allowLoopbackHttp = true)
+        assertTrue(
+            h.flowManager
+                .deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
+                .await(),
+        )
+        return withTimeout(5_000L) {
+            h.coordinator.stateFlow.first {
+                it is VaultKeyringSignInCoordinator.SignInState.Error
+            } as VaultKeyringSignInCoordinator.SignInState.Error
+        }
+    }
+
+    private fun assertNothingStored(h: Harness) {
+        assertNull(h.authDiskSource.userState)
+        assertNull(h.authDiskSource.getAccountTokens(testUserUuid))
+        assertNull(h.authDiskSource.getAccountCryptographicState(testUserUuid))
+        assertFalse(h.accountStore.hasValidKindRecord(testUserUuid))
+        assertNull(h.unlockedKeyBytes)
+        coVerify(exactly = 0) { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) }
+    }
+
+    @Test
     fun `existing ordinary account is refused with exact message and left untouched`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { (0x44 + it).toByte() }
+            serverUserKey = ByteArray(69) { (0x44 + it).toByte() }
             val h = createHarness()
             // Pre-populate an ordinary local account for the same UUID.
             val ordinaryAccount = AccountJson(
@@ -546,7 +679,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Test
     fun `duplicate key in token exchange response is rejected before completion`() = runBlocking {
         tokenReturnDuplicateKey = true
-        serverUserKey = ByteArray(64) { 0x09 }
+        serverUserKey = ByteArray(69) { 0x09 }
         val h = createHarness()
         h.coordinator.startSignIn(allowLoopbackHttp = true)
         assertTrue(
@@ -565,7 +698,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Test
     fun `cancelSignIn during token exchange keeps state Idle and saves nothing from late reply`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x42 }
+            serverUserKey = ByteArray(69) { 0x42 }
             val enteredToken = java.util.concurrent.CountDownLatch(1)
             val releaseToken = java.util.concurrent.CountDownLatch(1)
             tokenExchangeHook = {
@@ -608,7 +741,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `cancellation during suspending unlock and startSignIn rethrows CancellationException without Error state`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x55 }
+            serverUserKey = ByteArray(69) { 0x55 }
             val h = createHarness()
             val enteredUnlock = kotlinx.coroutines.CompletableDeferred<Unit>()
             val holdUnlock = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -661,7 +794,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `cancelSignIn during SDK initialization invalidates isStillCurrent and emits no Unlocked event`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x66 }
+            serverUserKey = ByteArray(69) { 0x66 }
             val h = createHarness()
             val enteredInit = kotlinx.coroutines.CompletableDeferred<Unit>()
             val finishInit = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -708,7 +841,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `cancelSignIn during account commit callback leaves no account tokens or keyring metadata`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x77 }
+            serverUserKey = ByteArray(69) { 0x77 }
             val h = createHarness()
             val enteredCommit = java.util.concurrent.CountDownLatch(1)
             val releaseCommit = java.util.concurrent.CountDownLatch(1)
@@ -776,7 +909,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `switching accounts during token exchange prevents late callback from reversing active account or unlocking A`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x81.toByte() }
+            serverUserKey = ByteArray(69) { 0x81.toByte() }
             val accountBId = "44444444-4444-4444-8444-444444444444"
             val enteredToken = java.util.concurrent.CountDownLatch(1)
             val releaseToken = java.util.concurrent.CountDownLatch(1)
@@ -853,7 +986,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `logout during token persistence rolls back and leaves no account tokens or keyring metadata`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x82.toByte() }
+            serverUserKey = ByteArray(69) { 0x82.toByte() }
             val h = createHarness()
             val enteredCommit = java.util.concurrent.CountDownLatch(1)
             val releaseCommit = java.util.concurrent.CountDownLatch(1)
@@ -916,7 +1049,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `logout, account removal, and revocation during biometric prompt prevent commitBiometricCacheSave from restoring key`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x83.toByte() }
+            serverUserKey = ByteArray(69) { 0x83.toByte() }
 
             suspend fun runBiometricPromptRace(invalidateDuringPrompt: (Harness) -> Unit) {
                 val h = createHarness()
@@ -965,7 +1098,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `malformed token responses fail with fixed user-facing messages and persist nothing`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x84.toByte() }
+            serverUserKey = ByteArray(69) { 0x84.toByte() }
             val jwtMissingEmail = Base64.getUrlEncoder().withoutPadding().let { b64 ->
                 val h = b64.encodeToString("""{"alg":"none"}""".toByteArray(StandardCharsets.UTF_8))
                 val p = b64.encodeToString(
@@ -1012,7 +1145,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `malformed binding responses fail with fixed user-facing messages and persist nothing`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x85.toByte() }
+            serverUserKey = ByteArray(69) { 0x85.toByte() }
             val redirectUri = "$origin${VaultKeyringProtocol.CALLBACK_PATH}"
             val cases = listOf(
                 (200 to "<html><body>captive portal binding response</body></html>") to
@@ -1085,7 +1218,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("LongMethod", "MaxLineLength")
     fun `real VaultLockManager observer allows flow own switch from A to B for add-account and unlock-B while still invalidating switch back to A`() =
         runBlocking {
-            val expectedKey = ByteArray(64) { (0x40 + it).toByte() }
+            val expectedKey = ByteArray(69) { (0x40 + it).toByte() }
             serverUserKey = expectedKey.clone()
             serverPrivateKey = "2.web-created-encrypted-private-key"
             val accountAId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -1318,7 +1451,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("LongMethod", "MaxLineLength")
     fun `active account A with Immediately LOCK or Immediately LOGOUT still allows adding or unlocking B`() =
         runBlocking {
-            val expectedKey = ByteArray(64) { (0x41 + it).toByte() }
+            val expectedKey = ByteArray(69) { (0x41 + it).toByte() }
             serverUserKey = expectedKey.clone()
             serverPrivateKey = "2.web-created-encrypted-private-key"
             val accountAId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -1395,7 +1528,7 @@ class VaultKeyringSignInCoordinatorTest {
                     )
                     authDiskSource.storeAccountCryptographicState(
                         userId = accountAId,
-                        accountCryptographicState = WrappedAccountCryptographicState.V1("2.a-priv"),
+                        accountCryptographicState = testV2State("2.a-priv"),
                     )
 
                     val environmentRepository = FakeEnvironmentRepository()
@@ -1490,10 +1623,10 @@ class VaultKeyringSignInCoordinatorTest {
                     )
                     authDiskSource.storeAccountCryptographicState(
                         userId = accountAId,
-                        accountCryptographicState = WrappedAccountCryptographicState.V1("2.a-priv"),
+                        accountCryptographicState = testV2State("2.a-priv"),
                     )
                     val unlockA = realLockManager.unlockVault(
-                        accountCryptographicState = WrappedAccountCryptographicState.V1("2.a-priv"),
+                        accountCryptographicState = testV2State("2.a-priv"),
                         userId = accountAId,
                         email = "account-a@krotri.app",
                         kdf = accountA.profile.toSdkParams(),
@@ -1584,7 +1717,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("LongMethod", "MaxLineLength")
     fun `paused userStateFlow observer delivering A to B late preserves B and handles quick switch back B to A`() =
         runBlocking {
-            val expectedKey = ByteArray(64) { (0x46 + it).toByte() }
+            val expectedKey = ByteArray(69) { (0x46 + it).toByte() }
             serverUserKey = expectedKey.clone()
             serverPrivateKey = "2.web-created-encrypted-private-key"
             val accountAId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -1778,7 +1911,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `cancelled anomaly recovery of keyring account with master password preserves durable provenance`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x52 }
+            serverUserKey = ByteArray(69) { 0x52 }
             val h = createHarness()
             // Account already exists on disk with durable provenance (e.g. keyring account with
             // a master password whose kind record was damaged and cleared by recovery).
@@ -1879,7 +2012,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `mid-commit disk write failure rolls back tokens, userState, kind record, provenance, and gate active user`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x63 }
+            serverUserKey = ByteArray(69) { 0x63 }
             var failNextUserStateWrite = true
             val backingAuthDisk = FakeAuthDiskSource()
             val throwingAuthDisk = object : AuthDiskSource by backingAuthDisk {
@@ -2051,7 +2184,7 @@ class VaultKeyringSignInCoordinatorTest {
                 authDisk.storeAccountTokens(testUserUuid, AccountTokensJson("orphan-a", "orphan-r"))
                 authDisk.storeAccountCryptographicState(
                     testUserUuid,
-                    WrappedAccountCryptographicState.V1("2.orphan-priv"),
+                    testV2State("2.orphan-priv"),
                 )
 
                 val (_, freshStore, _) = restartApp(prefs, authDisk, dir, backend)
@@ -2157,7 +2290,7 @@ class VaultKeyringSignInCoordinatorTest {
                 val prepared = preCrashKeyStore.prepareSave() as VaultUserKeyStore.PrepareResult.Ready
                 val staged = preCrashKeyStore.stageSaveOutsideGate(
                     authenticatedCipher = prepared.cipher,
-                    userKey = ByteArray(64) { 0x7A },
+                    userKey = ByteArray(69) { 0x7A },
                     scope = preCrashStore.getRecordScope(testUserUuid)!!,
                 )
                 assertNotNull(staged)
@@ -2175,7 +2308,7 @@ class VaultKeyringSignInCoordinatorTest {
                 assertTrue(
                     freshKeyStore.commitSave(
                         nextPrep.cipher,
-                        ByteArray(64) { 0x7A },
+                        ByteArray(69) { 0x7A },
                         freshStore.getRecordScope(testUserUuid)!!,
                     ),
                 )
@@ -2188,34 +2321,22 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     @Suppress("MaxLineLength")
-    fun `malformed profile response returns null without escaping and leaves locked account that retries cleanly`() =
+    fun `malformed account keys response stores nothing and a retry unlocks cleanly`() =
         runBlocking {
-            val expectedKey = ByteArray(64) { (0x5A + it).toByte() }
+            val expectedKey = ByteArray(69) { (0x5A + it).toByte() }
             serverUserKey = expectedKey.clone()
             serverPrivateKey = null
 
             val apiClient = VaultKeyringApiClient()
             // 1. Direct client checks: wrong field types and HTML 200 both return null instead of throwing.
-            profileRawOverride = 200 to """{"PrivateKey":12345,"AccountKeys":"not-an-object"}"""
-            assertNull(apiClient.fetchAccountProfileCryptographicState(origin, "tok"))
-            profileRawOverride = 200 to "<html><body>captive portal profile</body></html>"
-            assertNull(apiClient.fetchAccountProfileCryptographicState(origin, "tok"))
+            accountKeysRawOverride = 200 to """{"accountKeys":"not-an-object"}"""
+            assertNull(apiClient.fetchAccountCryptographicState(origin, "tok"))
+            accountKeysRawOverride = 200 to "<html><body>captive portal</body></html>"
+            assertNull(apiClient.fetchAccountCryptographicState(origin, "tok"))
 
-            // 2. End-to-end: malformed /api/accounts/profile after commit leaves a locked keyring
-            // account with a typed error (no uncaught SerializationException), and retrying unlocks cleanly.
+            // 2. End-to-end: a malformed answer stores nothing, and retrying unlocks cleanly.
             val h = createHarness()
-            coEvery { h.vaultRepository.unlockVaultWithKeyringKey(any(), any()) } coAnswers {
-                val key = firstArg<KeyringVerifiedUserKey>()
-                val crypto = h.authDiskSource.getAccountCryptographicState(key.vaultUserUuid)
-                if (crypto == null) {
-                    VaultUnlockResult.InvalidStateError(IllegalStateException("Missing crypto state"))
-                } else {
-                    h.unlockedKeyBytes = key.copyRawKeyBytes()
-                    VaultUnlockResult.Success
-                }
-            }
-
-            profileRawOverride = 200 to """{"PrivateKey":12345,"AccountKeys":[]}"""
+            accountKeysRawOverride = 200 to """{"accountKeys":[]}"""
             h.coordinator.startSignIn(allowLoopbackHttp = true)
             assertTrue(
                 h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
@@ -2231,13 +2352,11 @@ class VaultKeyringSignInCoordinatorTest {
                 VaultKeyringSignInCoordinator.userFacingMessageFor(VaultKeyringErrorCode.DECRYPT_FAILED),
                 err.message,
             )
-            assertEquals(testUserUuid, h.authDiskSource.userState?.activeUserId)
-            assertTrue(h.accountStore.hasValidKindRecord(testUserUuid))
-            assertNull(h.unlockedKeyBytes)
+            assertNothingStored(h)
 
-            // Retry once profile returns valid keys -> unlocks and offers biometric cache cleanly.
-            profileRawOverride = null
-            profilePrivateKey = "2.recovered-profile-private-key"
+            // Retry once the server returns valid keys -> unlocks and offers the cache cleanly.
+            accountKeysRawOverride = null
+            winnerPrivateKey = "2.recovered-profile-private-key"
             h.coordinator.startSignIn(allowLoopbackHttp = true)
             assertTrue(
                 h.flowManager.deliverCallback(buildCallbackUriWithHandoff(), allowLoopbackHttp = true)
@@ -2250,7 +2369,7 @@ class VaultKeyringSignInCoordinatorTest {
             }
             assertArrayEquals(expectedKey, h.unlockedKeyBytes)
             assertEquals(
-                WrappedAccountCryptographicState.V1("2.recovered-profile-private-key"),
+                testV2State("2.recovered-profile-private-key"),
                 h.authDiskSource.getAccountCryptographicState(testUserUuid),
             )
             h.coordinator.skipBiometricCacheSave(shownOffer(h))
@@ -2260,7 +2379,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `revocation on unrelated background account does not cancel active Krotri sign-in for another account`() =
         runBlocking {
-            val expectedKey = ByteArray(64) { (0x6B + it).toByte() }
+            val expectedKey = ByteArray(69) { (0x6B + it).toByte() }
             serverUserKey = expectedKey.clone()
             val backgroundAccountId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
             val enteredToken = java.util.concurrent.CountDownLatch(1)
@@ -2316,6 +2435,8 @@ class VaultKeyringSignInCoordinatorTest {
         val authDiskSource: FakeAuthDiskSource,
         val environmentRepository: FakeEnvironmentRepository,
         val vaultRepository: VaultRepository,
+        val authSdkSource: AuthSdkSource,
+        val vaultSdkSource: VaultSdkSource,
         val vaultEvents: MutableSharedFlow<VaultStateEvent>,
         var unlockedKeyBytes: ByteArray? = null,
     )
@@ -2323,7 +2444,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Test
     fun `signing in again ends a pause and replaces a cached key the Keystore cannot use`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+            serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
             val basePrefs = InMemoryPrefs()
             var isCommitFailing = false
             val prefs = object : android.content.SharedPreferences by basePrefs {
@@ -2362,7 +2483,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `sign-in whose last write fails is rolled back and keeps the pause`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val prefs = RestartablePreferences()
         val h = createHarness(prefs = prefs)
         signInToCacheOffer(h)
@@ -2393,7 +2514,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `not now is remembered for the account until it logs out`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val h = createHarness()
         signInAndDeclineOffer(h)
 
@@ -2431,7 +2552,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `not now counts only for the sign-in it was given in`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val backend = FakeKeyStoreBackend()
         val h = createHarness(keyStoreBackend = backend)
         val earlier = signInToCacheOffer(h)
@@ -2455,7 +2576,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `an answer to an earlier offer leaves the current one alone`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val h = createHarness()
         val earlier = signInToCacheOffer(h)
         val current = signInToCacheOffer(h)
@@ -2470,7 +2591,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `not now is not stored over a newer choice`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val io = HoldableDispatcher()
         val h = createHarness(ioDispatcher = io)
         every { h.vaultRepository.isVaultUnlocked(testUserUuid) } returns true
@@ -2499,7 +2620,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `not now stored during a sign-in ends its offer before it is shown`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val fake = FakeKeyStoreBackend()
         lateinit var h: Harness
         val heldKey = slot<KeyringVerifiedUserKey>()
@@ -2545,7 +2666,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `the key of an offer is wiped before its Keystore key is deleted`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val fake = FakeKeyStoreBackend()
         var heldKey: KeyringVerifiedUserKey? = null
         val wasWipedAtDelete = mutableListOf<Boolean>()
@@ -2589,7 +2710,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `the end of an offer leaves a newer save of Account security alone`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val ends = listOf<(Harness, VaultKeyringSignInCoordinator.SignInState.OfferBiometricCacheSave) -> Unit>(
             { h, offer -> assertFalse(h.coordinator.commitBiometricCacheSave(offer)) },
             { h, _ -> h.coordinator.cancelSignIn() },
@@ -2622,7 +2743,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `an offer ends when another account is opened`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val h = createHarness()
         val offer = signInToCacheOffer(h)
 
@@ -2653,7 +2774,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `a failed sign-in reports the account that was open`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val h = createHarness()
         signInAndDeclineOffer(h)
         coEvery {
@@ -2673,7 +2794,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `device unlock can be switched on and off for the open account`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val backend = FakeKeyStoreBackend()
         val h = createHarness(keyStoreBackend = backend)
         signInAndDeclineOffer(h)
@@ -2694,7 +2815,7 @@ class VaultKeyringSignInCoordinatorTest {
             authenticatedCipher = unlock.cipher,
             scope = requireNotNull(h.accountStore.getRecordScope(testUserUuid)),
         ) as VaultUserKeyStore.DecryptResult.Success
-        assertArrayEquals(ByteArray(64) { 0x01 }, decrypted.userKey)
+        assertArrayEquals(ByteArray(69) { 0x01 }, decrypted.userKey)
 
         // Another account's switch leaves this one alone.
         assertTrue(h.coordinator.disableDeviceUnlock(OTHER_ACCOUNT_ID))
@@ -2710,7 +2831,7 @@ class VaultKeyringSignInCoordinatorTest {
 
     @Test
     fun `a cancelled prompt stores no key and keeps the earlier one`() = runBlocking {
-        serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+        serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
         val backend = FakeKeyStoreBackend()
         val h = createHarness(keyStoreBackend = backend)
         val offer = signInToCacheOffer(h)
@@ -2732,7 +2853,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Test
     fun `device unlock stores nothing once the account was locked, left or signed out`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
+            serverUserKey = ByteArray(69) { (0x20 + it).toByte() }
 
             suspend fun runPromptRace(duringPrompt: (Harness) -> Unit) {
                 val backend = FakeKeyStoreBackend()
@@ -2810,7 +2931,7 @@ class VaultKeyringSignInCoordinatorTest {
     }
 
     private fun createHarness(
-        generatedSdkUserKeyB64: String = Base64.getEncoder().encodeToString(ByteArray(64) { 0x01 }),
+        generatedSdkUserKeyB64: String = Base64.getEncoder().encodeToString(ByteArray(69) { 0x01 }),
         prefs: android.content.SharedPreferences = InMemoryPrefs(),
         keyStoreBackend: VaultUserKeyStore.KeyStoreBackend = FakeKeyStoreBackend(),
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -2829,13 +2950,11 @@ class VaultKeyringSignInCoordinatorTest {
         val settingsRepository = mockk<SettingsRepository>(relaxed = true)
         val userStateManager = mockk<UserStateManager>(relaxed = true)
         val authSdkSource = mockk<AuthSdkSource> {
-            coEvery { makeKeyConnectorKeys() } returns KeyConnectorResponse(
-                masterKey = Base64.getEncoder().encodeToString(ByteArray(32) { 0x77 }),
-                encryptedUserKey = "2.kc-wrapped-user-key",
-                keys = RsaKeyPair(
-                    public = "cHVibGljLWtleS1iNjQ=",
-                    private = "2.sdk-generated-private-key",
-                ),
+            coEvery { makeAccountKeys() } returns MakeAccountKeysResponse(
+                userKey = generatedSdkUserKeyB64,
+                userKeyId = "sdk-key-id",
+                accountCryptographicState = testV2State("2.sdk-generated-private-key"),
+                accountKeys = testAccountKeysJson("2.sdk-generated-private-key"),
             ).asSuccess()
         }
         val vaultSdkSource = mockk<VaultSdkSource>(relaxed = true) {
@@ -2902,6 +3021,8 @@ class VaultKeyringSignInCoordinatorTest {
             authDiskSource = authDiskSource,
             environmentRepository = environmentRepository,
             vaultRepository = vaultRepository,
+            authSdkSource = authSdkSource,
+            vaultSdkSource = vaultSdkSource,
             vaultEvents = vaultEvents,
         )
         return harness
@@ -2965,7 +3086,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("LongMethod", "MaxLineLength")
     fun `start for B while A is active survives A lock and A logout in background before callback and interrupts with message on real switch`() =
         runBlocking {
-            val expectedKey = ByteArray(64) { (0x51 + it).toByte() }
+            val expectedKey = ByteArray(69) { (0x51 + it).toByte() }
             serverUserKey = expectedKey.clone()
             serverPrivateKey = "2.web-created-encrypted-private-key"
             val accountAId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -3137,7 +3258,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("MaxLineLength")
     fun `holding completion check while logout races finishes without deadlock and debug lock-order guard rejects inversion`() =
         runBlocking {
-            serverUserKey = ByteArray(64) { 0x63.toByte() }
+            serverUserKey = ByteArray(69) { 0x63.toByte() }
             val h = createHarness()
 
             // 1. Direct verification of debug/test Thread.holdsLock guard: requesting gateLock while
@@ -3221,7 +3342,7 @@ class VaultKeyringSignInCoordinatorTest {
     @Suppress("LongMethod")
     fun `queued logout vault deletion runs after failed or cancelled re-sign-in and skips only after committed sign-in`() =
         runBlocking {
-            val expectedKey = ByteArray(64) { (0x51 + it).toByte() }
+            val expectedKey = ByteArray(69) { (0x51 + it).toByte() }
             serverUserKey = expectedKey.clone()
             serverPrivateKey = "2.web-created-encrypted-private-key"
             val cases = listOf("failed", "cancelled", "succeeded")
@@ -3367,7 +3488,10 @@ class VaultKeyringSignInCoordinatorTest {
                         userKeyStore = userKeyStore,
                         authDiskSource = authDiskSource,
                         authSdkSource = mockk(relaxed = true),
-                        vaultSdkSource = mockk(relaxed = true),
+                        vaultSdkSource = mockk(relaxed = true) {
+                            coEvery { initializeCrypto(any(), any()) } returns
+                                InitializeCryptoResult.Success.asSuccess()
+                        },
                         environmentRepository = FakeEnvironmentRepository(),
                         settingsRepository = mockk(relaxed = true),
                         userStateManager = mockk(relaxed = true),

@@ -20,6 +20,7 @@ All notable changes to Krotri Vault / Ky Vault for Android are documented here.
 - Krotri keyring accounts keep their key, sign-in and vault on the device when the server refuses a refresh or cannot be reached. A refusal, a restart of the phone or 24 hours since the server last accepted the sign-in only pauses access. A refusal ends with a new sign-in; the other two end as soon as the server answers. So connect to the internet once after restarting the phone.
 - A Krotri keyring sign-out that cannot delete everything now says so and is finished at the next start. One that cannot be saved deletes nothing and says so.
 - Krotri keyring accounts: a sync keeps the local data that the server's answer leaves out.
+- New Krotri vaults use Bitwarden's V2 account keys, the same as the Krotri web app, and Krotri accounts only open with a complete set of them. If a new vault cannot be set up, nothing is saved and the app says so. Ky Vault is unchanged.
 - A cached key that the Android Keystore cannot read for a moment is kept, and signing in again replaces one it can no longer use.
 
 ### Fixed

@@ -10,18 +10,19 @@ import java.nio.ByteOrder
  *
  * - Alias: `org.kysecurity.vault.user_key.v1`
  * - File: `noBackupFilesDir/vault-user-key.bin`
- * - Wire format: `0x01 || iv[12] || AES-256-GCM(user_key[64]) || tag[16]` (93 bytes)
- * - AAD: `["ky-android-vault-user-key/1", packageName, issuer, org_id, user_id, vault_user_uuid, key_version]`
+ * - Wire format: `0x02 || iv[12] || AES-256-GCM(user_key[69]) || tag[16]` (98 bytes)
+ * - AAD: `["ky-android-vault-user-key/2", packageName, issuer, org_id, user_id, vault_user_uuid,
+ *   key_version]`
  */
 object VaultUserKeyRecordFormat {
 
     const val KEYSTORE_ALIAS: String = "org.kysecurity.vault.user_key.v1"
     const val RECORD_FILENAME: String = "vault-user-key.bin"
-    const val VERSION: Byte = 0x01
+    const val VERSION: Byte = 0x02
     const val IV_BYTES: Int = 12
-    const val USER_KEY_BYTES: Int = 64
+    const val USER_KEY_BYTES: Int = 69
     const val TAG_BYTES: Int = 16
-    const val RECORD_BYTES: Int = 1 + IV_BYTES + USER_KEY_BYTES + TAG_BYTES // 93
+    const val RECORD_BYTES: Int = 1 + IV_BYTES + USER_KEY_BYTES + TAG_BYTES // 98
 
     data class Scope(
         val packageName: String,
@@ -41,7 +42,7 @@ object VaultUserKeyRecordFormat {
         }
 
         fun canonicalAad(): ByteArray = buildString {
-            append("[\"ky-android-vault-user-key/1\",")
+            append("[\"ky-android-vault-user-key/2\",")
             appendJsonString(packageName)
             append(',')
             appendJsonString(issuer)

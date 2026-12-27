@@ -33,7 +33,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Per-use Android Keystore cache for the 64-byte Bitwarden user key
+ * Per-use Android Keystore cache for the 69-byte Bitwarden user key
  * (`2026-12-10-vault-keyring-unlock-design.md` §7.4, §7.5, §7.9 Tests A2 & A3).
  *
  * - Keystore aliases: A/B dual slots (`org.kysecurity.vault.user_key.v1` and
@@ -45,7 +45,7 @@ import javax.crypto.spec.GCMParameterSpec
  *   `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG or AUTH_DEVICE_CREDENTIAL)`.
  * - Does NOT set `setInvalidatedByBiometricEnrollment(true)` (§7.4: device credential already
  *   opens this key).
- * - Record bundle: active alias, owning `(vaultUserUuid, issuer)`, and the 93-byte
+ * - Record bundle: active alias, owning `(vaultUserUuid, issuer)`, and the 98-byte
  *   [VaultUserKeyRecordFormat] payload are committed together in a single atomic file write
  *   (fsync + rename) under `noBackupFilesDir` before deleting the superseded Keystore alias, so
  *   process death during [commitSave] can never leave an unowned record without a pointer.
@@ -113,7 +113,7 @@ class VaultUserKeyStore(
     }
 
     sealed class DecryptResult {
-        /** Verified 64-byte user key; caller MUST wipe [verifiedKey] after passing to unlock. */
+        /** Verified 69-byte user key; caller MUST wipe [verifiedKey] after passing to unlock. */
         data class Success(val verifiedKey: KeyringVerifiedUserKey) : DecryptResult() {
             val userKey: ByteArray get() = verifiedKey.copyRawKeyBytes()
         }
@@ -352,7 +352,7 @@ class VaultUserKeyStore(
 
     /**
      * Prepares a fresh Keystore encryption [Cipher] for `BiometricPrompt.CryptoObject` before
-     * saving a newly unwrapped 64-byte user key.
+     * saving a newly unwrapped 69-byte user key.
      *
      * When a cached record already exists, generates the new key under the inactive staging alias
      * so cancellation, auth failure, or process death before [commitSave] preserves the existing
@@ -599,7 +599,7 @@ class VaultUserKeyStore(
      * Completes saving [userKey] using the authenticated [CryptoObject] [cipher] from
      * `BiometricPrompt.AuthenticationResult.cryptoObject.cipher`.
      *
-     * Commits the active alias, owning `(vaultUserUuid, issuer)`, and 93-byte encrypted record
+     * Commits the active alias, owning `(vaultUserUuid, issuer)`, and 98-byte encrypted record
      * together in a single atomic file write (fsync + rename) before deleting the superseded
      * Keystore alias and any legacy separate record files.
      */
@@ -692,7 +692,7 @@ class VaultUserKeyStore(
     }
 
     /**
-     * Decrypts the cached 64-byte user key using the authenticated [CryptoObject] [cipher].
+     * Decrypts the cached 69-byte user key using the authenticated [CryptoObject] [cipher].
      * An AAD/scope mismatch, a tag failure or a permanently invalidated key wipes the record and
      * aliases. Any other Keystore error keeps them.
      */
