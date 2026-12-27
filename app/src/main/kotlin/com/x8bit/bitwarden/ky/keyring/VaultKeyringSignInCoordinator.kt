@@ -525,7 +525,6 @@ class VaultKeyringSignInCoordinator(
                 userKey = rawKey,
                 scope = recordScope,
             ) ?: return@withContext false
-            rawKey.fill(0)
             val published = lifecycleGate.withGate {
                 canStoreKeyOfOpenAccount(unlockSnapshot) &&
                     userKeyStore.publishStagedSaveInsideGate(staged)
@@ -902,7 +901,6 @@ class VaultKeyringSignInCoordinator(
                                     ?.accessToken
                                     .isNullOrBlank()
                             if (!eligible) {
-                                userKeyStore.cancelSave(prepared.cipher)
                                 false
                             } else {
                                 deviceUnlockChoices.incrementAndGet()
@@ -934,6 +932,8 @@ class VaultKeyringSignInCoordinator(
                         if (offered) {
                             transferredToBiometricOffer = true
                         } else {
+                            verifiedKey.wipe()
+                            userKeyStore.cancelSave(prepared.cipher)
                             clearInProgressToIdleIfCurrent(uiFlowId)
                         }
                     }

@@ -420,7 +420,7 @@ class VaultUserKeyStore(
 
     /**
      * Phase 1 of biometric cache commit, designed to run OUTSIDE `VaultKeyringLifecycleGate`:
-     * encrypts [userKey] with the authenticated Keystore [authenticatedCipher], encodes the
+     * encrypts [userKey] with the authenticated Keystore [authenticatedCipher], wipes it, encodes the
      * bundle, and writes+fsyncs a unique staging file without holding the lifecycle gate or
      * [lock]. Returns `null` if the save was cancelled or a newer one was prepared since.
      */
@@ -453,7 +453,12 @@ class VaultUserKeyStore(
         return try {
             val aad = scope.canonicalAad()
             authenticatedCipher.updateAAD(aad)
-            val ctAndTag = authenticatedCipher.doFinal(userKey)
+            val ctAndTag = try {
+                authenticatedCipher.doFinal(userKey)
+            } finally {
+                // Before the file is written, which may take a while.
+                userKey.fill(0)
+            }
             val iv = authenticatedCipher.iv
             val record = VaultUserKeyRecordFormat.encode(iv, ctAndTag)
             val stagedBytes = encodeBundle(targetAlias, scope, record)
@@ -605,7 +610,7 @@ class VaultUserKeyStore(
     ): Boolean {
         val staged = stageSaveOutsideGate(
             authenticatedCipher = authenticatedCipher,
-            userKey = userKey,
+            userKey = userKey.copyOf(),
             scope = scope,
         ) ?: return false
         if (!publishStagedSaveInsideGate(staged)) {

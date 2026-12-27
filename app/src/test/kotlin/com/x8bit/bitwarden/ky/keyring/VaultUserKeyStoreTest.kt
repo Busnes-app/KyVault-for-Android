@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -312,6 +313,21 @@ class VaultUserKeyStoreTest {
     }
 
     @Test
+    fun `a save has wiped its key even if the file can't be written`() {
+        // A file where the directory should be: writing fails after the encryption.
+        val blocked = File(tempDir, "blocked").apply { writeText("") }
+        val store = VaultUserKeyStore(
+            recordDir = blocked,
+            isDeviceSecure = { true },
+            keyStoreBackend = FakeKeyStoreBackend(),
+        )
+        val key = ByteArray(64) { 0x11 }
+        val cipher = (store.prepareSave() as VaultUserKeyStore.PrepareResult.Ready).cipher
+        assertNull(store.stageSaveOutsideGate(cipher, key, scope))
+        assertArrayEquals(ByteArray(64), key)
+    }
+
+    @Test
     fun `preparing an unlock keeps the key of a save that is being written`() {
         val backend = FakeKeyStoreBackend()
         val store = VaultUserKeyStore(tempDir, isDeviceSecure = { true }, keyStoreBackend = backend)
@@ -320,7 +336,7 @@ class VaultUserKeyStoreTest {
         fun unlock() = store.prepareUnlock() as VaultUserKeyStore.PrepareResult.Ready
         assertTrue(store.commitSave(prepare(), ByteArray(64) { 0x11 }, scope))
 
-        val staged = requireNotNull(store.stageSaveOutsideGate(prepare(), newKey, scope))
+        val staged = requireNotNull(store.stageSaveOutsideGate(prepare(), newKey.copyOf(), scope))
         unlock()
         assertTrue(store.publishStagedSaveInsideGate(staged))
         // From here on the superseded key can't be deleted at the first try.
@@ -342,7 +358,7 @@ class VaultUserKeyStoreTest {
         assertLeftoverIsDeleted { store.cancelSave(prepare()) }
         assertLeftoverIsDeleted {
             store.abortStagedSaveOutsideGate(
-                requireNotNull(store.stageSaveOutsideGate(prepare(), newKey, scope)),
+                requireNotNull(store.stageSaveOutsideGate(prepare(), newKey.copyOf(), scope)),
             )
         }
     }

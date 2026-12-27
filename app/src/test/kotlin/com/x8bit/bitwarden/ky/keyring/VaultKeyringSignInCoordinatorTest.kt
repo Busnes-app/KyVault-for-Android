@@ -62,8 +62,11 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
+import io.mockk.slot
 import io.mockk.verify
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -2499,10 +2502,25 @@ class VaultKeyringSignInCoordinatorTest {
         serverUserKey = ByteArray(64) { (0x20 + it).toByte() }
         val fake = FakeKeyStoreBackend()
         lateinit var h: Harness
+        val heldKey = slot<KeyringVerifiedUserKey>()
+        var isGateFree = false
+        var isKeyWiped = false
         val backend = object : VaultUserKeyStore.KeyStoreBackend by fake {
             override fun generateKey(alias: String): SecretKey {
                 h.accountStore.setDeviceUnlockDeclined(testUserUuid, isDeclined = true)
+                coVerify { h.vaultRepository.unlockVaultWithKeyringKey(capture(heldKey), any()) }
                 return fake.generateKey(alias)
+            }
+
+            override fun deleteKey(alias: String) {
+                if (heldKey.isCaptured) {
+                    isKeyWiped = runCatching { heldKey.captured.copyRawKeyBytes() }.isFailure
+                    isGateFree = CompletableFuture
+                        .runAsync { h.lifecycleGate.withGate {} }
+                        .runCatching { get(2, TimeUnit.SECONDS) }
+                        .isSuccess
+                }
+                fake.deleteKey(alias)
             }
         }
         h = createHarness(keyStoreBackend = backend)
@@ -2521,6 +2539,8 @@ class VaultKeyringSignInCoordinatorTest {
             h.coordinator.stateFlow.value,
         )
         assertFalse(fake.hasKey(VaultUserKeyStore.PRIMARY_KEYSTORE_ALIAS))
+        assertTrue(isKeyWiped)
+        assertTrue(isGateFree)
     }
 
     @Test
