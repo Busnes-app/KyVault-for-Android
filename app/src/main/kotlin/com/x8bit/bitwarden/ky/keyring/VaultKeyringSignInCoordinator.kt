@@ -1,11 +1,8 @@
 package com.x8bit.bitwarden.ky.keyring
 
 import android.os.Build
-import com.bitwarden.core.InitUserCryptoMethod
-import com.bitwarden.core.InitUserCryptoRequest
 import com.bitwarden.core.WrappedAccountCryptographicState
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
-import com.bitwarden.crypto.Kdf
 import com.bitwarden.data.datasource.disk.model.EnvironmentUrlDataJson
 import com.bitwarden.data.repository.model.Environment
 import com.x8bit.bitwarden.BuildConfig
@@ -15,11 +12,9 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.AccountTokensJson
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.UserStateJson
 import com.x8bit.bitwarden.data.auth.datasource.sdk.AuthSdkSource
 import com.x8bit.bitwarden.data.auth.manager.UserStateManager
-import com.x8bit.bitwarden.data.auth.util.KdfParamsConstants.DEFAULT_PBKDF2_ITERATIONS
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
-import com.x8bit.bitwarden.data.vault.datasource.sdk.model.InitializeCryptoResult
 import com.x8bit.bitwarden.data.vault.manager.model.VaultStateEvent
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
@@ -44,7 +39,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.time.Clock
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 
@@ -62,6 +56,7 @@ class VaultKeyringSignInCoordinator(
     private val authDiskSource: AuthDiskSource,
     private val authSdkSource: AuthSdkSource,
     private val vaultSdkSource: VaultSdkSource,
+    private val accountKeysCheck: AccountKeysCheck,
     private val environmentRepository: EnvironmentRepository,
     private val settingsRepository: SettingsRepository,
     private val userStateManager: UserStateManager,
@@ -651,7 +646,7 @@ class VaultKeyringSignInCoordinator(
                     verifiedState = null
                     val state = resolveAccountKeys(tokenResp = tokenResp, source = source)
                     val isVerified = state != null &&
-                        opensAccountKeys(userKey = userKey, state = state, email = email)
+                        accountKeysCheck.opens(userKey = userKey, state = state, email = email)
                     if (isVerified) verifiedState = state
                     isVerified
                 },
@@ -1129,38 +1124,6 @@ class VaultKeyringSignInCoordinator(
             origin = hostedVaultOrigin,
             accessToken = tokenResp.accessToken,
         )
-    }
-
-    /**
-     * Whether the SDK opens [state] with [userKey], which it does only for a V2 user key and
-     * account keys that belong to it. Uses a client of its own, so no open vault changes.
-     */
-    private suspend fun opensAccountKeys(
-        userKey: ByteArray,
-        state: WrappedAccountCryptographicState.V2,
-        email: String,
-    ): Boolean {
-        val tempUserId = "keyring-check-${UUID.randomUUID()}"
-        return try {
-            vaultSdkSource
-                .initializeCrypto(
-                    userId = tempUserId,
-                    request = InitUserCryptoRequest(
-                        accountCryptographicState = state,
-                        kdfParams = Kdf.Pbkdf2(iterations = DEFAULT_PBKDF2_ITERATIONS.toUInt()),
-                        email = email,
-                        method = InitUserCryptoMethod.DecryptedKey(
-                            decryptedUserKey = VaultKeyringProtocol
-                                .encodeSdkDecryptedUserKey(userKey),
-                        ),
-                        userId = tempUserId,
-                        upgradeToken = null,
-                    ),
-                )
-                .getOrNull() is InitializeCryptoResult.Success
-        } finally {
-            vaultSdkSource.clearCrypto(userId = tempUserId)
-        }
     }
 
     private fun clearPendingBiometricSave() {

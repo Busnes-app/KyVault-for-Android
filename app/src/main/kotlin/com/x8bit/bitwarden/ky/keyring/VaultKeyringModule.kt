@@ -152,6 +152,7 @@ object VaultKeyringModule {
         authDiskSource = authDiskSource,
         authSdkSource = authSdkSource,
         vaultSdkSource = vaultSdkSource,
+        accountKeysCheck = SdkAccountKeysCheck(dispatcherManager = dispatcherManager),
         environmentRepository = environmentRepository,
         settingsRepository = settingsRepository,
         userStateManager = userStateManager,

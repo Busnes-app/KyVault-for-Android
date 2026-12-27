@@ -494,12 +494,10 @@ class VaultKeyringSignInCoordinatorTest {
         runBlocking {
             serverUserKey = ByteArray(69) { 0x22 }
             val h = createHarness()
-            coEvery { h.vaultSdkSource.initializeCrypto(any(), any()) } returns
-                InitializeCryptoResult.AuthenticationError(error = Throwable()).asSuccess()
+            h.accountKeysOpen = false
 
             assertEquals(VaultKeyringErrorCode.DECRYPT_FAILED, signInToError(h).code)
             assertNothingStored(h)
-            verify(exactly = 1) { h.vaultSdkSource.clearCrypto(any()) }
         }
 
     @Test
@@ -534,8 +532,7 @@ class VaultKeyringSignInCoordinatorTest {
             serverUserKey = null
             serverPrivateKey = null
             val unopened = createHarness()
-            coEvery { unopened.vaultSdkSource.initializeCrypto(any(), any()) } returns
-                InitializeCryptoResult.AuthenticationError(error = Throwable()).asSuccess()
+            unopened.accountKeysOpen = false
             val unmade = createHarness()
             coEvery { unmade.authSdkSource.makeAccountKeys() } returns
                 Result.failure(IllegalStateException("no keys"))
@@ -1385,6 +1382,7 @@ class VaultKeyringSignInCoordinatorTest {
                         authDiskSource = authDiskSource,
                         authSdkSource = authSdkSource,
                         vaultSdkSource = vaultSdkSource,
+                        accountKeysCheck = { _, _, _ -> true },
                         environmentRepository = environmentRepository,
                         settingsRepository = settingsRepository,
                         userStateManager = userStateManager,
@@ -1666,6 +1664,7 @@ class VaultKeyringSignInCoordinatorTest {
                         authDiskSource = authDiskSource,
                         authSdkSource = authSdkSource,
                         vaultSdkSource = vaultSdkSource,
+                        accountKeysCheck = { _, _, _ -> true },
                         environmentRepository = environmentRepository,
                         settingsRepository = settingsRepository,
                         userStateManager = userStateManager,
@@ -1853,6 +1852,7 @@ class VaultKeyringSignInCoordinatorTest {
                         authDiskSource = authDiskSource,
                         authSdkSource = mockk<AuthSdkSource>(relaxed = true),
                         vaultSdkSource = vaultSdkSource,
+                        accountKeysCheck = { _, _, _ -> true },
                         environmentRepository = FakeEnvironmentRepository(),
                         settingsRepository = settingsRepository,
                         userStateManager = mockk<UserStateManager>(relaxed = true),
@@ -2060,6 +2060,7 @@ class VaultKeyringSignInCoordinatorTest {
                 authDiskSource = throwingAuthDisk,
                 authSdkSource = mockk<AuthSdkSource>(relaxed = true),
                 vaultSdkSource = mockk<VaultSdkSource>(relaxed = true),
+                accountKeysCheck = { _, _, _ -> true },
                 environmentRepository = FakeEnvironmentRepository(),
                 settingsRepository = mockk<SettingsRepository>(relaxed = true),
                 userStateManager = mockk<UserStateManager>(relaxed = true),
@@ -2439,6 +2440,7 @@ class VaultKeyringSignInCoordinatorTest {
         val vaultSdkSource: VaultSdkSource,
         val vaultEvents: MutableSharedFlow<VaultStateEvent>,
         var unlockedKeyBytes: ByteArray? = null,
+        var accountKeysOpen: Boolean = true,
     )
 
     @Test
@@ -2958,8 +2960,6 @@ class VaultKeyringSignInCoordinatorTest {
             ).asSuccess()
         }
         val vaultSdkSource = mockk<VaultSdkSource>(relaxed = true) {
-            coEvery { initializeCrypto(any(), any()) } returns
-                InitializeCryptoResult.Success.asSuccess()
             coEvery { getUserEncryptionKey(any()) } returns generatedSdkUserKeyB64.asSuccess()
             every { clearCrypto(any()) } just runs
         }
@@ -3002,6 +3002,7 @@ class VaultKeyringSignInCoordinatorTest {
             authDiskSource = authDiskSource,
             authSdkSource = authSdkSource,
             vaultSdkSource = vaultSdkSource,
+            accountKeysCheck = { _, _, _ -> harness.accountKeysOpen },
             environmentRepository = environmentRepository,
             settingsRepository = settingsRepository,
             userStateManager = userStateManager,
@@ -3488,10 +3489,8 @@ class VaultKeyringSignInCoordinatorTest {
                         userKeyStore = userKeyStore,
                         authDiskSource = authDiskSource,
                         authSdkSource = mockk(relaxed = true),
-                        vaultSdkSource = mockk(relaxed = true) {
-                            coEvery { initializeCrypto(any(), any()) } returns
-                                InitializeCryptoResult.Success.asSuccess()
-                        },
+                        vaultSdkSource = mockk(relaxed = true),
+                        accountKeysCheck = { _, _, _ -> true },
                         environmentRepository = FakeEnvironmentRepository(),
                         settingsRepository = mockk(relaxed = true),
                         userStateManager = mockk(relaxed = true),
