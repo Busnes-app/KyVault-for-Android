@@ -7,6 +7,11 @@ on:
         description: 'App versionName on main to build, sign, and release (e.g. 0.1.0)'
         required: true
         type: string
+      bundle_only:
+        description: 'Test build: sign the Play bundle, but make no tag and no GitHub release. Play takes each versionCode once, so raise it before the next upload.'
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -1425,6 +1430,7 @@ jobs:
             "krotri-vault-${TAG}-fdroid.apk" \
             > SHA256SUMS.txt)
       - name: Attest build provenance
+        if: ${{ !inputs.bundle_only }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.1.0
         with:
           subject-path: release-dist/*
@@ -1440,6 +1446,7 @@ jobs:
           overwrite: true
 
       - name: Create tag, stage draft release, verify asset digests, and publish
+        if: ${{ !inputs.bundle_only }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.validate-and-build.outputs.tag }}
